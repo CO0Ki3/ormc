@@ -1,6 +1,7 @@
 //! Finds what a name in the source stands for.
 
 use crate::program::*;
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// A type with the file and the types around it.
@@ -30,6 +31,9 @@ pub struct Names<'p> {
     fields: HashMap<&'p str, Vec<(&'p Field, &'p File)>>,
     /// Files in Python by the last part of their module.
     modules: HashMap<&'p str, Vec<&'p File>>,
+    /// What was asked before. The same questions come up all the time.
+    lineages: RefCell<HashMap<usize, Vec<usize>>>,
+    meanings: RefCell<HashMap<*const File, HashMap<String, Option<usize>>>>,
 }
 
 pub fn last(path: &str) -> &str {
@@ -53,6 +57,8 @@ impl<'p> Names<'p> {
             functions: HashMap::new(),
             fields: HashMap::new(),
             modules: HashMap::new(),
+            lineages: RefCell::default(),
+            meanings: RefCell::default(),
         };
         for &file in files {
             names.add(&file.types, file, None);
@@ -210,6 +216,22 @@ impl<'p> Names<'p> {
     }
 
     pub fn type_named(&self, file: &File, name: &str) -> Option<Type<'p>> {
+        let known = {
+            let all = self.meanings.borrow();
+            let own = all.get(&(file as *const File));
+            own.and_then(|own| own.get(name)).copied()
+        };
+        if let Some(known) = known {
+            return known.map(|id| self.types[id]);
+        }
+        let found = self.find_type(file, name);
+        let mut all = self.meanings.borrow_mut();
+        let all = all.entry(file).or_default();
+        all.insert(name.into(), found.map(|ty| ty.id));
+        found
+    }
+
+    fn find_type(&self, file: &File, name: &str) -> Option<Type<'p>> {
         if let Some((from, name)) = self.origin(file, name, 0)
             && let Some(ids) = self.by_name.get(name)
         {
@@ -264,6 +286,9 @@ impl<'p> Names<'p> {
 
     /// The type, then its superclasses.
     pub fn lineage(&self, ty: Type<'p>) -> Vec<Type<'p>> {
+        if let Some(known) = self.lineages.borrow().get(&ty.id) {
+            return known.iter().map(|id| self.types[*id]).collect();
+        }
         let mut all = vec![ty];
         let mut next = 0;
         while next < all.len() {
@@ -274,6 +299,8 @@ impl<'p> Names<'p> {
             }
             next += 1;
         }
+        let ids = all.iter().map(|ty| ty.id).collect();
+        self.lineages.borrow_mut().insert(ty.id, ids);
         all
     }
 

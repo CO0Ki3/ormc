@@ -298,8 +298,7 @@ pub enum PropertyKind {
 }
 
 /// `@NamedQuery` and `@NamedNativeQuery`, alone or in lists, with whether they are SQL.
-pub fn named_queries(program: &Program) -> HashMap<String, (String, bool)> {
-    let names = Names::new(program);
+pub fn named_queries(names: &Names) -> HashMap<String, (String, bool)> {
     let mut out = HashMap::new();
     for ty in &names.types {
         let constant = |e: Option<&Arg>| names.constant(*ty, &e?.value);

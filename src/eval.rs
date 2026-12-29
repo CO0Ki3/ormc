@@ -57,9 +57,9 @@ pub trait Statements {
         vec![]
     }
 
-    /// Whether no query is written for it, as with `save(order)`.
-    fn is_call(&self) -> bool {
-        false
+    /// The method that sends it, such as `Carts.save`, if nobody wrote a query for it.
+    fn call(&self) -> Option<&str> {
+        None
     }
 
     /// How often the statement is sent, in words, if that is not once.
@@ -94,13 +94,22 @@ pub trait Library<'p>: Sized {
     /// Whether functions in this file can make a query on their own.
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool;
 
-    /// Whether a function that cannot be followed to its end could have sent something.
-    fn may_send(
-        _me: &Interpreter<'p, Self>,
+    /// Whether a function in this file is only followed for a few steps when somebody calls
+    /// it. It is `own` if it is reported on its own as well.
+    fn is_aside(me: &Interpreter<'p, Self>, file: &'p File, _own: bool) -> bool {
+        !me.is_relevant(file)
+    }
+
+    /// A function is about to be followed on its own.
+    fn begin(_me: &mut Interpreter<'p, Self>, _callee: Callee<'p>, _owner: Option<Type<'p>>) {}
+
+    /// If a function that was too large can be followed again with less to look at, this
+    /// makes it so and gives what stands for the rest.
+    fn simplify(
+        _me: &mut Interpreter<'p, Self>,
         _callee: Callee<'p>,
-        _owner: Option<Type<'p>>,
-    ) -> bool {
-        true
+    ) -> Option<Box<dyn Statements>> {
+        None
     }
 
     /// Forgets everything before the next function is followed.
@@ -259,6 +268,11 @@ pub trait Library<'p>: Sized {
 
     /// Code without source gets the part, and may change it.
     fn escape(me: &mut Interpreter<'p, Self>, part: &Self::Part, to: &str, span: Span);
+
+    /// Stands for all that a function sends, if it cannot be followed to its end.
+    fn too_large(&self, why: &str, span: Span) -> Box<dyn Statements> {
+        self.hole(why, span)
+    }
 
     /// A query of which nothing is known but the reason for that.
     fn hole(&self, why: &str, span: Span) -> Box<dyn Statements>;
@@ -848,7 +862,10 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
                 interpreter.entry(callee, owner);
             }
             for ty in owner.iter().filter(|_| L::CONSTRUCTORS) {
-                for function in ty.decl.constructors.iter().filter(|c| c.body.is_some()) {
+                for function in &ty.decl.constructors {
+                    if !L::can_send(&interpreter, file, function) {
+                        continue;
+                    }
                     let callee = Callee {
                         function,
                         file,
@@ -923,10 +940,25 @@ pub fn unknown<'p, P>(why: impl Into<String>) -> Value<'p, P> {
 impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// `owner` is the type that has the function, or inherits it.
     fn entry(&mut self, callee: Callee<'p>, owner: Option<Type<'p>>) {
-        let function = callee.function;
-        if function.body.is_none() {
+        if callee.function.body.is_none() {
             return;
         }
+        L::begin(self, callee, owner);
+        let sent = self.sent.len();
+        if self.follow(callee, owner) {
+            return;
+        }
+        // Less of it may be possible.
+        if let Some(hole) = L::simplify(self, callee) {
+            self.sent.truncate(sent);
+            self.send(hole, callee.function.span);
+            self.follow(callee, owner);
+        }
+    }
+
+    /// Whether the function could be followed to its end.
+    fn follow(&mut self, callee: Callee<'p>, owner: Option<Type<'p>>) -> bool {
+        let function = callee.function;
         let around = owner.map(|ty| &*ty.decl.name);
         // A method in Go stands outside of its type.
         let receiver = function.receiver.as_ref().filter(|_| L::EXPLICIT);
@@ -963,7 +995,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         allow(L::TANGLE);
         let value = self.run(callee, owner, this, vars);
         L::finish(self, Some(callee), value);
-        self.end(sent, conditions, function.span, Some((callee, owner)));
+        self.end(sent, conditions, function.span)
     }
 
     /// A variable outside of functions, whose value can have functions in it.
@@ -973,7 +1005,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         allow(L::TANGLE);
         let value = self.field_value(field, file, None, &field.name);
         L::finish(self, None, value);
-        self.end(sent, conditions, field.span, None);
+        self.end(sent, conditions, field.span);
     }
 
     /// Forgets the function before.
@@ -991,13 +1023,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     /// Says why, if a function was not followed to its end, and frees what nobody needs.
-    fn end(
-        &mut self,
-        sent: usize,
-        conditions: usize,
-        span: Span,
-        of: Option<(Callee<'p>, Option<Type<'p>>)>,
-    ) {
+    fn end(&mut self, sent: usize, conditions: usize, span: Span) -> bool {
         // Whatever is sent after such a `try` is only reached if it did not fail.
         for atom in &self.rethrown {
             for one in &mut self.sent[sent..] {
@@ -1008,7 +1034,6 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
         }
         let tangled = exhausted();
-        let has_sent = self.sent.len() > sent;
         if tangled && !L::LEFTOVERS {
             self.sent.truncate(sent);
         }
@@ -1018,16 +1043,21 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             forget(silent.then_some(conditions));
         }
         let gave_up = self.steps > STEPS || tangled;
-        let could = |me: &Self| of.is_none_or(|(callee, owner)| L::may_send(me, callee, owner));
-        if gave_up && (has_sent || could(self)) {
+        if gave_up {
             let why = match tangled {
                 true => "too many conditions to follow",
                 false => "too much code to follow",
             };
             self.given = Guard::ALWAYS;
             self.path = Guard::ALWAYS;
-            self.send_unknown(why, span);
+            let hole = self.library.too_large(why, span);
+            self.send(hole, span);
         }
+        !gave_up
+    }
+
+    pub fn is_relevant(&self, file: &'p File) -> bool {
+        self.relevant.contains(&(file as *const File))
     }
 
     /// The functions that are followed right now, the outermost one first.
@@ -1140,8 +1170,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let own = !L::needs_caller(callee.function)
             && !vars.values().any(|v| L::is_specific(self, v))
             && !matches!(this, Some(ref v) if L::is_specific(self, v));
-        let aside = !self.relevant.contains(&(callee.file as *const File))
-            && !vars.values().any(|v| self.is_part(v));
+        let aside = L::is_aside(self, callee.file, own) && !vars.values().any(|v| self.is_part(v));
         // The order of a map is another one each time.
         let mut names: Vec<&String> = vars.keys().collect();
         let place = |name: &String| callee.function.params.iter().position(|p| p.name == *name);

@@ -144,20 +144,18 @@ pub fn modules(files: &[File]) -> Vec<Module> {
     let mut modules: Vec<Module> = vec![];
     let mut known: HashMap<Option<PathBuf>, usize> = HashMap::new();
     let mut folders: HashMap<PathBuf, usize> = HashMap::new();
+    let mut owners = HashMap::new();
     for (id, file) in files.iter().enumerate() {
         let Some(folder) = Path::new(&file.path).parent() else {
             continue;
         };
         let index = *folders.entry(folder.into()).or_insert_with(|| {
-            let real = std::fs::canonicalize(&file.path).unwrap_or_default();
-            let mut above = above(&real).into_iter();
-            let own = above.find(|folder| {
-                let builds = ["pom.xml", "build.gradle", "build.gradle.kts"];
-                builds.iter().any(|name| folder.join(name).is_file())
-            });
+            let real = std::fs::canonicalize(folder).unwrap_or_default();
+            let own = module_of(&real, &mut owners);
+            let mut above = own.iter().flat_map(|own| above(own));
             *known.entry(own.clone()).or_insert_with(|| {
                 let name = own.as_deref().map_or("", name).into();
-                let mut all = own.into_iter().chain(above);
+                let mut all = own.iter().cloned().chain(&mut above);
                 modules.push(Module {
                     name,
                     hibernate: all.find_map(|folder| hibernate_in(&folder)),
@@ -169,6 +167,23 @@ pub fn modules(files: &[File]) -> Vec<Module> {
         modules[index].files.push(FileId(id as u32));
     }
     modules
+}
+
+/// The nearest folder with a build file, from this one up to the root of the project.
+fn module_of(folder: &Path, known: &mut HashMap<PathBuf, Option<PathBuf>>) -> Option<PathBuf> {
+    if let Some(own) = known.get(folder) {
+        return own.clone();
+    }
+    let builds = ["pom.xml", "build.gradle", "build.gradle.kts"];
+    let own = if builds.iter().any(|name| folder.join(name).is_file()) {
+        Some(folder.into())
+    } else if folder.join(".git").exists() {
+        None
+    } else {
+        folder.parent().and_then(|above| module_of(above, known))
+    };
+    known.insert(folder.into(), own.clone());
+    own
 }
 
 /// The version of Hibernate that the build files in a folder say.

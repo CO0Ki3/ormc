@@ -13,9 +13,10 @@ use super::spring::{Paging, is_reported, repository_entity};
 use crate::eval::{Interpreter, Object, Sent, Statements, Value, choice, lower_first, symbol};
 use crate::guard::{Atom, Guard, Test};
 use crate::names::{Names, last};
-use crate::program::{File, Function, Literal, Span, TypeKind};
+use crate::program::{ExprKind, File, Function, Literal, Node, Span, StmtKind, TypeKind};
 use crate::report::{Dialect, Load, Statement};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a field of this name says about the object. No language allows such names.
@@ -46,6 +47,8 @@ enum Verb {
 
 /// A call for one object, or for each of several.
 struct Call {
+    /// `Carts.save`
+    name: String,
     model: Rc<Model>,
     verb: Verb,
     entity: String,
@@ -56,7 +59,11 @@ struct Call {
     path: String,
     each: bool,
     span: Span,
+    known_steps: RefCell<Vec<(What, Dialect, Rc<Steps>)>>,
 }
+
+/// The statements in order with when they are sent, and the notes.
+type Steps = (Vec<Load>, Vec<String>);
 
 impl Call {
     /// What happens for these answers, or nothing.
@@ -86,10 +93,21 @@ impl Call {
         entity.is_some_and(Entity::has_free_id)
     }
 
-    fn steps(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> (Vec<Load>, Vec<String>) {
+    fn steps(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Rc<Steps> {
         let Some(what) = self.what(yes) else {
-            return (vec![], vec![]);
+            return Rc::default();
         };
+        // They are asked for several times.
+        let mut known = self.known_steps.borrow_mut();
+        if let Some((.., steps)) = known.iter().find(|(w, d, _)| *w == what && *d == dialect) {
+            return steps.clone();
+        }
+        let steps = Rc::new(self.make_steps(what, dialect));
+        known.push((what, dialect, steps.clone()));
+        steps
+    }
+
+    fn make_steps(&self, what: What, dialect: Dialect) -> Steps {
         let (steps, notes) = lower::steps(
             what,
             &self.entity,
@@ -121,8 +139,8 @@ impl Statements for Call {
         self.is_reference.atoms(out);
     }
 
-    fn is_call(&self) -> bool {
-        true
+    fn call(&self) -> Option<&str> {
+        Some(&self.name)
     }
 
     fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {
@@ -130,26 +148,32 @@ impl Statements for Call {
     }
 
     fn first(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> String {
-        let first = self.steps(yes, dialect).0.into_iter().next();
-        first.map_or(String::new(), |first| first.when)
+        let steps = self.steps(yes, dialect);
+        steps
+            .0
+            .first()
+            .map_or(String::new(), |first| first.when.clone())
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
-        let first = self.steps(yes, dialect).0.into_iter().next();
-        first.expect("only asked if it exists").statement
+        let steps = self.steps(yes, dialect);
+        let first = steps.0.first().expect("only asked if it exists");
+        first.statement.clone()
     }
 
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
-        self.steps(yes, dialect).0.into_iter().skip(1).collect()
+        self.steps(yes, dialect).0.iter().skip(1).cloned().collect()
     }
 
     fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
-        self.steps(yes, dialect).1
+        self.steps(yes, dialect).1.clone()
     }
 }
 
 /// A query that a repository makes by itself.
 struct Own {
+    /// `Carts.count`, or nothing if it stands for more than one call.
+    name: String,
     query: Box<dyn Statements>,
     note: Option<String>,
 }
@@ -159,8 +183,8 @@ impl Statements for Own {
         self.query.atoms(out);
     }
 
-    fn is_call(&self) -> bool {
-        true
+    fn call(&self) -> Option<&str> {
+        Some(&self.name)
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
@@ -179,10 +203,23 @@ impl Statements for Own {
 }
 
 /// Makes a query one that nobody wrote.
-pub fn mark(sent: &mut Sent) {
+pub fn mark(sent: &mut Sent, name: &str) {
     let nothing: Box<dyn Statements> = Box::new(Nothing);
     let query = std::mem::replace(&mut sent.query, nothing);
-    sent.query = Box::new(Own { query, note: None });
+    sent.query = Box::new(Own {
+        name: name.into(),
+        query,
+        note: None,
+    });
+}
+
+/// Stands for calls that could not be followed.
+pub fn unfollowed(model: &Rc<Model>, why: &str, span: Span) -> Box<dyn Statements> {
+    Box::new(Own {
+        name: String::new(),
+        query: super::querydsl::hole(model, why, span),
+        note: None,
+    })
 }
 
 struct Nothing;
@@ -197,6 +234,7 @@ impl Statements for Nothing {
 
 /// `findAll()` and what deletes everything that it gives.
 struct AllThenRemove {
+    name: String,
     all: Hibernate,
     call: Call,
 }
@@ -204,8 +242,8 @@ struct AllThenRemove {
 impl Statements for AllThenRemove {
     fn atoms(&self, _out: &mut BTreeSet<Atom>) {}
 
-    fn is_call(&self) -> bool {
-        true
+    fn call(&self) -> Option<&str> {
+        Some(&self.name)
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
@@ -214,7 +252,7 @@ impl Statements for AllThenRemove {
 
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
         let mut all = self.all.loads(yes, dialect);
-        all.extend(self.call.steps(yes, dialect).0);
+        all.extend(self.call.steps(yes, dialect).0.iter().cloned());
         all
     }
 }
@@ -268,22 +306,192 @@ pub fn uses_repository(file: &File, repositories: &HashSet<String>) -> bool {
     file.types.iter().any(|t| has(t, repositories))
 }
 
-/// Whether a function has a call that sends something, itself or in a private one that it
-/// calls.
-pub fn may_call(function: &Function, owner: Option<crate::names::Type>) -> bool {
-    let sends = |text: &str| {
-        let names = [
-            "save", "find", "get", "exists", "count", "delete", "persist", "merge", "remove",
-        ];
-        let words = ["epository.", "epo.", "ao.", "em.", "anager."];
-        let calls = words.iter().flat_map(|word| text.match_indices(word));
-        let mut rest = calls.map(|(at, word)| &text[at + word.len()..]);
-        rest.any(|rest| names.iter().any(|name| rest.starts_with(name)))
+/// The functions that have a call which sends something, by their address. It is a look at
+/// their text, so there can be some that send nothing. A function counts as well if it calls
+/// one of its own type that does.
+pub fn callers(
+    names: &Names,
+    repositories: &HashSet<String>,
+    is_of_interest: &dyn Fn(usize) -> bool,
+) -> HashSet<*const Function> {
+    const SENDS: [&str; 24] = [
+        "save",
+        "saveAndFlush",
+        "saveAll",
+        "saveAllAndFlush",
+        "findById",
+        "findByIdOrNull",
+        "findAll",
+        "findAllById",
+        "findOne",
+        "findBy",
+        "getById",
+        "getOne",
+        "getReferenceById",
+        "existsById",
+        "exists",
+        "count",
+        "delete",
+        "deleteById",
+        "deleteAll",
+        "deleteAllById",
+        "find",
+        "persist",
+        "merge",
+        "remove",
+    ];
+    let sends = |name: &str| {
+        SENDS.contains(&name) || name.ends_with("InBatch") || name == "persistAndFlush"
     };
-    let text = function.to_string();
-    let functions = owner.iter().flat_map(|ty| &ty.decl.functions);
-    let mut inner = functions.filter(|f| f.is_private && text.contains(&format!("{}(", f.name)));
-    sends(&text) || inner.any(|f| sends(&f.to_string()))
+    let holds = |ty: &Option<crate::program::TypeRef>| {
+        let name = ty.as_ref().map_or("", |ty| last(&ty.name));
+        repositories.contains(name)
+            || matches!(name, "EntityManager" | "TestEntityManager" | "Session")
+    };
+    let mut found = HashSet::new();
+    let mut looks: HashMap<*const Function, Rc<Look>> = HashMap::new();
+    for ty in names.types.iter().filter(|ty| is_of_interest(ty.id)) {
+        // Those around it lend it their fields as well.
+        let mut types = names.lineage(*ty);
+        let mut outer = ty.outer;
+        while let Some(id) = outer {
+            types.push(names.types[id]);
+            outer = names.types[id].outer;
+        }
+        let mut words: Vec<&str> = vec![];
+        for one in &types {
+            let decl = one.decl;
+            words.extend(
+                decl.fields
+                    .iter()
+                    .filter(|f| holds(&f.ty))
+                    .map(|f| &*f.name),
+            );
+            let params = decl.constructors.iter().flat_map(|c| &c.params);
+            words.extend(params.filter(|p| holds(&p.ty)).map(|p| &*p.name));
+        }
+        let own: Vec<&Function> = types
+            .iter()
+            .flat_map(|t| t.decl.functions.iter().chain(&t.decl.constructors))
+            .filter(|f| f.body.is_some())
+            .collect();
+        let own_looks = own.iter().map(|f| {
+            let look = looks.entry(*f as *const Function);
+            look.or_insert_with(|| Rc::new(Look::at(f))).clone()
+        });
+        let own_looks: Vec<Rc<Look>> = own_looks.collect();
+        let mut calls: Vec<bool> = own
+            .iter()
+            .zip(&own_looks)
+            .map(|(f, look)| {
+                let given = f.params.iter().filter(|p| holds(&p.ty)).map(|p| &*p.name);
+                let is_there = |word: &str| look.names.contains(word);
+                let is_store = |n: &&str| n.contains("epository") || n.contains("ntityManager");
+                (look.names.iter().any(is_store)
+                    || words.iter().copied().chain(given).any(is_there))
+                    && look.of_others.iter().any(|name| sends(name))
+            })
+            .collect();
+        loop {
+            let known: HashSet<&str> = own
+                .iter()
+                .zip(&calls)
+                .filter(|(_, is)| **is)
+                .map(|(f, _)| &*f.name)
+                .collect();
+            if known.is_empty() {
+                break;
+            }
+            let mut more = false;
+            for (n, look) in own_looks.iter().enumerate() {
+                if !calls[n] && look.called.iter().any(|name| known.contains(name)) {
+                    calls[n] = true;
+                    more = true;
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        for (function, _) in own.iter().zip(&calls).filter(|(_, is)| **is) {
+            found.insert(*function as *const Function);
+        }
+    }
+    found
+}
+
+/// The names in a function.
+#[derive(Default)]
+struct Look<'p> {
+    /// All of them, with those of types.
+    names: HashSet<&'p str>,
+    /// `save` in `carts.save(cart)` and in `carts::save`.
+    of_others: HashSet<&'p str>,
+    called: HashSet<&'p str>,
+}
+
+impl<'p> Look<'p> {
+    fn at(function: &'p Function) -> Look<'p> {
+        let mut look = Look::default();
+        look.called.insert(&function.name);
+        look.names.insert(&function.name);
+        for param in &function.params {
+            look.names.insert(&param.name);
+            look.names.extend(param.ty.iter().map(|ty| last(&ty.name)));
+        }
+        function.each(&mut |node| {
+            let e = match node {
+                Node::Expr(e) => e,
+                Node::Stmt(s) => {
+                    if let StmtKind::Let { name, ty, .. } = &s.kind {
+                        look.names.insert(name);
+                        look.names.extend(ty.iter().map(|ty| last(&ty.name)));
+                    }
+                    return;
+                }
+            };
+            match &e.kind {
+                ExprKind::Name(name) => {
+                    look.names.insert(name);
+                }
+                ExprKind::Member { name, .. } => {
+                    look.names.insert(name);
+                    look.of_others.insert(name);
+                }
+                ExprKind::Call { object, name, .. } => {
+                    look.names.insert(name);
+                    look.called.insert(name);
+                    if object.is_some() {
+                        look.of_others.insert(name);
+                    }
+                }
+                ExprKind::MethodRef { name, .. } => {
+                    look.names.insert(name);
+                    look.called.insert(name);
+                    look.of_others.insert(name);
+                }
+                ExprKind::New { ty, .. } => {
+                    look.names.insert(last(&ty.name));
+                    look.called.insert(last(&ty.name));
+                }
+                ExprKind::Cast { ty, .. } | ExprKind::TypeLiteral(ty) => {
+                    look.names.insert(last(&ty.name));
+                }
+                _ => {}
+            }
+        });
+        look
+    }
+}
+
+/// Several of something: `carts`, `boxes`, `countries`.
+fn several(one: &str) -> String {
+    let ends = |all: &[&str]| all.iter().any(|end| one.ends_with(end));
+    match one.strip_suffix('y') {
+        Some(start) if !ends(&["ay", "ey", "oy", "uy"]) => format!("{start}ies"),
+        _ if ends(&["s", "x", "ch", "sh"]) => format!("{one}es"),
+        _ => format!("{one}s"),
+    }
 }
 
 /// Methods of an `Optional`, which no entity has.
@@ -330,6 +538,15 @@ fn is_short(text: &str) -> bool {
 }
 
 impl<'p> Interpreter<'p, QueryDsl<'p>> {
+    /// A query that nobody wrote, for the present call.
+    fn own(&self, query: Box<dyn Statements>, note: Option<String>) -> Own {
+        Own {
+            name: self.library.called.clone(),
+            query,
+            note,
+        }
+    }
+
     /// Whether all of this happens in one transaction, so that the session stays the same.
     fn is_one_session(&self) -> bool {
         let outer = self.running().first().copied();
@@ -383,7 +600,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
 
     /// `new Order(...)`
     pub fn made(&self, object: &Object<'p, Part>) {
-        if self.entity_of_object(object).is_some() {
+        if !self.library.is_quiet && self.entity_of_object(object).is_some() {
             object
                 .fields
                 .borrow_mut()
@@ -510,11 +727,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return;
         };
         let class = last(&found.name).to_string();
-        let text = value.map(|v| self.text(v)).filter(|t| is_short(t));
-        let path = match (text, each) {
-            (Some(text), _) => text,
-            (None, true) => format!("{}s", lower_first(&class)),
-            (None, false) => lower_first(&class),
+        // The same for all callers, since equal calls are shown once.
+        let path = match each {
+            true => several(&lower_first(&class)),
+            false => lower_first(&class),
         };
         let mut known = Known::default();
         let (mut is_new, mut is_loaded) = (Guard::NEVER, Guard::NEVER);
@@ -557,6 +773,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             None => {}
         }
         let call = Call {
+            name: self.library.called.clone(),
             model: model.clone(),
             verb,
             entity,
@@ -567,29 +784,17 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             path,
             each,
             span,
+            known_steps: RefCell::default(),
         };
         self.send(Box::new(call), span);
     }
 
     /// An object that comes from the database.
     fn found(&mut self, entity: &str, text: String, nullable: bool) -> V<'p> {
-        let model = self.library.model.clone();
-        let types = self.names.types.iter().copied();
-        let ty = types
-            .filter(|t| {
-                model
-                    .entities
-                    .get(entity)
-                    .is_some_and(|e| e.class == t.decl.name)
-            })
-            .find(|t| {
-                model
-                    .find(t.file, &t.decl.name)
-                    .is_some_and(|key| key == entity)
-            });
-        let Some(ty) = ty else {
+        let Some(id) = self.library.classes.get(entity).copied() else {
             return symbol(text);
         };
+        let ty = self.names.types[id];
         let value = self.object(ty, text, nullable);
         if let Value::Object(object) = &value {
             self.store(object);
@@ -603,6 +808,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
 
     /// The only row, if these are the rows of an entity.
     pub fn one_of(&mut self, rows: V<'p>) -> V<'p> {
+        if self.library.is_quiet {
+            return rows;
+        }
         let text = self.text(&rows);
         match self.library.rows.get(&text).cloned() {
             Some(entity) => self.found(&entity, text, true),
@@ -704,6 +912,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                         .all(|a| a.name.as_deref() == Some("toBuilder"))
             })
         };
+        if self.library.is_quiet {
+            return None;
+        }
         self.library.model.find(ty.file, &ty.decl.name)?;
         let by_constructor = ty
             .decl
@@ -788,9 +999,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let Value::Object(repository) = object else {
             return None;
         };
-        if !self.library.repositories.contains(&repository.ty.decl.name) {
+        if self.library.is_quiet || !self.library.repositories.contains(&repository.ty.decl.name) {
             return None;
         }
+        self.library.called = format!("{}.{name}", repository.ty.decl.name);
         // `map(repository::findById)` gives as many arguments as a lambda could have.
         let one: Args<'p> = args.iter().take(1).cloned().collect();
         let args = if span == Span::NOWHERE { &one } else { args };
@@ -822,7 +1034,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         if let Some(asks) = asks {
             let why = format!("what @{asks} changes in {name}()");
             let query = super::querydsl::hole(&self.library.model, &why, span);
-            self.send(Box::new(Own { query, note: None }), span);
+            self.send(Box::new(self.own(query, None)), span);
             let found = self.found(&entity, text, false);
             return Some(match name.starts_with("find") {
                 true => Value::Part(Part::Optional(self.keep(found))),
@@ -878,22 +1090,31 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 let all = self.text_query("select x from {} x", &entity, span)?;
                 let class = last(&self.library.model.entities[&entity].name).to_string();
                 let call = Call {
+                    name: self.library.called.clone(),
                     model: self.library.model.clone(),
                     verb: Verb::DeleteFound,
                     known: Known::default(),
                     is_new: Guard::NEVER,
                     is_loaded: Guard::NEVER,
                     is_reference: Guard::NEVER,
-                    path: format!("{}s", lower_first(&class)),
+                    path: several(&lower_first(&class)),
                     entity,
                     each: true,
                     span,
+                    known_steps: RefCell::default(),
                 };
                 let all = Hibernate {
                     model: self.library.model.clone(),
                     query: all,
                 };
-                self.send(Box::new(AllThenRemove { all, call }), span);
+                self.send(
+                    Box::new(AllThenRemove {
+                        name: self.library.called.clone(),
+                        all,
+                        call,
+                    }),
+                    span,
+                );
                 Some(Value::Unit)
             }
             ("existsById", Some(_), 1) => {
@@ -946,7 +1167,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     false => format!("what {name}() asks for with this argument"),
                 };
                 let query = super::querydsl::hole(&self.library.model, &why, span);
-                self.send(Box::new(Own { query, note: None }), span);
+                self.send(Box::new(self.own(query, None)), span);
                 Some(symbol(text))
             }
             _ => None,
@@ -963,6 +1184,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
 
     /// Calls of an entity manager that need no query.
     pub fn entity_call(&mut self, name: &str, args: &Args<'p>, span: Span) -> Option<V<'p>> {
+        if self.library.is_quiet {
+            return None;
+        }
+        self.library.called = format!("EntityManager.{name}");
         let first = self.settle(args.first()?.1.clone());
         let span = self.place(span);
         match name {
@@ -997,13 +1222,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 let Some(entity) = entity else {
                     let why = format!("the class of {} in {name}()", self.text(&first));
                     let hole = super::querydsl::hole(&self.library.model, &why, span);
-                    self.send(
-                        Box::new(Own {
-                            query: hole,
-                            note: None,
-                        }),
-                        span,
-                    );
+                    self.send(Box::new(self.own(hole, None)), span);
                     return Some(first);
                 };
                 match verb {
@@ -1083,7 +1302,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let model = self.library.model.clone();
         for query in statements(&model, query) {
             let note = note.map(String::from);
-            self.send(Box::new(Own { query, note }), span);
+            self.send(Box::new(self.own(query, note)), span);
         }
     }
 

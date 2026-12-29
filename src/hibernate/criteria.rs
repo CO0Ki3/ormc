@@ -837,7 +837,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let entity = entity.to_string();
         self.ask(&entity, "findAll", &Spec::All(vec![]), Some(paging), span);
         for one in &mut self.sent[from..] {
-            super::calls::mark(one);
+            super::calls::mark(one, &self.library.called);
         }
     }
 

@@ -11,7 +11,9 @@ use crate::eval::{
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
 use crate::names::{Callee, Names, Type, last, parent};
-use crate::program::{BinaryOp, File, FileId, Function, Literal, Program, Span, TypeRef, UnaryOp};
+use crate::program::{
+    BinaryOp, File, FileId, Function, Literal, Program, Span, TypeDecl, TypeRef, UnaryOp,
+};
 use crate::report::{Dialect, Load, Statement};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -34,6 +36,19 @@ pub struct QueryDsl<'p> {
     /// The names of the repositories, and the functions that run in a transaction.
     pub repositories: HashSet<String>,
     pub transactional: HashSet<*const Function>,
+    /// The functions with calls of them, and the files that have queries, or inherit some.
+    callers: HashSet<*const Function>,
+    queries_in: HashSet<*const File>,
+    /// The classes of the entities, by their numbers in `Names`.
+    pub classes: HashMap<String, usize>,
+    /// Tests, if there is something else.
+    left_out: HashSet<*const File>,
+    /// Whether calls without a query are not looked at in the present function.
+    pub is_quiet: bool,
+    /// Whether the present function is only followed for them.
+    only_calls: bool,
+    /// The one that is looked at, such as `Carts.save`.
+    pub called: String,
     /// The texts of `@NamedQuery`, and whether they are SQL.
     pub named: HashMap<String, (String, bool)>,
     /// The entities by their names in the file of the last text.
@@ -362,7 +377,60 @@ const EXPR: [&str; 102] = [
     "asString",
 ];
 
+/// Whether a file has something that queries are made of.
+fn makes_queries(model: &Model, file: &File) -> bool {
+    file.imports.iter().any(|i| {
+        let (of, name) = (last(parent(&i.path)), last(&i.path));
+        let q_type = model
+            .find_generated(file, of)
+            .or(model.find_generated(file, name));
+        let others = [
+            "com.querydsl",
+            "jakarta.persistence.EntityManager",
+            "javax.persistence.EntityManager",
+            "jakarta.persistence.PersistenceContext",
+            "javax.persistence.PersistenceContext",
+            "jakarta.persistence.criteria",
+            "javax.persistence.criteria",
+            "org.hibernate.Session",
+            "org.springframework.data.jpa.domain",
+        ];
+        // `jakarta.persistence.*` has all of them that are in there.
+        let inside = |o: &str| {
+            let rest = o.strip_prefix(&*i.path);
+            i.wildcard && rest.is_some_and(|rest| rest.starts_with('.'))
+        };
+        let is_one = |o: &&str| i.path.starts_with(*o) || inside(o);
+        others.iter().any(is_one) || q_type.is_some()
+    })
+}
+
 impl<'p> QueryDsl<'p> {
+    fn has_queries(&self, file: &File) -> bool {
+        self.queries_in.contains(&(file as *const File))
+    }
+
+    fn has_calls(&self, file: &File, function: &Function) -> bool {
+        !self.left_out.contains(&(file as *const File))
+            && self.callers.contains(&(function as *const Function))
+    }
+
+    /// How many files with tests have calls that are not reported.
+    pub fn tests_left_out(&self, program: &Program) -> usize {
+        let is_out = |f: &&File| self.left_out.contains(&(*f as *const File));
+        let files = program.files.iter().filter(is_out);
+        let has = |t: &TypeDecl| {
+            let mut all = t.functions.iter().chain(&t.constructors);
+            all.any(|f| self.callers.contains(&(f as *const Function)))
+        };
+        fn any(t: &TypeDecl, has: &dyn Fn(&TypeDecl) -> bool) -> bool {
+            has(t) || t.types.iter().any(|t| any(t, has))
+        }
+        files
+            .filter(|f| f.types.iter().any(|t| any(t, &has)))
+            .count()
+    }
+
     /// Whether a text is older than a loop that is being followed.
     pub fn is_old_text(&self, id: usize) -> bool {
         self.loops.last().is_some_and(|(.., texts)| id < *texts)
@@ -370,9 +438,48 @@ impl<'p> QueryDsl<'p> {
 
     pub fn new(model: Rc<Model>, program: &Program) -> QueryDsl<'p> {
         let names = Names::new(program);
+        let repositories = super::calls::repositories(&names, &model);
+        let is_read = |f: &&File| f.path.ends_with(".java") || f.path.ends_with(".kt");
+        let files = program.files.iter().filter(is_read);
+        let (tests, others): (Vec<&File>, Vec<_>) = files.partition(|f| super::orders::is_test(f));
+        let left_out = match others.is_empty() {
+            true => HashSet::new(),
+            false => tests.into_iter().map(|f| f as *const File).collect(),
+        };
+        let made = |f: &&File| makes_queries(&model, f);
+        let files = program.files.iter().filter(made);
+        let mut queries_in: HashSet<_> = files.map(|f| f as *const File).collect();
+        for ty in &names.types {
+            let mut lineage = names.lineage(*ty).into_iter();
+            if lineage.any(|t| queries_in.contains(&(t.file as *const File))) {
+                queries_in.insert(ty.file);
+            }
+        }
+        let mut classes = HashMap::new();
+        for ty in &names.types {
+            let key = model.find(ty.file, &ty.decl.name);
+            let is_it = |key: &&String| model.entities[*key].class == ty.decl.name;
+            if let Some(key) = key.filter(is_it) {
+                classes.entry(key.clone()).or_insert(ty.id);
+            }
+        }
         QueryDsl {
-            named: super::mapping::named_queries(program),
-            repositories: super::calls::repositories(&names, &model),
+            named: super::mapping::named_queries(&names),
+            callers: super::calls::callers(&names, &repositories, &|id| {
+                let ty = names.types[id];
+                let mut lineage = names.lineage(ty).into_iter();
+                lineage.any(|t| {
+                    queries_in.contains(&(t.file as *const File))
+                        || super::calls::uses_repository(t.file, &repositories)
+                })
+            }),
+            classes,
+            queries_in,
+            left_out,
+            is_quiet: false,
+            only_calls: false,
+            called: String::new(),
+            repositories,
             transactional: super::calls::transactional(&names),
             kept: vec![],
             rows: HashMap::new(),
@@ -406,13 +513,45 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
-        super::calls::uses_repository(file, &me.library.repositories) || me.makes_queries(file)
+        super::calls::uses_repository(file, &me.library.repositories)
+            || makes_queries(&me.library.model, file)
     }
 
-    fn may_send(me: &Interpreter<'p, Self>, callee: Callee<'p>, owner: Option<Type<'p>>) -> bool {
-        let lineage = owner.map_or(vec![], |ty| me.names.lineage(ty));
-        let mut files = lineage.iter().map(|ty| ty.file).chain([callee.file]);
-        files.any(|file| me.makes_queries(file)) || super::calls::may_call(callee.function, owner)
+    fn can_send(me: &Interpreter<'p, Self>, file: &File, function: &Function) -> bool {
+        me.library.has_queries(file) || me.library.has_calls(file, function)
+    }
+
+    fn is_aside(me: &Interpreter<'p, Self>, file: &'p File, own: bool) -> bool {
+        // What only has calls is of interest for what it gives back, if it is reported on
+        // its own.
+        !me.is_relevant(file) || (own || me.library.is_quiet) && !me.library.has_queries(file)
+    }
+
+    fn begin(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, _owner: Option<Type<'p>>) {
+        me.library.is_quiet = !me.library.has_calls(callee.file, callee.function);
+        me.library.only_calls = !me.library.has_queries(callee.file);
+    }
+
+    fn simplify(me: &mut Interpreter<'p, Self>, callee: Callee<'p>) -> Option<Box<dyn Statements>> {
+        let library = &mut me.library;
+        if library.is_quiet || library.only_calls {
+            return None;
+        }
+        // No query gets lost since somebody looks at the calls as well.
+        library.is_quiet = true;
+        let why = "the calls such as save and findById, with which there is too much to follow";
+        Some(super::calls::unfollowed(
+            &library.model,
+            why,
+            callee.function.span,
+        ))
+    }
+
+    fn too_large(&self, why: &str, span: Span) -> Box<dyn Statements> {
+        match self.only_calls {
+            true => super::calls::unfollowed(&self.model, why, span),
+            false => self.hole(why, span),
+        }
     }
 
     fn reset(&mut self) {
@@ -760,32 +899,6 @@ pub fn hole(model: &Rc<Model>, why: &str, span: Span) -> Box<dyn Statements> {
 }
 
 impl<'p> Interpreter<'p, QueryDsl<'p>> {
-    /// Whether a file has something that queries are made of.
-    fn makes_queries(&self, file: &File) -> bool {
-        file.imports.iter().any(|i| {
-            let (of, name) = (last(parent(&i.path)), last(&i.path));
-            let q_type = self.q_type(file, of).or(self.q_type(file, name));
-            let others = [
-                "com.querydsl",
-                "jakarta.persistence.EntityManager",
-                "javax.persistence.EntityManager",
-                "jakarta.persistence.PersistenceContext",
-                "javax.persistence.PersistenceContext",
-                "jakarta.persistence.criteria",
-                "javax.persistence.criteria",
-                "org.hibernate.Session",
-                "org.springframework.data.jpa.domain",
-            ];
-            // `jakarta.persistence.*` has all of them that are in there.
-            let inside = |o: &str| {
-                let rest = o.strip_prefix(&*i.path);
-                i.wildcard && rest.is_some_and(|rest| rest.starts_with('.'))
-            };
-            let is_one = |o: &&str| i.path.starts_with(*o) || inside(o);
-            others.iter().any(is_one) || q_type.is_some()
-        })
-    }
-
     /// Whether the library gives the value a method of this name.
     pub fn has_member(&self, object: &V<'p>, name: &str) -> bool {
         if jvm::SCOPE.contains(&name) {

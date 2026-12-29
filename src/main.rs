@@ -14,9 +14,8 @@ mod report;
 mod sqlalchemy;
 mod steps;
 
-use eval::Sent;
 use program::{File, FileId, Program};
-use report::Dialect;
+use report::{Dialect, Found};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -99,8 +98,8 @@ fn run(args: Vec<String>) -> Result<String, String> {
 #[derive(Default)]
 pub struct Input {
     pub program: Program,
-    /// Statements that a `.oir` file has.
-    pub sent: Vec<Sent>,
+    /// What a `.oir` file has after the program.
+    pub found: Found,
     /// The one that was asked for, or else the one that a `.oir` file is for.
     pub database: Option<Dialect>,
 }
@@ -121,17 +120,17 @@ impl Input {
     /// The text of a step, or what `ormc` prints if none is asked for.
     fn go_on(&mut self, emit: Option<&str>, steps: bool) -> Result<String, String> {
         if emit == Some("prog") {
-            return match self.sent.is_empty() {
+            return match self.found.sent.is_empty() {
                 true => Ok(oir::prog::write(&self.program)),
                 false => Err("statements cannot become a program again".into()),
             };
         }
-        let sent = self.all();
+        let found = self.all();
         let dialect = self.database.unwrap_or(Dialect::MySql);
         match emit {
-            None if steps => Ok(steps::steps(&self.program, &sent)),
-            None => Ok(report::report(&self.program, &sent, dialect)),
-            Some("sql") => oir::sql::write(&self.program, &oir::sql::lower(&sent, dialect)),
+            None if steps => Ok(steps::steps(&self.program, &found.sent)),
+            None => Ok(report::report(&self.program, &found, dialect)),
+            Some("sql") => oir::sql::write(&self.program, &oir::sql::lower(&found, dialect)),
             Some(name) => Err(format!(
                 "`{name}` has no form as .oir yet, only `prog` and `sql`"
             )),
@@ -139,9 +138,16 @@ impl Input {
     }
 
     /// Everything that is sent, by the code and by statements that are there already.
-    pub fn all(&mut self) -> Vec<Sent> {
-        let mut all = report::find(&self.program);
-        all.append(&mut self.sent);
+    pub fn all(&mut self) -> Found {
+        let mut all = report::find_all(&self.program);
+        let Found { sent, about, tests } = std::mem::take(&mut self.found);
+        all.sent.extend(sent);
+        for line in about {
+            if !all.about.contains(&line) {
+                all.about.push(line);
+            }
+        }
+        all.tests += tests;
         all
     }
 
@@ -177,8 +183,9 @@ impl Input {
                 }
                 "sql.statement" => {
                     let one = oir::sql::read(op, &given, &mut self.database)?;
-                    self.sent.push(one);
+                    self.found.sent.push(one);
                 }
+                "sql.about" | "sql.tests_left_out" => oir::sql::read_about(op, &mut self.found)?,
                 name => return op.wrong(format!("found `{name}`, which no dialect has")),
             }
         }

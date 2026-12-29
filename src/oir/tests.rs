@@ -4,7 +4,7 @@ use crate::eval::Sent;
 use crate::program::{
     BinaryOp, Exit, ExprKind, Literal, Node, Program, StmtKind, TypeKind, UnaryOp,
 };
-use crate::report::{Dialect, find, report};
+use crate::report::{Dialect, Found, find_all, report};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
@@ -74,10 +74,10 @@ fn memory(sent: &[Sent]) -> Vec<(String, Span, Guard, sql::Text)> {
 fn statements_are_the_same_from_a_file() {
     let mut count = 0;
     for (name, program) in programs() {
-        let sent = find(&program);
+        let sent = find_all(&program);
         for dialect in BOTH {
             let statements = sql::lower(&sent, dialect);
-            count += statements.len();
+            count += statements.sent.len();
             let text = sql::write(&program, &statements).unwrap();
             let before = report(&program, &sent, dialect);
             let after = reported(&text);
@@ -89,14 +89,14 @@ fn statements_are_the_same_from_a_file() {
             );
             let again = elsewhere(|| {
                 let input = input(&text).unwrap();
-                sql::write(&input.program, &sql::lower(&input.sent, dialect)).unwrap()
+                sql::write(&input.program, &sql::lower(&input.found, dialect)).unwrap()
             });
             assert!(text == again, "{what}: {}", first_difference(&text, &again));
             // With all files, so that they keep their numbers.
             let paths: Vec<&str> = program.files.iter().map(|f| &*f.path).collect();
             let text = text::write("sql", &paths, true, &sql::ops(&statements).unwrap());
             let read = input(&text).unwrap();
-            assert_eq!(memory(&statements), memory(&read.sent), "{what}");
+            assert_eq!(memory(&statements.sent), memory(&read.found.sent), "{what}");
         }
     }
     assert!(count > 1500, "{count}");
@@ -108,6 +108,10 @@ use sql = 1
 
 file Orders = "Shop/Orders.cs"
 file Orders_2 = "Old/Orders.cs"
+
+sql.about "it uses another version"
+
+sql.tests_left_out 3
 
 @Orders:42 sql.statement OrderQueries.Search when email != null or not `is open` {
   for postgresql
@@ -135,13 +139,25 @@ file Orders_2 = "Old/Orders.cs"
 sql.statement `two words` {
   text "SELECT 2"
 }
+
+@Orders:50 sql.statement OrderService.save when being(order, new) {
+  call Orders.save
+  alone
+  times "for each of orders"
+  text "INSERT INTO orders DEFAULT VALUES"
+}
+
+@Orders:51 sql.statement OrderService.all {
+  call
+  hole "the calls of a plugin"
+}
 "#;
 
 #[test]
 fn every_part_of_a_statement_has_a_form() {
     let again = elsewhere(|| {
         let input = input(STATEMENTS).unwrap();
-        sql::write(&input.program, &input.sent).unwrap()
+        sql::write(&input.program, &input.found).unwrap()
     });
     assert!(
         STATEMENTS == again,
@@ -201,7 +217,7 @@ fn a_question_keeps_what_it_is_about() {
         files: file.into_iter().collect(),
         ..Program::default()
     };
-    let sent = find(&program);
+    let sent = find_all(&program);
     let text = sql::write(&program, &sql::lower(&sent, Dialect::MySql)).unwrap();
     assert!(
         text.contains(r#"holds(email, `email.startsWith("a")`)"#),
@@ -226,7 +242,7 @@ fn with_condition(guard: Guard) -> Input {
     let asks = asks.join(", ");
     let text = format!("oir 1\nuse sql = 1\nsql.statement f {{\n  asks {asks}\n  text \"a\"\n}}");
     let mut input = input(&text).unwrap();
-    input.sent[0].guard = guard;
+    input.found.sent[0].guard = guard;
     input
 }
 
@@ -239,13 +255,16 @@ fn a_large_condition_is_written_in_steps() {
         one.or(a.negate().and(b))
     });
     let one = with_condition(odd.unwrap());
-    let text = sql::write(&one.program, &one.sent).unwrap();
+    let text = sql::write(&one.program, &one.found).unwrap();
     let given = "given $4 = a7 == null and $1 or a7 != null and $2";
     assert!(text.contains(given), "{text}");
-    assert_eq!(input(&text).unwrap().sent[0].guard, one.sent[0].guard);
+    assert_eq!(
+        input(&text).unwrap().found.sent[0].guard,
+        one.found.sent[0].guard
+    );
     let again = elsewhere(|| {
         let one = input(&text).unwrap();
-        sql::write(&one.program, &one.sent).unwrap()
+        sql::write(&one.program, &one.found).unwrap()
     });
     assert_eq!(text, again);
 }
@@ -267,10 +286,10 @@ fn a_condition_that_is_too_large_is_an_error() {
             "oir 1\nuse sql = 1\nsql.statement f {{\n  asks {}\n  text \"a\"\n}}",
             all.join(", ")
         );
-        let guard = one.sent.remove(0).guard;
-        one.sent = input(&text).unwrap().sent;
-        one.sent[0].guard = guard;
-        sql::write(&one.program, &one.sent)
+        let guard = one.found.sent.remove(0).guard;
+        one.found.sent = input(&text).unwrap().found.sent;
+        one.found.sent[0].guard = guard;
+        sql::write(&one.program, &one.found)
     };
     assert_eq!(
         asks(&["a", "b"]).unwrap_err(),
@@ -325,7 +344,7 @@ fn fixed(exists: bool, guard: Guard) -> [Sent; 1] {
 #[test]
 fn a_place_that_never_sends_anything_stays() {
     let program = Program::default();
-    let sent = fixed(false, Guard::ALWAYS);
+    let sent = Found::from(Vec::from(fixed(false, Guard::ALWAYS)));
     let text = sql::write(&program, &sql::lower(&sent, Dialect::MySql)).unwrap();
     let before = report(&program, &sent, Dialect::MySql);
     assert!(before.contains("1 queries"), "{before}");
@@ -343,6 +362,7 @@ fn a_condition_that_nobody_could_use_is_a_hole() {
     let pairs = first.into_iter().enumerate();
     let pairs = pairs.map(|(i, a)| a.and(is("b", i)));
     let sent: Vec<Sent> = pairs.flat_map(|pair| fixed(true, pair)).collect();
+    let sent = Found::from(sent);
     let program = Program::default();
     let text = sql::write(&program, &sql::lower(&sent, Dialect::MySql)).unwrap();
     let start = "sql.statement find when `a condition that is too large to write` {";
@@ -350,7 +370,7 @@ fn a_condition_that_nobody_could_use_is_a_hole() {
     assert!(text.contains(start) && text.contains(hole), "{text}");
     let again = elsewhere(|| {
         let one = input(&text).unwrap();
-        sql::write(&one.program, &one.sent).unwrap()
+        sql::write(&one.program, &one.found).unwrap()
     });
     assert_eq!(text, again);
 }
@@ -379,7 +399,7 @@ fn too_many_conditions_stay_a_hole() {
         ..Program::default()
     };
     elsewhere(|| {
-        let sent = find(&program);
+        let sent = find_all(&program);
         let text = sql::write(&program, &sql::lower(&sent, Dialect::MySql)).unwrap();
         assert!(text.contains(r#"hole "too m"#), "{text}");
         assert_eq!(reported(&text), report(&program, &sent, Dialect::MySql));
@@ -515,7 +535,7 @@ fn a_file_for_another_database_is_an_error() {
     let error = other.step(STATEMENTS).unwrap_err().to_string();
     assert_eq!(
         error,
-        "8:3: this statement is for postgresql, not for mysql"
+        "12:3: this statement is for postgresql, not for mysql"
     );
     let any = STATEMENTS.replace("  for postgresql\n", "");
     for database in BOTH {
@@ -817,7 +837,7 @@ fn programs_are_the_same_from_a_file() {
             let again = prog::write(&input.program);
             assert!(text == again, "{name}: {}", first_difference(&text, &again));
             let after = input.all();
-            let before = elsewhere(|| BOTH.map(|d| report(&program, &find(&program), d)));
+            let before = elsewhere(|| BOTH.map(|d| report(&program, &find_all(&program), d)));
             let after = BOTH.map(|d| report(&input.program, &after, d));
             assert!(
                 before == after,

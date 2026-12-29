@@ -30,11 +30,14 @@ use std::rc::Rc;
 
 pub use version::{others as other_versions, versions};
 
-pub fn find(program: &Program) -> Vec<Sent> {
+/// What the program sends, and how many files with tests have calls that are left out.
+pub fn find(program: &Program) -> (Vec<Sent>, usize) {
     let model = Rc::new(mapping::Model::new(program));
-    let mut sent = interpret(program, querydsl::QueryDsl::new(model.clone(), program));
+    let library = querydsl::QueryDsl::new(model.clone(), program);
+    let tests = library.tests_left_out(program);
+    let mut sent = interpret(program, library);
     sent.extend(spring::find(program, &model));
-    sent
+    (sent, tests)
 }
 
 fn print(query: &sql::Query, dialect: Dialect) -> Statement {

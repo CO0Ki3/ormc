@@ -4,7 +4,7 @@ use crate::eval::Sent;
 use crate::guard::{Atom, answers};
 use crate::oir::prog;
 use crate::program::Program;
-use crate::report::{Dialect, variants};
+use crate::report::{Dialect, calls, variants};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -22,13 +22,24 @@ pub fn steps(program: &Program, sent: &[Sent]) -> String {
         &prog::write(program),
     );
     let mut before = "";
-    for one in sent {
+    for one in sent.iter().filter(|one| one.query.call().is_none()) {
         let _ = writeln!(out, "## `{}`, line {}\n", one.function, one.span.line);
         if one.function == before {
             let _ = writeln!(out, "Another statement of the same function.\n");
         }
         before = &one.function;
         query(&mut out, one);
+    }
+    let calls = calls(sent, program, Dialect::MySql);
+    if !calls.is_empty() {
+        section(
+            &mut out,
+            "## Calls without a query",
+            "Nobody wrote a query for these, so there are no steps in between. What they send \
+             follows from the mapping and from the object. Equal calls stand together, as in the \
+             report. This is for MySQL.",
+            &calls,
+        );
     }
     out
 }

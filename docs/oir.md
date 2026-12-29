@@ -208,6 +208,9 @@ or `when false` if the place never sends anything.
 | `then "for what" { .. }` | a statement that the ORM sends after this one, and for what |
 | `note "what to know"` | for somebody who reads the statement. The report shows it. |
 | `for mysql` | only for this database, or for `postgresql`. Without it, for all. |
+| `call Carts.save` | nobody wrote a query for it: it is what this method sends. The report shows equal ones once, with their places. Without a name it stands for several calls. |
+| `alone` | the code around such a call decides whether it is sent, so it stays at its place |
+| `times "for each of carts"` | how often the statement is sent, in words, if not once |
 | `asks a, b == null` | the statement also depends on these questions, though no part says so |
 | `partial` | there are more cases than the file has |
 
@@ -237,6 +240,25 @@ or `when false` if the place never sends anything.
     hole "a filter from a plugin" = "1 = 1" when plugin != null
   }
 }
+```
+
+```oir
+@Orders:51 sql.statement CartService.add when being(cart, new) {
+  call Carts.save
+  text "insert into carts (name) values (?)"
+  then "for each new one of cart.items" {
+    text "insert into cart_items (cart_id) values (?)"
+  }
+}
+```
+
+Two operations are about all statements. `sql.about "what to know"` is a line at the top of
+the report, and `sql.tests_left_out` says in how many files with tests there are such calls
+that are not in this file.
+
+```oir
+sql.about "bills uses Hibernate 5. The statements are those of Hibernate 6.6."
+sql.tests_left_out 12
 ```
 
 ormc writes one statement for each case, and cuts it in front of its clauses so that it can

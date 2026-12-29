@@ -243,12 +243,13 @@ fn lines(methods: &str) -> Vec<String> {
         assert_eq!(file.errors, [], "{path}");
         program.files.push(file);
     }
-    let text = crate::report::report(&program, Dialect::MySql);
+    let text = crate::report::report(&program, &crate::report::find_all(&program), Dialect::MySql);
     let mut out: Vec<String> = vec![];
     let mut is_ours = false;
     for line in text.lines() {
         match line.strip_prefix("  ") {
-            None => is_ours = line.starts_with("Shop.java"),
+            None => is_ours = !line.starts_with("Model.java"),
+            Some(line) if line.starts_with("called in ") => {}
             Some(line) if is_ours => out.push(match line.split_once(" from ") {
                 Some((_, rest)) if line.starts_with("select") => format!("select from {rest}"),
                 _ => line.into(),
@@ -363,4 +364,112 @@ fn calls_are_found_wherever_they_are() {
             lines(code)
         );
     }
+}
+
+/// The report on some files.
+fn report(files: &[(&str, &str)]) -> String {
+    let mut program = crate::program::Program::default();
+    for (path, text) in files {
+        let id = crate::program::FileId(program.files.len() as u32);
+        let file = crate::frontend::parse(path, text, id).unwrap();
+        assert_eq!(file.errors, [], "{path}");
+        program.files.push(file);
+    }
+    crate::report::report(&program, &crate::report::find_all(&program), Dialect::MySql)
+}
+
+const CART: &str = "package shop;
+    @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; }
+    interface Carts extends JpaRepository<Cart, Long> { long countById(long id); }";
+
+#[test]
+fn equal_calls_stand_together() {
+    let shop = "package shop; class Shop { Carts carts;
+        void a(Long id) { carts.findById(id); }
+        void b(Long key) { carts.findById(key); carts.count(); }
+        void c(Long id) {
+            if (id != null) carts.findById(id);
+        } }";
+    let stock = "package shop; class Stock { Carts carts;
+        void d(Long id) { carts.findById(id); } }";
+    let text = report(&[
+        ("Cart.java", CART),
+        ("Shop.java", shop),
+        ("Stock.java", stock),
+    ]);
+    assert_eq!(
+        text,
+        "What gets one object by its id is not sent if the session has that object already.
+
+Cart.java:3 Carts.countById
+  select count(c1_0.id) from cart c1_0 where c1_0.id=?
+
+Carts.findById
+  select c1_0.id from cart c1_0 where c1_0.id=?
+  called in Shop.java:2, 3
+            Stock.java:2
+
+Carts.count
+  select count(*) from cart c1_0
+  called in Shop.java:3
+
+Shop.java:5 Shop.c
+  if id != null
+  select c1_0.id from cart c1_0 where c1_0.id=?
+
+1 queries, 0 of them with parts that are not understood, and 5 calls such as save and findById, \
+0 of them with such parts
+"
+    );
+}
+
+#[test]
+fn calls_in_tests_are_left_out_unless_they_are_all_there_is() {
+    let code = "package shop; class Shop { Carts carts; void a(Long id) { carts.findById(id); } }";
+    let test = "package shop; class ShopTest { Carts carts; void b() { carts.count(); } }";
+    let other = "package shop; class SizeTest { void c() {} }";
+    let main = ("src/main/java/Shop.java", code);
+    let tests = [
+        ("src/test/java/ShopTest.java", test),
+        ("src/test/java/SizeTest.java", other),
+    ];
+    let all = report(&[("src/main/java/Cart.java", CART), main, tests[0], tests[1]]);
+    assert!(
+        all.contains("Calls in 1 file with tests are left out.\n"),
+        "{all}"
+    );
+    assert!(
+        all.contains("Carts.findById") && !all.contains("Carts.count\n"),
+        "{all}"
+    );
+    let only = report(&[("src/test/java/Cart.java", CART), tests[0], tests[1]]);
+    assert!(
+        only.contains("Carts.count\n") && !only.contains("left out"),
+        "{only}"
+    );
+}
+
+/// A query stays although there is too much to follow together with the calls.
+#[test]
+fn no_query_gets_lost_because_of_the_calls() {
+    let many: String = (0..60)
+        .map(|n| format!("if (o.f{n}()) {{ cart = carts.findById(id).orElse(cart); }} "))
+        .collect();
+    let shop = format!(
+        "package shop; import jakarta.persistence.EntityManager;
+         class Shop {{ Carts carts; EntityManager em;
+             void a(Long id, Other o) {{
+                 em.createQuery(\"select c from Cart c\").getResultList();
+                 Cart cart = null; {many} carts.save(cart);
+             }} }}"
+    );
+    let text = report(&[("Cart.java", CART), ("Shop.java", &shop)]);
+    assert!(
+        text.contains("Shop.java:4 Shop.a\n  select c1_0.id from cart c1_0\n"),
+        "{text}"
+    );
+    let missing =
+        "not understood: the calls such as save and findById, with which there is too much";
+    assert!(text.contains(missing), "{text}");
+    assert!(text.contains("2 queries, 0 of them"), "{text}");
 }

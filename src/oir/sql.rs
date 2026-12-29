@@ -4,7 +4,7 @@ use super::{Arg, Given, Kind, Op, Result, Term, wrong};
 use crate::eval::{Sent, Statements};
 use crate::guard::{Atom, Guard, Test, add_new};
 use crate::program::{Program, Span};
-use crate::report::{Asked, Dialect, Load, Statement, is_many, places, variants};
+use crate::report::{Asked, Dialect, Found, Load, Statement, is_alone, is_many, places, variants};
 use std::collections::BTreeSet;
 
 /// A statement of a file, of which all is known but the answers to its questions.
@@ -16,6 +16,12 @@ pub struct Text {
     order: Vec<Atom>,
     /// There are more cases than the file has.
     is_partial: bool,
+    /// The method that sends it, if nobody wrote a query. Nothing in it if there are several.
+    call: Option<String>,
+    /// The code around such a call decides whether it is sent.
+    is_alone: bool,
+    /// How often it is sent, in words, if that is not once.
+    times: String,
     pieces: Vec<Piece>,
     then: Vec<Then>,
     /// What somebody who reads it should know.
@@ -122,6 +128,14 @@ impl Statements for Text {
         notes.map(|(_, note)| note.clone()).collect()
     }
 
+    fn call(&self) -> Option<&str> {
+        self.call.as_deref()
+    }
+
+    fn first(&self, _: &BTreeSet<Atom>, _: Dialect) -> String {
+        self.times.clone()
+    }
+
     fn text(&self) -> Option<&Text> {
         Some(self)
     }
@@ -144,14 +158,18 @@ impl Text {
     pub fn is_partial(&self) -> bool {
         self.is_partial
     }
+
+    pub fn is_alone(&self) -> bool {
+        self.is_alone
+    }
 }
 
 // ---- from queries to statements
 
 /// One statement for each case of each query. What is from a file already stays as it is.
-pub fn lower(sent: &[Sent], dialect: Dialect) -> Vec<Sent> {
+pub fn lower(found: &Found, dialect: Dialect) -> Found {
     let mut out = vec![];
-    for all in places(sent) {
+    for all in places(&found.sent) {
         let known = all
             .iter()
             .map(|one| Some((one.guard.clone(), one.query.text()?.clone())));
@@ -164,7 +182,11 @@ pub fn lower(sent: &[Sent], dialect: Dialect) -> Vec<Sent> {
             query: Box::new(text),
         }));
     }
-    out
+    Found {
+        sent: out,
+        about: found.about.clone(),
+        tests: found.tests,
+    }
 }
 
 const TOO_LARGE: &str = "a condition that is too large to write";
@@ -178,6 +200,8 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
     } = asked;
     let mut named = vec![];
     let mut out = vec![];
+    let call = all[0].query.call().map(String::from);
+    let is_alone = is_alone(all);
     for mut variant in found {
         let is_too_large =
             |guard: &Guard| guard.cases(&atoms).is_none() && guard.steps(&atoms).is_none();
@@ -206,6 +230,9 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
             dialect: Some(dialect),
             order,
             is_partial,
+            call: call.clone(),
+            is_alone,
+            times: variant.first,
             pieces: pieces(variant.statement),
             then: then.collect(),
             notes: notes.collect(),
@@ -214,7 +241,12 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
     }
     if out.is_empty() {
         // The report has the place, even if nothing is ever sent there.
-        out.push((Guard::NEVER, Text::default()));
+        let text = Text {
+            call,
+            is_alone,
+            ..Text::default()
+        };
+        out.push((Guard::NEVER, text));
     }
     // The report counts the questions that change nothing, too. And with many of them their
     // order can be seen in it. The first case says what the conditions do not.
@@ -328,15 +360,22 @@ fn clauses(text: &str) -> impl Iterator<Item = &str> {
 // ---- writing
 
 /// Statements as `.oir`. An error if one has a condition that nobody could read.
-pub fn write(program: &Program, sent: &[Sent]) -> std::result::Result<String, String> {
+pub fn write(program: &Program, found: &Found) -> std::result::Result<String, String> {
     let paths: Vec<&str> = program.files.iter().map(|f| &*f.path).collect();
-    Ok(super::text::write("sql", &paths, false, &ops(sent)?))
+    Ok(super::text::write("sql", &paths, false, &ops(found)?))
 }
 
-pub fn ops(sent: &[Sent]) -> std::result::Result<Vec<Op>, String> {
+pub fn ops(found: &Found) -> std::result::Result<Vec<Op>, String> {
     let mut given = Given::default();
-    let mut out = vec![];
-    for one in sent {
+    let new = |name: &str| Op::new(name, Span::NOWHERE);
+    let about = found.about.iter();
+    let about = about.map(|line| new("sql.about").arg(Term::text(line, Span::NOWHERE)));
+    let mut out: Vec<Op> = about.collect();
+    if found.tests > 0 {
+        let tests = Kind::Number(found.tests.to_string());
+        out.push(new("sql.tests_left_out").arg(Term::new(tests, Span::NOWHERE)));
+    }
+    for one in &found.sent {
         let Some(text) = one.query.text() else {
             continue;
         };
@@ -359,6 +398,9 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
         dialect,
         order,
         is_partial,
+        call,
+        is_alone,
+        times,
         pieces,
         then,
         notes,
@@ -370,6 +412,16 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
     }
     if *is_partial {
         body.push(new("partial"));
+    }
+    body.extend(call.iter().map(|name| match name.is_empty() {
+        true => new("call"),
+        false => new("call").arg(Term::code(name, *span)),
+    }));
+    if *is_alone {
+        body.push(new("alone"));
+    }
+    if !times.is_empty() {
+        body.push(new("times").arg(Term::text(times, *span)));
     }
     let mut writer = Writer {
         given,
@@ -480,6 +532,27 @@ pub fn asks(op: &Op, given: &Given, order: &mut Vec<Atom>) -> Result<()> {
     Ok(())
 }
 
+/// Reads what is said about all statements.
+pub fn read_about(op: &Op, found: &mut Found) -> Result<()> {
+    op.has_no(true, true)?;
+    if op.name == "sql.about" {
+        let [line] = op.args("\"what to know\"")?;
+        let line = line.value(op.place)?.as_text()?;
+        found.about.push(line.into());
+        return Ok(());
+    }
+    let [count] = op.args("NUMBER")?;
+    let count = match &count.value(op.place)?.kind {
+        Kind::Number(count) => count.parse::<u32>().ok(),
+        _ => None,
+    };
+    let Some(count) = count else {
+        return op.wrong("expected the number of files");
+    };
+    found.tests += count as usize;
+    Ok(())
+}
+
 /// Reads a `sql.statement`. The database that its statements are for has to be the same one
 /// as before, if there is one.
 pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Sent> {
@@ -495,6 +568,26 @@ pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Se
                 op.has_no(true, true)?;
                 op.args::<0>("")?;
                 text.is_partial = true;
+            }
+            "call" => {
+                op.has_no(true, true)?;
+                text.call = Some(match &op.args[..] {
+                    [] => String::new(),
+                    _ => {
+                        let [name] = op.args("METHOD")?;
+                        name.value(op.place)?.as_code()?
+                    }
+                });
+            }
+            "alone" => {
+                op.has_no(true, true)?;
+                op.args::<0>("")?;
+                text.is_alone = true;
+            }
+            "times" => {
+                op.has_no(true, true)?;
+                let [times] = op.args("\"how often it is sent\"")?;
+                text.times = times.value(op.place)?.as_text()?.into();
             }
             "for" => {
                 op.has_no(true, true)?;

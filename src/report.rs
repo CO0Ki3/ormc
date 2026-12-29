@@ -12,7 +12,7 @@ pub enum Dialect {
     PostgreSql,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Statement {
     pub sql: String,
     /// What the question marks stand for, in order.
@@ -22,7 +22,7 @@ pub struct Statement {
 }
 
 /// A statement that an ORM sends after another one, as often as the rows ask for it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Load {
     /// For what it is sent, in words, since nobody can count that in the source.
     pub when: String,
@@ -43,12 +43,40 @@ impl Dialect {
     }
 }
 
+/// What a program sends, and what there is to say about all of it.
+#[derive(Default)]
+pub struct Found {
+    pub sent: Vec<Sent>,
+    /// Lines at the top of the report.
+    pub about: Vec<String>,
+    /// How many files with tests have calls that are left out.
+    pub tests: usize,
+}
+
+impl From<Vec<Sent>> for Found {
+    fn from(sent: Vec<Sent>) -> Found {
+        Found {
+            sent,
+            ..Found::default()
+        }
+    }
+}
+
 /// All queries of the ORMs that are known.
+#[cfg(test)]
 pub fn find(program: &Program) -> Vec<Sent> {
-    let mut sent = crate::hibernate::find(program);
+    find_all(program).sent
+}
+
+pub fn find_all(program: &Program) -> Found {
+    let (mut sent, tests) = crate::hibernate::find(program);
     sent.extend(crate::sqlalchemy::find(program));
     sent.extend(crate::gorm::find(program));
-    sent
+    let about = match sent.is_empty() {
+        true => vec![],
+        false => crate::hibernate::other_versions(&program.settings.hibernate),
+    };
+    Found { sent, about, tests }
 }
 
 /// More conditions than this give too many statements to list.
@@ -88,8 +116,9 @@ pub fn places(sent: &[Sent]) -> Vec<Vec<&Sent>> {
     let mut places: Vec<Vec<&Sent>> = vec![];
     let mut known = HashMap::new();
     for one in sent {
+        // A line can have a query and a call, or two calls.
         let index = *known
-            .entry((one.span, &one.function))
+            .entry((one.span, &one.function, one.query.call()))
             .or_insert(places.len());
         if index == places.len() {
             places.push(vec![]);
@@ -295,93 +324,173 @@ fn simple(guard: &Guard, atoms: &BTreeSet<Atom>) -> Vec<Vec<(Atom, bool)>> {
 }
 
 /// What `ormc` prints. The program says which files there are.
-pub fn report(program: &Program, sent: &[Sent], dialect: Dialect) -> String {
+pub fn report(program: &Program, found: &Found, dialect: Dialect) -> String {
+    let Found { sent, about, tests } = found;
     let mut out = String::new();
-    let (mut queries, mut partly) = (0, 0);
-    let (mut calls, mut partly_called) = (0, 0);
-    let place = |span: Span| match program.files.get(span.file.0 as usize) {
-        Some(file) => format!("{}:{}", file.path, span.line),
-        None => "?".into(),
-    };
-    if !sent.is_empty() {
-        for line in crate::hibernate::other_versions(&program.settings.hibernate) {
-            let _ = writeln!(out, "{line}\n");
-        }
+    let (calls, queries): (Vec<_>, Vec<_>) = places(sent)
+        .into_iter()
+        .partition(|all| all[0].query.call().is_some());
+    for line in about {
+        let _ = writeln!(out, "{line}\n");
     }
-    let places = places(sent);
-    if places.iter().any(|all| all[0].query.is_call()) {
-        let _ = writeln!(
+    if !calls.is_empty() {
+        out.push_str("What gets one object by its id is not sent if the session has that object already.\n\n");
+    }
+    let mut partly = 0;
+    for all in &queries {
+        let (body, is_partly) = body(all, program, dialect, None);
+        partly += is_partly as usize;
+        let one = all[0];
+        let _ = writeln!(out, "{} {}\n{body}", place(program, one.span), one.function);
+    }
+    let (text, partly_called) = calls_together(&calls, program, dialect);
+    out += &text;
+    if *tests > 0 {
+        let files = if *tests == 1 { "file" } else { "files" };
+        let _ = writeln!(out, "Calls in {tests} {files} with tests are left out.\n");
+    }
+    let _ = write!(
+        out,
+        "{} queries, {partly} of them with parts that are not understood",
+        queries.len()
+    );
+    if !calls.is_empty() {
+        let _ = write!(
             out,
-            "What gets one object by its id is not sent if the session has that object already.\n"
+            ", and {} calls such as save and findById, {partly_called} of them with such parts",
+            calls.len()
         );
     }
-    for all in &places {
+    out.push('\n');
+    out
+}
+
+fn place(program: &Program, span: Span) -> String {
+    match program.files.get(span.file.0 as usize) {
+        Some(file) => format!("{}:{}", file.path, span.line),
+        None => "?".into(),
+    }
+}
+
+/// Whether the code around a call decides if it is sent, so that it stays at its place.
+pub fn is_alone(all: &[&Sent]) -> bool {
+    all[0].query.call().is_some_and(|name| {
+        let depends = |one: &&Sent| match one.query.text() {
+            Some(text) => text.is_alone(),
+            None => one.guard != Guard::ALWAYS,
+        };
+        name.is_empty() || all.iter().any(depends)
+    })
+}
+
+/// The calls of a program in the form of the report.
+pub fn calls(sent: &[Sent], program: &Program, dialect: Dialect) -> String {
+    let calls = places(sent).into_iter();
+    let calls: Vec<_> = calls.filter(|all| all[0].query.call().is_some()).collect();
+    calls_together(&calls, program, dialect).0
+}
+
+/// Calls that send the same stand together, with their places below. One that depends on a
+/// condition in the code stays on its own. Also gives how many have a hole.
+fn calls_together(calls: &[Vec<&Sent>], program: &Program, dialect: Dialect) -> (String, usize) {
+    let mut groups: Vec<(String, String, Vec<String>)> = vec![];
+    let mut known = HashMap::new();
+    let mut partly = 0;
+    for all in calls {
         let one = all[0];
-        let (variants, asked) = variants(all, dialect);
-        let conditions = asked.atoms.len();
-        let statements = variants.iter().flat_map(|v| {
-            let loads = v.then.iter().map(|load| &load.statement);
-            std::iter::once(&v.statement).chain(loads)
-        });
-        let holes: Vec<_> = statements.flat_map(|s| &s.holes).collect();
-        let (all, open) = match one.query.is_call() {
-            true => (&mut calls, &mut partly_called),
-            false => (&mut queries, &mut partly),
-        };
-        *all += 1;
-        *open += !holes.is_empty() as usize;
-        let _ = writeln!(out, "{} {}", place(one.span), one.function);
-        let shown = if variants.len() > 1 << LIST {
-            2
-        } else {
-            variants.len()
-        };
-        let mut before: &[Load] = &[];
-        for variant in ends(&variants, shown) {
-            if !variant.when.is_empty() {
-                let _ = writeln!(out, "  if {}", variant.when);
-            }
-            if !variant.first.is_empty() {
-                let _ = writeln!(out, "  {}", variant.first);
-            }
-            let _ = writeln!(out, "  {}", variant.statement.sql);
-            if !variant.then.is_empty() && variant.then == before {
-                let _ = writeln!(out, "  then the same as above");
-                continue;
-            }
-            for load in &variant.then {
-                let _ = writeln!(out, "{}", format!("  then {}", load.when).trim_end());
-                let _ = writeln!(out, "  {}", load.statement.sql);
-            }
-            before = &variant.then;
+        let at = place(program, one.span);
+        let (body, is_partly) = body(all, program, dialect, Some(one.span));
+        partly += is_partly as usize;
+        let name = one.query.call().unwrap_or("");
+        if is_alone(all) {
+            groups.push((format!("{at} {}", one.function), body, vec![]));
+            continue;
         }
-        let notes: BTreeSet<_> = variants.iter().flat_map(|v| &v.notes).collect();
-        for note in notes {
-            let _ = writeln!(out, "  note: {note}");
+        let key = (name.to_string(), body);
+        let index = *known.entry(key.clone()).or_insert(groups.len());
+        if index == groups.len() {
+            groups.push((key.0, key.1, vec![]));
         }
-        if shown < variants.len() || conditions > TRY || asked.is_partial {
-            let _ = writeln!(out, "  and more, depending on {conditions} conditions");
+        let places = &mut groups[index].2;
+        if !places.contains(&at) {
+            places.push(at);
         }
-        let mut told = HashSet::new();
-        for (why, span) in holes {
-            if told.insert((why, span)) {
-                let _ = writeln!(out, "  not understood: {why} ({})", place(*span));
+    }
+    let mut out = String::new();
+    for (title, body, places) in groups {
+        let _ = write!(out, "{title}\n{body}");
+        // The lines of one file stand together.
+        let mut files: Vec<(&str, Vec<&str>)> = vec![];
+        for place in &places {
+            let (file, line) = place.rsplit_once(':').unwrap_or((place, ""));
+            match files.iter_mut().find(|(known, _)| *known == file) {
+                Some((_, lines)) => lines.push(line),
+                None => files.push((file, vec![line])),
             }
+        }
+        for (n, (file, lines)) in files.iter().enumerate() {
+            let start = if n == 0 { "called in" } else { "         " };
+            let _ = writeln!(out, "  {start} {file}:{}", lines.join(", "));
         }
         out.push('\n');
     }
-    if calls > 0 {
-        let _ = writeln!(
-            out,
-            "{calls} calls such as save, findById and delete, {partly_called} of them with parts \
-             that are not understood"
-        );
+    (out, partly)
+}
+
+/// The statements of one place, and whether there is a hole in them. What is not understood
+/// at the place itself goes without it, if the report gives that elsewhere.
+fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>) -> (String, bool) {
+    let mut out = String::new();
+    let (variants, asked) = variants(all, dialect);
+    let conditions = asked.atoms.len();
+    let statements = variants.iter().flat_map(|v| {
+        let loads = v.then.iter().map(|load| &load.statement);
+        std::iter::once(&v.statement).chain(loads)
+    });
+    let holes: Vec<_> = statements.flat_map(|s| &s.holes).collect();
+    let is_partly = !holes.is_empty();
+    let shown = if variants.len() > 1 << LIST {
+        2
+    } else {
+        variants.len()
+    };
+    let mut before: &[Load] = &[];
+    for variant in ends(&variants, shown) {
+        if !variant.when.is_empty() {
+            let _ = writeln!(out, "  if {}", variant.when);
+        }
+        if !variant.first.is_empty() {
+            let _ = writeln!(out, "  {}", variant.first);
+        }
+        let _ = writeln!(out, "  {}", variant.statement.sql);
+        if !variant.then.is_empty() && variant.then == before {
+            let _ = writeln!(out, "  then the same as above");
+            continue;
+        }
+        for load in &variant.then {
+            let _ = writeln!(out, "{}", format!("  then {}", load.when).trim_end());
+            let _ = writeln!(out, "  {}", load.statement.sql);
+        }
+        before = &variant.then;
     }
-    let _ = writeln!(
-        out,
-        "{queries} queries, {partly} of them with parts that are not understood"
-    );
-    out
+    let notes: BTreeSet<_> = variants.iter().flat_map(|v| &v.notes).collect();
+    for note in notes {
+        let _ = writeln!(out, "  note: {note}");
+    }
+    if shown < variants.len() || conditions > TRY || asked.is_partial {
+        let _ = writeln!(out, "  and more, depending on {conditions} conditions");
+    }
+    let mut told = HashSet::new();
+    for (why, span) in holes {
+        if !told.insert((why, span)) {
+            continue;
+        }
+        let _ = match known == Some(*span) {
+            true => writeln!(out, "  not understood: {why}"),
+            false => writeln!(out, "  not understood: {why} ({})", place(program, *span)),
+        };
+    }
+    (out, is_partly)
 }
 
 /// All, or the first and the last.
@@ -720,7 +829,7 @@ pub(crate) mod tests {
             assert_eq!(file.errors, [], "{path}");
             program.files.push(file);
         }
-        report(&program, &find(&program), Dialect::MySql)
+        report(&program, &find_all(&program), Dialect::MySql)
     }
 
     const SHOP: &str = "package shop; import jakarta.persistence.*;

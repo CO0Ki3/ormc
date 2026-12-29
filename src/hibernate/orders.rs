@@ -1072,7 +1072,7 @@ impl<'a, 'p> Callers<'a, 'p> {
 }
 
 /// Tests ask for orders that the application never asks for.
-fn is_test(file: &File) -> bool {
+pub fn is_test(file: &File) -> bool {
     let mut parts = file.path.split('/').skip_while(|p| *p != "src").skip(1);
     let set = parts.next().unwrap_or("");
     set.starts_with("test") || set.ends_with("Test") || set.ends_with("Tests")
