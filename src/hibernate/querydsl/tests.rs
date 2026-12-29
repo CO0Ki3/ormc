@@ -316,3 +316,11 @@ fn a_method_with_source_adds_to_a_text() {
         ["n != null: select id from item where 1=1 and name = ?", "n == null: select id from item where 1=1"]
     );
 }
+
+#[test]
+fn a_round_ends_with_continue() {
+    let found = java(
+        "void f(boolean a) { for (int i : List.of(1, 2)) { if (a) { continue; } query.selectFrom(item).fetch(); } }",
+    );
+    assert_eq!(found, ["!a: ITEM"]);
+}

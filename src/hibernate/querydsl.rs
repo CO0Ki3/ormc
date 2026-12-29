@@ -354,6 +354,8 @@ impl<'p> QueryDsl<'p> {
 impl<'p> Library<'p> for QueryDsl<'p> {
     type Part = Part;
 
+    const CAREFUL: bool = true;
+
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
         file.imports.iter().any(|i| {
             let (of, name) = (last(parent(&i.path)), last(&i.path));
