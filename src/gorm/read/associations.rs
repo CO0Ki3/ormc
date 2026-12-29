@@ -210,6 +210,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             list: true,
             name: name.into(),
             scalar: false,
+            by_value: false,
             hole: None,
         };
         let mut many = many;
@@ -330,6 +331,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         Value::Part(Part::Association(Rc::new(Association {
             chain,
             object,
+            row: self.library.chains[chain].model.clone(),
             ty,
             relation,
             to,
@@ -387,6 +389,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             list: false,
             name: "the association".into(),
             scalar: false,
+            by_value: false,
             hole: None,
         };
         match name {
@@ -428,7 +431,11 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
     /// The structure has them from here on, and saves them again with itself.
     fn keep_association(&mut self, of: &Association<'p>, args: &Args<'p, Part<'p>>, call: &str) {
         let name = &of.relation.name;
-        let old = self.member(&of.object, name);
+        let row = of.row.clone().map(|row| self.go_deref(row));
+        let Some(row @ Value::Object(_)) = row else {
+            return;
+        };
+        let old = self.member(&row, name);
         let mut items = vec![];
         for value in std::iter::once(&old)
             .filter(|_| call == "Append")
@@ -449,7 +456,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 self.list(items)
             }
         };
-        self.go_set_field(of.object.clone(), name, new);
+        self.go_set_field(row, name, new);
     }
 
     /// `Append`, `Replace` and `Clear`
@@ -577,6 +584,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             list: false,
             name: "no row".into(),
             scalar: false,
+            by_value: false,
             hole: None,
         }
     }
@@ -639,6 +647,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             list: false,
             name: "the foreign keys".into(),
             scalar: false,
+            by_value: false,
             hole: None,
         };
         let values = Values::Rows(rows);

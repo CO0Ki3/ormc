@@ -379,10 +379,7 @@ impl<'p> Models<'p> {
             };
             let anonymous = ty.decl.supers.iter().any(|s| s == declared)
                 && last(&declared.name).split(' ').next() == Some(&field.name);
-            let mut kind = go.kind(names, &of);
-            while let Kind::Pointer(to) = &kind {
-                kind = go.kind(names, to);
-            }
+            let kind = pointed(go, names, &of);
             let ignored = is_ignored(&settings);
             let embedded = settings.contains_key("EMBEDDED");
             if (embedded || anonymous) && !ignored {
@@ -420,7 +417,20 @@ impl<'p> Models<'p> {
                     continue;
                 }
             }
-            out.push(self.one(go, names, ty.file, field, &settings, &kind));
+            let one = self.one(go, names, ty.file, field, &settings, &kind);
+            // Then it knows no model, and sends nothing for it.
+            let refused = match &kind {
+                Kind::List(of, _) => !matches!(
+                    pointed(go, names, of),
+                    Kind::Struct(_) | Kind::External(_) | Kind::Open(_)
+                ),
+                Kind::Map(_) | Kind::Any | Kind::Interface(_) | Kind::Function => true,
+                _ => false,
+            };
+            if refused && one.relation && one.readable {
+                holes.push(format!("{REFUSED} {}", field.name));
+            }
+            out.push(one);
         }
     }
 
@@ -447,10 +457,7 @@ impl<'p> Models<'p> {
             Kind::External(_) | Kind::Open(_) => Data::Other,
             Kind::Struct(of) if has_value(go, names, *of) => Data::Other,
             Kind::List(of, _) => {
-                let mut inner = go.kind(names, of);
-                while let Kind::Pointer(to) = &inner {
-                    inner = go.kind(names, to);
-                }
+                let inner = pointed(go, names, of);
                 // A type with a name can say how it is stored.
                 let named = field.ty.as_ref().filter(|ty| ty.name != "Array");
                 let named = named.and_then(|ty| go.find(names, file, &ty.name));
@@ -662,6 +669,9 @@ impl<'p> Models<'p> {
     }
 }
 
+/// Why nothing is sent for a model.
+pub const REFUSED: &str = "GORM cannot store the field";
+
 /// The type of the plugin that marks deleted rows with a number.
 const SOFT_DELETE: &str = "gorm.io/plugin/soft_delete.DeletedAt";
 
@@ -670,6 +680,15 @@ const TIMES: [&str; 3] = [
     "database/sql.NullTime",
     "gorm.io/gorm.DeletedAt",
 ];
+
+/// What a type is without its pointers.
+fn pointed<'p>(go: &Go<'p>, names: &Names<'p>, ty: &GoType<'p>) -> Kind<'p> {
+    let mut kind = go.kind(names, ty);
+    while let Kind::Pointer(to) = &kind {
+        kind = go.kind(names, to);
+    }
+    kind
+}
 
 fn short(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)

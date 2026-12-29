@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -13,17 +14,34 @@ import (
 // A connection that writes down what it gets, and answers every query with the same row.
 type fake struct {
 	sent []string
-	// Whether queries find nothing, and changes reach no row. An insert always adds one.
+	mode
+}
+
+// What happens to the statements of a function. An insert always adds a row.
+type mode struct {
+	// Queries find nothing.
 	empty bool
+	// Changes reach no row.
+	idle bool
+	// The number of the statement that fails.
+	fails int
 }
 
 func (f *fake) finds(sql string) bool {
 	return !f.empty || strings.HasPrefix(sql, "INSERT")
 }
 
+func (f *fake) problem() error {
+	if len(f.sent) == f.fails {
+		return errors.New("it fails")
+	}
+	return nil
+}
+
 func open(f *fake) *sql.DB {
 	db := sql.OpenDB(f)
-	db.SetMaxOpenConns(1)
+	// A function can use the database next to its transaction.
+	db.SetMaxOpenConns(0)
 	return db
 }
 
@@ -44,7 +62,10 @@ func (f *fake) CheckNamedValue(*driver.NamedValue) error { return nil }
 
 func (f *fake) ExecContext(_ context.Context, sql string, _ []driver.NamedValue) (driver.Result, error) {
 	f.sent = append(f.sent, sql)
-	if f.finds(sql) {
+	if err := f.problem(); err != nil {
+		return nil, err
+	}
+	if !f.idle || strings.HasPrefix(sql, "INSERT") {
 		return one{}, nil
 	}
 	return driver.RowsAffected(0), nil
@@ -61,6 +82,9 @@ func (f *fake) QueryContext(_ context.Context, sql string, _ []driver.NamedValue
 		return &rows{names: []string{"version"}, version: true}, nil
 	}
 	f.sent = append(f.sent, sql)
+	if err := f.problem(); err != nil {
+		return nil, err
+	}
 	return &rows{names: columns(sql), done: !f.finds(sql)}, nil
 }
 
@@ -117,7 +141,7 @@ func columns(sql string) []string {
 			part := strings.TrimSpace(text[start:i])
 			start = i + 1
 			if strings.HasSuffix(part, "*") {
-				names = append(names, "id", "customer_id", "order_id", "code", "tag_code")
+				names = append(names, "id", "customer_id", "order_id", "code", "tag_code", "vendor_id", "label_id", "region_id")
 			} else if name := last.FindStringSubmatch(part); name != nil {
 				names = append(names, name[1])
 			} else {

@@ -375,8 +375,10 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 return;
             }
             "Attrs" | "Assign" => {
-                if name == "Assign" {
-                    self.library.chains[chain].assigns = args.into_iter().map(|(_, v)| v).collect();
+                let values = args.into_iter().map(|(_, v)| v).collect();
+                match name {
+                    "Assign" => self.library.chains[chain].assigns = values,
+                    _ => self.library.chains[chain].attrs = values,
                 }
                 return;
             }

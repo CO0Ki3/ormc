@@ -4,7 +4,7 @@
 
 use super::chain::*;
 use super::dialect::Dialect;
-use super::model::{Default, Model, Reference, Way};
+use super::model::{Default, Model, REFUSED, Reference, Way};
 use crate::golang::{Piece, chosen};
 use crate::program::Span;
 use crate::report::Statement;
@@ -31,6 +31,15 @@ pub fn build(steps: &[Step], settings: Settings, dialect: &dyn Dialect) -> State
         span: Span::NOWHERE,
     };
     State::default().follow(steps, &mut out);
+    if let Some(at) = out
+        .holes
+        .iter()
+        .position(|(why, _)| why.starts_with(REFUSED))
+    {
+        // No part of the statement is sent.
+        out.holes = vec![out.holes.swap_remove(at)];
+        out.sql = format!("/* unknown: {} */", out.holes[0].0);
+    }
     Statement {
         sql: out.sql.trim().to_string(),
         params: out.params,
@@ -1171,7 +1180,11 @@ impl State {
                 if field.primary && own {
                     if there {
                         let column = Column::Name(field.column.clone());
-                        self.conds.push((Cond::Equal(column, arg, false), span));
+                        self.conds
+                            .push((Cond::Equal(column, arg.clone(), false), span));
+                        if rows.by_value {
+                            set.push((field.column.clone(), arg));
+                        }
                     }
                     continue;
                 }
@@ -1316,6 +1329,7 @@ fn scalar() -> Rows {
         list: false,
         name: "a value".into(),
         scalar: true,
+        by_value: false,
         hole: None,
     }
 }

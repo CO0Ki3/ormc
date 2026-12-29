@@ -288,11 +288,8 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 }
                 let is_struct = rows.rows.first().is_some_and(|(_, row)| !row.map);
                 if is_struct && model.name == rows.name && !model.list {
-                    let pointer = matches!(value, Value::Object(o) if o.nullable);
-                    if !pointer {
-                        // A value also sets the key, a pointer does not.
-                        rows.hole = Some(format!("whether {} is a pointer", rows.name));
-                    }
+                    // A value also sets the key, a pointer does not.
+                    rows.by_value = !Self::is_pointer(value);
                 }
             }
             None => self.trust_keys(chain, &mut rows),
@@ -469,6 +466,24 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         o.fields.borrow_mut().insert(last.clone(), new);
     }
 
+    fn is_pointer(value: &V<'p>) -> bool {
+        matches!(value, Value::Object(o) if o.nullable || o.fields.borrow().contains_key(golang::ADDRESS))
+    }
+
+    /// `Attrs(Order{ID: 5})`
+    fn copy_key(&mut self, from: &V<'p>, to: &V<'p>) {
+        let (Value::Object(a), Value::Object(b)) = (from, self.go_deref(to.clone())) else {
+            return;
+        };
+        let model = self.model(a.ty);
+        for field in model.primary().filter(|_| a.ty.id == b.ty.id) {
+            let (value, there) = self.column_value(from, a.ty, &field.path, false);
+            if let (Some(last), true) = (field.path.last(), there != Guard::NEVER) {
+                self.go_set_field(Value::Object(b.clone()), last, value);
+            }
+        }
+    }
+
     /// Whether `Select` and `Omit` leave an association out.
     pub(super) fn leaves_out(&self, chain: usize, name: &str) -> bool {
         let (mut selected, mut omitted) = (None, false);
@@ -526,6 +541,11 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             let go = &self.library.go;
             let found = self.library.models.relation(go, &self.names, ty, &name);
             let Some((relation, _)) = found else {
+                // GORM knows no model then, and sends nothing for it.
+                if before {
+                    let why = format!("how {name} belongs to {}", ty.decl.name);
+                    self.send_unknown(&why, span);
+                }
                 continue;
             };
             if (relation.way == Way::BelongsTo) != before || self.leaves_out(chain, &name) {
@@ -620,6 +640,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             list: true,
             name: relation.name.clone(),
             scalar: false,
+            by_value: false,
             hole: None,
         };
         let chain = self.instance(&FRESH, span);
@@ -664,7 +685,12 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             of: None,
         };
         let new = path.clone().and(there.clone().negate());
-        if new.possible() {
+        let by_value = matches!(value, Value::Object(_)) && !Self::is_pointer(value);
+        if new.possible() && by_value {
+            self.path = new;
+            // It panics when it writes the times or the key.
+            self.send_unknown("a new row that is saved without a pointer", span);
+        } else if new.possible() {
             self.path = new;
             let chain = self.instance(&copy, span);
             self.create(chain, value, false, span);
@@ -687,6 +713,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                     value.there = Guard::ALWAYS;
                 }
             }
+            rows.by_value = by_value;
             let values = Values::Rows(rows.clone());
             self.associations(again, value, true, span);
             self.execute(
@@ -707,14 +734,20 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                     ..Conflict::default()
                 };
                 self.add(insert, span, StepKind::Conflict(conflict));
+                self.associations(insert, value, true, span);
                 self.execute(insert, Run::Create { rows, track: false }, span);
+                self.associations(insert, value, false, span);
             }
         }
         self.path = path;
     }
 
     pub(super) fn savepoint(&mut self, name: &str, span: Span) {
-        let text = fixed(&format!("SAVEPOINT {name}"));
+        self.savepoint_step(&format!("SAVEPOINT {name}"), span);
+    }
+
+    fn savepoint_step(&mut self, text: &str, span: Span) {
+        let text = fixed(text);
         let step = |kind| Step {
             guard: Guard::ALWAYS,
             span,
@@ -755,7 +788,15 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             ran: None,
             of: None,
         }));
-        self.go_invoke(function, vec![(None, tx)], span);
+        let result = self.go_invoke(function, vec![(None, tx)], span);
+        if nested && name == "Transaction" {
+            let path = self.path.clone();
+            self.path = path.clone().and(self.go_is_nil(&result).negate());
+            if self.path.possible() {
+                self.savepoint_step("ROLLBACK TO SAVEPOINT sp", span);
+            }
+            self.path = path;
+        }
         self.db_error(span)
     }
 
@@ -847,6 +888,8 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         let path = self.path.clone();
         self.path = path.clone().and(nothing.clone());
         let insert = self.instance(&copy, span);
+        let attrs = self.library.chains[chain].attrs.clone();
+        attrs.iter().for_each(|from| self.copy_key(from, &dest));
         self.create(insert, &dest, false, span);
         let assigns = self.library.chains[chain].assigns.clone();
         if let Some(first) = assigns.first() {
@@ -881,6 +924,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         }
         self.path = path;
         self.go_fill(&dest, None);
+        self.mark_loaded(&dest, &[]);
         Value::Part(Part::Db(Db {
             ran: Some(span.line),
             ..Self::started(chain)

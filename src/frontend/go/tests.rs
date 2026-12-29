@@ -499,7 +499,7 @@ fn what_cannot_be_read_is_an_error() {
 
 #[test]
 fn the_queries_that_gorm_answers_have_no_unknown() {
-    for name in ["model", "search", "shapes", "writes", "more"] {
+    for name in ["model", "search", "shapes", "writes", "more", "checks"] {
         let path = format!("tests/gorm/shop/{name}.go");
         let text = std::fs::read_to_string(&path).unwrap();
         let file = parse(&path, &text, FileId(0)).unwrap();

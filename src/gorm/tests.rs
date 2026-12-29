@@ -99,16 +99,36 @@ fn without_limit(sql: &str) -> String {
         .replace(" LIMIT ?", "")
 }
 
-/// An unknown number of conditions is a hole.
-const UNSUPPORTED: [&str; 1] = ["Search.OrInLoop"];
+/// They have a hole, for conditions that a loop adds, what a hook sets, keys of a map from
+/// outside, a structure with type parameters, and a dry run.
+const UNSUPPORTED: [&str; 7] = [
+    "Search.OrInLoop",
+    "Checks.Generic",
+    "Checks.Hooks",
+    "Checks.Loops",
+    "Checks.Open",
+    "Checks.OpenPlain",
+    "Checks.Sessions",
+];
 
-/// The runner finds a row with every query of a function or with none, so it never finds
-/// one and then fails to update it.
-const MORE: [&str; 1] = ["Writes.SaveLoaded"];
+/// They also have statements for rows that the runner never finds: a second batch, or one
+/// with other values. And ormc does not know that `Find` never misses a row.
+const MORE: [&str; 7] = [
+    "Checks.Batches",
+    "Checks.FindInList",
+    "Checks.FindNotFound",
+    "Checks.Labelled",
+    "Checks.Lock",
+    "Checks.Loop",
+    "Checks.PreloadSaveOne",
+];
+
+/// A hook is reported on its own.
+const HOOKS: [(&str, &str); 1] = [("Checks.AfterFind", "Watched.AfterFind")];
 
 fn compare(dialect: Dialect, gorm: &str) {
     let mut files = vec![];
-    for name in ["model", "search", "shapes", "writes", "more"] {
+    for name in ["model", "search", "shapes", "writes", "more", "checks"] {
         let path = format!("tests/gorm/shop/{name}.go");
         files.push((path.clone(), std::fs::read_to_string(path).unwrap()));
     }
@@ -118,7 +138,10 @@ fn compare(dialect: Dialect, gorm: &str) {
     assert!(theirs.len() > 100);
     let (mut wrong, mut count) = (String::new(), 0);
     for (name, theirs) in &theirs {
-        let ours = ours.remove(name).unwrap_or_default();
+        let hook = HOOKS.iter().find(|(by, _)| by == name);
+        let hook = hook.and_then(|(_, hook)| ours.remove(*hook));
+        let mut ours = ours.remove(name).unwrap_or_default();
+        ours.extend(hook.unwrap_or_default());
         if UNSUPPORTED.contains(&&**name) {
             assert!(ours.iter().any(|sql| sql.contains("/* unknown")), "{name}");
             continue;
@@ -143,7 +166,8 @@ fn compare(dialect: Dialect, gorm: &str) {
         "{count} of {} differ\n{wrong}",
         theirs.len()
     );
-    ours.retain(|name, _| name.contains('.'));
+    let called = ["Shapes.", "Search.", "Writes.", "More.", "Checks."];
+    ours.retain(|name, _| called.iter().any(|of| name.starts_with(of)));
     assert!(ours.is_empty(), "never sent: {ours:?}");
 }
 

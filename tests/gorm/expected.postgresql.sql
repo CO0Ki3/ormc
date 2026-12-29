@@ -388,6 +388,7 @@ INSERT INTO "orders" ("created_at","updated_at","deleted_at","customer_id","stat
 INSERT INTO "orders" ("created_at","updated_at","deleted_at","customer_id","status","total","placed_at","remark","id") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$10,"deleted_at"="excluded"."deleted_at","customer_id"="excluded"."customer_id","status"="excluded"."status","total"="excluded"."total","placed_at"="excluded"."placed_at","remark"="excluded"."remark" RETURNING "id"
 UPDATE "orders" SET "created_at"=$1,"updated_at"=$2,"deleted_at"=$3,"customer_id"=$4,"status"=$5,"total"=$6,"placed_at"=$7,"remark"=$8 WHERE "orders"."deleted_at" IS NULL AND "id" = $9
 -- Writes.SaveLoaded
+INSERT INTO "orders" ("created_at","updated_at","deleted_at","customer_id","status","total","placed_at","remark","id") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$10,"deleted_at"="excluded"."deleted_at","customer_id"="excluded"."customer_id","status"="excluded"."status","total"="excluded"."total","placed_at"="excluded"."placed_at","remark"="excluded"."remark" RETURNING "id"
 SELECT * FROM "orders" WHERE id = $1 AND "orders"."deleted_at" IS NULL ORDER BY "orders"."id" LIMIT $2
 UPDATE "orders" SET "created_at"=$1,"updated_at"=$2,"deleted_at"=$3,"customer_id"=$4,"status"=$5,"total"=$6,"placed_at"=$7,"remark"=$8 WHERE "orders"."deleted_at" IS NULL AND "id" = $9
 -- Writes.SaveMany
@@ -398,6 +399,7 @@ SELECT * FROM "orders" WHERE id = $1 AND "orders"."deleted_at" IS NULL ORDER BY 
 UPDATE "orders" SET "status"=$1,"updated_at"=$2 WHERE "orders"."deleted_at" IS NULL AND "id" = $3
 -- Writes.TransactionInside
 DELETE FROM "order_lines" WHERE "order_lines"."id" = $1
+ROLLBACK TO SAVEPOINT sp
 SAVEPOINT sp
 -- Writes.UpdateAll
 UPDATE "orders" SET "total"=$1,"updated_at"=$2 WHERE "orders"."deleted_at" IS NULL
@@ -526,3 +528,444 @@ UPDATE "orders" SET "updated_at"=$1 WHERE "orders"."deleted_at" IS NULL AND "id"
 UPDATE "orders" SET "updated_at"=$1,"total"=$2 WHERE "orders"."deleted_at" IS NULL AND "id" = $3
 -- More.UpdateSelectMap
 UPDATE "orders" SET "status"=$1,"updated_at"=$2 WHERE id = $3 AND "orders"."deleted_at" IS NULL
+-- Checks.AfterFind
+SELECT * FROM "watcheds" WHERE "watcheds"."id" = $1 ORDER BY "watcheds"."id" LIMIT $2
+UPDATE seen SET n = n + 1
+-- Checks.Allowed
+SELECT * FROM "goods" ORDER BY age
+SELECT * FROM "goods" ORDER BY id
+SELECT * FROM "goods" ORDER BY kind DESC
+-- Checks.Batches
+INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
+SELECT * FROM "memos" WHERE id > $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+-- Checks.BeginDefer
+DELETE FROM "goods" WHERE "goods"."id" = $1
+INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
+-- Checks.BigHelper
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY id desc LIMIT $2
+UPDATE each SET n = $1
+UPDATE none SET n = 1
+-- Checks.BigHelperMake
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY id desc LIMIT $2
+UPDATE each SET n = $1
+-- Checks.BigHelperOne
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY id desc LIMIT $2
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
+UPDATE none SET n = 1
+-- Checks.BigHelperVar
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY id desc LIMIT $2
+UPDATE each SET n = $1
+UPDATE none SET n = 1
+-- Checks.Builder
+SELECT * FROM goods WHERE 1=1
+SELECT * FROM goods WHERE 1=1 AND age = $1
+SELECT * FROM goods WHERE 1=1 AND kind = $1
+SELECT * FROM goods WHERE 1=1 AND kind = $1 AND age = $2
+-- Checks.Channel
+UPDATE ch SET n = $1
+-- Checks.Collected
+UPDATE none SET n = 1
+UPDATE some SET n = 1
+-- Checks.Collected2
+UPDATE none SET n = 1
+UPDATE some SET n = 1
+-- Checks.Conds
+SELECT * FROM "goods"
+SELECT * FROM "goods" WHERE age = $1
+SELECT * FROM "goods" WHERE kind = $1
+SELECT * FROM "goods" WHERE kind = $1 AND age = $2
+-- Checks.ConflictList
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "text"=$5 RETURNING "id"
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$5,"text"="excluded"."text","deleted_at"="excluded"."deleted_at" RETURNING "id"
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+-- Checks.CountFind
+SELECT * FROM "goods" ORDER BY age desc LIMIT $1 OFFSET $2
+SELECT * FROM "goods" WHERE kind = $1 ORDER BY age desc LIMIT $2 OFFSET $3
+SELECT count(*) FROM "goods"
+SELECT count(*) FROM "goods" WHERE kind = $1
+-- Checks.CountOrder
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL ORDER BY text
+SELECT count(*) FROM "memos" WHERE "memos"."deleted_at" IS NULL
+SELECT count(*) FROM "memos" WHERE "memos"."deleted_at" IS NULL LIMIT $1
+-- Checks.Counts
+SELECT COUNT("name") FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+SELECT COUNT(DISTINCT("name")) FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+SELECT count(*) FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+SELECT count(*) FROM "vendors" WHERE "vendors"."deleted_at" IS NULL GROUP BY "name"
+SELECT count(*) FROM "vendors" WHERE level = 1
+-- Checks.CreateAssoc
+INSERT INTO "labels" ("word") VALUES ($1) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "labels" ("word","id") VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "vendor_tags" ("vendor_id","label_id") VALUES ($1,$2) ON CONFLICT DO NOTHING
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE level = 1 AND "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE level = 1 AND "vendors"."deleted_at" IS NULL AND "id" = $3
+UPDATE "vendors" SET "updated_at"=$1 WHERE "vendors"."deleted_at" IS NULL AND "id" = $2
+-- Checks.CreateByHelper
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.CreateDeleteModel
+DELETE FROM "vendors" WHERE "vendors"."id" = $1
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+UPDATE "vendors" SET "deleted_at"=$1 WHERE "vendors"."id" = $2 AND "vendors"."deleted_at" IS NULL
+-- Checks.CreateIfZero
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+UPDATE made SET n = 1
+UPDATE notmade SET n = 1
+-- Checks.CreateList
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+-- Checks.CreateNested
+INSERT INTO "goods" ("vendor_id","kind","age") VALUES ($1,$2,$3),($4,$5,$6) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+INSERT INTO "labels" ("word") VALUES ($1) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "licenses" ("vendor_id","serial") VALUES ($1,$2) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+INSERT INTO "markets" ("title","region_id") VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "regions" ("label") VALUES ($1) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "vendor_tags" ("vendor_id","label_id") VALUES ($1,$2) ON CONFLICT DO NOTHING
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+-- Checks.CreateOmit
+INSERT INTO "licenses" ("vendor_id","serial") VALUES ($1,$2) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+-- Checks.CreateSaveModel
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id","id") VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$9,"deleted_at"="excluded"."deleted_at","name"="excluded"."name","level"="excluded"."level","active"="excluded"."active","market_id"="excluded"."market_id" RETURNING "id"
+UPDATE "vendors" SET "created_at"=$1,"updated_at"=$2,"deleted_at"=$3,"name"=$4,"level"=$5,"active"=$6,"market_id"=$7 WHERE "vendors"."deleted_at" IS NULL AND "id" = $8
+-- Checks.CreateTake
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+SELECT * FROM "goods" WHERE "goods"."vendor_id" = $1
+SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL AND "vendors"."id" = $1 ORDER BY "vendors"."id" LIMIT $2
+SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $1
+SELECT * FROM "vendors" WHERE "vendors"."id" = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
+-- Checks.CreateThen
+DELETE FROM "crates" WHERE "crates"."id" = $1
+INSERT INTO "crates" ("code","amount") VALUES ($1,$2) RETURNING "id"
+UPDATE "crates" SET "amount"=$1 WHERE "id" = $2
+-- Checks.CreateThenModelKey
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.CreateThenPlainKey
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
+-- Checks.CreateThenSave
+INSERT INTO "crates" ("code","amount") VALUES ($1,$2) RETURNING "id"
+INSERT INTO "crates" ("code","amount","id") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "code"="excluded"."code","amount"="excluded"."amount" RETURNING "id"
+UPDATE "crates" SET "code"=$1,"amount"=$2 WHERE "id" = $3
+-- Checks.DeleteFunc
+DELETE FROM "goods" WHERE "goods"."id" = $1
+SELECT * FROM "goods"
+-- Checks.Deletes
+DELETE FROM "goods" WHERE "goods"."id" = $1
+DELETE FROM "goods" WHERE "goods"."id" IN ($1,$2)
+DELETE FROM "memos" WHERE text = $1
+UPDATE "memos" SET "deleted_at"=$1 WHERE "memos"."id" = $2 AND "memos"."deleted_at" IS NULL
+UPDATE "memos" SET "deleted_at"=$1 WHERE id IN ($2) AND "memos"."deleted_at" IS NULL
+UPDATE "memos" SET "deleted_at"=$1 WHERE id IN ($2,$3) AND "memos"."deleted_at" IS NULL
+UPDATE "memos" SET "deleted_at"=$1 WHERE id IN (NULL) AND "memos"."deleted_at" IS NULL
+-- Checks.Double
+UPDATE "clerks" SET "name"=$1 WHERE "id" = $2
+-- Checks.DoubleCreate
+INSERT INTO "clerks" ("name") VALUES ($1) RETURNING "id"
+INSERT INTO "clerks" ("name","id") VALUES ($1,$2) RETURNING "id"
+-- Checks.DoubleDelete
+DELETE FROM "clerks" WHERE "clerks"."id" = $1
+-- Checks.DoubleFirst
+SELECT * FROM "clerks" ORDER BY "clerks"."id" LIMIT $1
+SELECT * FROM "clerks" WHERE "clerks"."id" = $1 ORDER BY "clerks"."id" LIMIT $2
+-- Checks.DoubleSave
+INSERT INTO "clerks" ("name") VALUES ($1) RETURNING "id"
+INSERT INTO "clerks" ("name","id") VALUES ($1,$2) ON CONFLICT ("id") DO UPDATE SET "name"="excluded"."name" RETURNING "id"
+UPDATE "clerks" SET "name"=$1 WHERE "id" = $2
+-- Checks.DoubleTruck
+DELETE FROM "trucks" WHERE "trucks"."id" = $1
+UPDATE "trucks" SET "name"=$1 WHERE "id" = $2
+-- Checks.Element
+INSERT INTO "goods" ("vendor_id","kind","age","id") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+SELECT * FROM "goods" WHERE "goods"."vendor_id" = $1
+SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.ErrorLater
+INSERT INTO "goods" ("vendor_id","kind","age") VALUES ($1,$2,$3) RETURNING "id"
+INSERT INTO "goods" ("vendor_id","kind","age","id") VALUES ($1,$2,$3,$4) RETURNING "id"
+UPDATE "goods" SET "age"=$1 WHERE id = $2
+-- Checks.FilledByHelper
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL
+UPDATE "entries" SET "text"=$1 WHERE id = $2
+-- Checks.FindInList
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
+-- Checks.FindNotFound
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL
+-- Checks.FirstOrCreate
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at","id") VALUES ($1,$2,$3,$4,$5) RETURNING "id"
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $1
+SELECT * FROM "memos" WHERE "memos"."text" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+-- Checks.FirstOrCreateAssign
+INSERT INTO "goods" ("vendor_id","kind","age") VALUES ($1,$2,$3) RETURNING "id"
+SELECT * FROM "goods" WHERE vendor_id = $1 ORDER BY "goods"."id" LIMIT $2
+UPDATE "goods" SET "kind"=$1 WHERE vendor_id = $2 AND "id" = $3
+-- Checks.FirstOrCreateThen
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+SELECT * FROM "vendors" WHERE name = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.Generic
+SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+UPDATE "memos" SET "deleted_at"=$1 WHERE "memos"."id" = $2 AND "memos"."deleted_at" IS NULL
+-- Checks.Generics
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+UPDATE "memos" SET "deleted_at"=$1 WHERE id = $2 AND "memos"."deleted_at" IS NULL
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE id = $3 AND "memos"."deleted_at" IS NULL
+-- Checks.Global
+UPDATE "memos" SET "deleted_at"=$1 WHERE 1 = 1 AND "memos"."deleted_at" IS NULL
+-- Checks.Hooks
+DELETE FROM "entries" WHERE text = $1
+DELETE FROM "watcheds" WHERE "watcheds"."id" = $1
+INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
+INSERT INTO "watcheds" ("text","hits") VALUES ($1,$2) RETURNING "id"
+UPDATE "watcheds" SET "hits"=$1,"text"=$2 WHERE id = $3
+-- Checks.Ignored
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at","id") VALUES ($1,$2,$3,$4,$5) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$6,"text"="excluded"."text","deleted_at"="excluded"."deleted_at" RETURNING "id"
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $1
+UPDATE "memos" SET "text"=$1,"created_at"=$2,"updated_at"=$3,"deleted_at"=$4 WHERE "memos"."deleted_at" IS NULL AND "id" = $5
+-- Checks.Init
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at","id") VALUES ($1,$2,$3,$4,$5) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$6,"text"="excluded"."text","deleted_at"="excluded"."deleted_at" RETURNING "id"
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $1
+SELECT * FROM "memos" WHERE "memos"."text" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+UPDATE "memos" SET "text"=$1,"created_at"=$2,"updated_at"=$3,"deleted_at"=$4 WHERE "memos"."deleted_at" IS NULL AND "id" = $5
+-- Checks.Inline
+SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+SELECT * FROM "memos" WHERE "memos"."text" = $1 AND "memos"."deleted_at" IS NULL LIMIT $2
+SELECT * FROM "memos" WHERE (text = $1 OR text = $2) AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" DESC LIMIT $3
+SELECT * FROM "memos" WHERE id = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+-- Checks.Interface
+UPDATE moved SET n = 1
+UPDATE moved SET n = 2
+-- Checks.Joins
+SELECT "vendors"."id","vendors"."created_at","vendors"."updated_at","vendors"."deleted_at","vendors"."name","vendors"."level","vendors"."active","vendors"."market_id","Market"."id" AS "Market__id","Market"."title" AS "Market__title","Market"."region_id" AS "Market__region_id" FROM "vendors" LEFT JOIN "markets" "Market" ON "vendors"."market_id" = "Market"."id" JOIN goods ON goods.vendor_id = vendors.id AND goods.kind = $1 WHERE Market.title = $2 AND "vendors"."deleted_at" IS NULL GROUP BY "vendors"."id"
+SELECT "vendors"."id","vendors"."created_at","vendors"."updated_at","vendors"."deleted_at","vendors"."name","vendors"."level","vendors"."active","vendors"."market_id","Market"."id" AS "Market__id","Market"."title" AS "Market__title","Market"."region_id" AS "Market__region_id" FROM "vendors" LEFT JOIN "markets" "Market" ON "vendors"."market_id" = "Market"."id" WHERE Market.title = $1 AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "labels" WHERE "labels"."id" = $1
+SELECT * FROM "vendor_tags" WHERE "vendor_tags"."vendor_id" = $1
+SELECT count(*) FROM "vendors" LEFT JOIN "markets" "Market" ON "vendors"."market_id" = "Market"."id" WHERE "vendors"."deleted_at" IS NULL
+-- Checks.Labelled
+SELECT * FROM "goods" WHERE "goods"."vendor_id" = $1
+SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+UPDATE c SET n = 1
+UPDATE d SET n = 1
+-- Checks.Leak
+SELECT * FROM "memos" WHERE id > $1 AND text = $2 AND "memos"."deleted_at" IS NULL AND text = $3 ORDER BY id LIMIT $4
+SELECT * FROM "memos" WHERE id > $1 AND text = $2 AND "memos"."deleted_at" IS NULL ORDER BY id
+-- Checks.Like
+SELECT * FROM "memos" WHERE (text LIKE $1 OR id = $2) AND id > $3 AND "memos"."deleted_at" IS NULL ORDER BY id desc 
+SELECT * FROM "memos" WHERE id > $1 AND "memos"."deleted_at" IS NULL ORDER BY id desc 
+-- Checks.LoadSave
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at","id") VALUES ($1,$2,$3,$4,$5) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$6,"text"="excluded"."text","deleted_at"="excluded"."deleted_at" RETURNING "id"
+SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+UPDATE "memos" SET "text"=$1,"created_at"=$2,"updated_at"=$3,"deleted_at"=$4 WHERE "memos"."deleted_at" IS NULL AND "id" = $5
+-- Checks.Loaded
+DELETE FROM "crates" WHERE "crates"."id" = $1
+INSERT INTO "crates" ("code","amount","id") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "code"="excluded"."code","amount"="excluded"."amount" RETURNING "id"
+SELECT * FROM "crates" WHERE "crates"."id" = $1 ORDER BY "crates"."id" LIMIT $2
+UPDATE "crates" SET "code"=$1,"amount"=$2 WHERE "id" = $3
+-- Checks.Local
+DELETE FROM "clerks" WHERE "clerks"."id" = $1
+SELECT * FROM "clerks" WHERE "clerks"."id" = $1 ORDER BY "clerks"."id" LIMIT $2
+UPDATE "clerks" SET "name"=$1 WHERE "id" = $2
+-- Checks.Lock
+SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2 FOR UPDATE
+-- Checks.Loop
+INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
+SELECT 'done'
+SELECT * FROM "goods"
+-- Checks.LoopCreate
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+UPDATE "vendors" SET "level"=$1 WHERE "vendors"."deleted_at" IS NULL AND "id" = $2
+-- Checks.Loops
+SELECT * FROM "goods" WHERE id <> $1 AND id <> $2
+UPDATE tried SET n = 1
+-- Checks.Map
+SELECT * FROM "vendors" WHERE "vendors"."level" IN ($1,$2) AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE "vendors"."market_id" IS NULL AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE "vendors"."name" = $1 AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE ("vendors"."market_id" = $1 AND "vendors"."name" = $2) AND "vendors"."deleted_at" IS NULL
+-- Checks.MapOfPlain
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
+-- Checks.MapOfRows
+SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.ModelKey
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
+-- Checks.ModelReuse
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL AND id > $2
+SELECT count(*) FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL
+-- Checks.Named
+SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
+-- Checks.Nested
+ROLLBACK TO SAVEPOINT sp
+SAVEPOINT sp
+UPDATE one SET n = 1
+UPDATE outside SET n = 1
+UPDATE two SET n = 1
+-- Checks.NoAssignFresh
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
+-- Checks.NoAssignShared
+SELECT * FROM "memos" WHERE id > $1 AND "memos"."deleted_at" IS NULL
+SELECT * FROM "memos" WHERE id > $1 AND text = $2 AND "memos"."deleted_at" IS NULL
+-- Checks.OneBranch
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL
+-- Checks.OneDeeper
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY id desc LIMIT $2
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
+UPDATE none SET n = 1
+-- Checks.Open
+INSERT INTO "markets" ("title","region_id") VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "markets" ("title","region_id","id") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING "id"
+UPDATE "vendors" SET "name"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.OpenPlain
+INSERT INTO "markets" ("title","region_id") VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "markets" ("title","region_id","id") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING "id"
+UPDATE "vendors" SET "name"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.OrFlat
+SELECT * FROM "vendors" WHERE (active = $1 OR name = $2) AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE active = $1 AND "vendors"."deleted_at" IS NULL
+-- Checks.OrGroup
+SELECT * FROM "vendors" WHERE active = $1 AND (name = $2 OR level = $3) AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE active = $1 AND name = $2 AND "vendors"."deleted_at" IS NULL
+-- Checks.Param
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL AND "memos"."id" = $1 ORDER BY "memos"."id" LIMIT $2
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $1
+-- Checks.PointerZero
+SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE ("vendors"."level" = $1 AND "vendors"."active" = $2) AND "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "updated_at"=$1,"level"=$2,"market_id"=$3 WHERE id = 1 AND "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "updated_at"=$1,"market_id"=$2 WHERE id = 1 AND "vendors"."deleted_at" IS NULL
+-- Checks.PreloadSave
+INSERT INTO "goods" ("vendor_id","kind","age","id") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id","id") VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$9,"deleted_at"="excluded"."deleted_at","name"="excluded"."name","level"="excluded"."level","active"="excluded"."active","market_id"="excluded"."market_id" RETURNING "id"
+SELECT * FROM "goods" WHERE "goods"."vendor_id" = $1
+SELECT * FROM "vendors" WHERE "vendors"."id" = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
+UPDATE "vendors" SET "created_at"=$1,"updated_at"=$2,"deleted_at"=$3,"name"=$4,"level"=$5,"active"=$6,"market_id"=$7 WHERE "vendors"."deleted_at" IS NULL AND "id" = $8
+-- Checks.PreloadSaveOne
+INSERT INTO "licenses" ("vendor_id","serial","id") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id","id") VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$9,"deleted_at"="excluded"."deleted_at","name"="excluded"."name","level"="excluded"."level","active"="excluded"."active","market_id"="excluded"."market_id" RETURNING "id"
+SELECT * FROM "licenses" WHERE "licenses"."vendor_id" = $1
+SELECT * FROM "vendors" WHERE "vendors"."id" = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
+UPDATE "vendors" SET "created_at"=$1,"updated_at"=$2,"deleted_at"=$3,"name"=$4,"level"=$5,"active"=$6,"market_id"=$7 WHERE "vendors"."deleted_at" IS NULL AND "id" = $8
+-- Checks.PreloadUpdateOne
+INSERT INTO "goods" ("vendor_id","kind","age","id") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+SELECT * FROM "goods" WHERE "goods"."vendor_id" = $1
+SELECT * FROM "vendors" WHERE "vendors"."id" = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.PreloadUpdates
+INSERT INTO "goods" ("vendor_id","kind","age","id") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+SELECT * FROM "goods" WHERE "goods"."vendor_id" = $1
+SELECT * FROM "vendors" WHERE "vendors"."id" = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
+UPDATE "vendors" SET "updated_at"=$1,"level"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.Promoted
+INSERT INTO "crates" ("code","amount") VALUES ($1,$2) RETURNING "id"
+INSERT INTO "crates" ("code","amount","id") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "code"="excluded"."code","amount"="excluded"."amount" RETURNING "id"
+UPDATE "crates" SET "code"=$1,"amount"=$2 WHERE "id" = $3
+-- Checks.PromotedParam
+INSERT INTO "crates" ("code","amount") VALUES ($1,$2) RETURNING "id"
+INSERT INTO "crates" ("code","amount","id") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "code"="excluded"."code","amount"="excluded"."amount" RETURNING "id"
+UPDATE "crates" SET "code"=$1,"amount"=$2 WHERE "id" = $3
+-- Checks.Recover
+INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
+UPDATE fine SET n = 1
+-- Checks.Restore
+UPDATE "memos" SET "deleted_at"=$1,"updated_at"=$2 WHERE id = $3
+UPDATE "memos" SET "text"=CONCAT(text, $1) WHERE id = $2 AND "memos"."deleted_at" IS NULL
+-- Checks.Rows
+SELECT * FROM "goods" WHERE age > 1
+UPDATE each SET n = 1
+-- Checks.SameVariable
+SELECT * FROM "goods" WHERE "goods"."id" = $1 AND "goods"."id" = $2 ORDER BY "goods"."id" LIMIT $3
+SELECT * FROM "goods" WHERE "goods"."id" = $1 ORDER BY "goods"."id" LIMIT $2
+-- Checks.SameVariableTwice
+SELECT * FROM "goods" WHERE "goods"."id" = $1 AND "goods"."id" = $2 ORDER BY "goods"."id" LIMIT $3
+SELECT * FROM "goods" WHERE "goods"."id" = $1 ORDER BY "goods"."id" LIMIT $2
+-- Checks.SaveList
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at","id") VALUES ($1,$2,$3,$4,$5),($6,$7,$8,$9,$10) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$11,"text"="excluded"."text","deleted_at"="excluded"."deleted_at" RETURNING "id"
+-- Checks.SaveThen
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.Scoped
+SELECT * FROM "goods" WHERE age < $1
+SELECT * FROM "goods" WHERE age < $1 AND kind = $2
+SELECT count(*) FROM "goods" WHERE age < $1
+-- Checks.Scopes
+SELECT * FROM "goods" LIMIT $1
+SELECT * FROM "goods" LIMIT $1 OFFSET $2
+SELECT * FROM "goods" WHERE age > $1 LIMIT $2
+SELECT * FROM "goods" WHERE age > $1 LIMIT $2 OFFSET $3
+-- Checks.Session
+SELECT * FROM "memos" WHERE id > $1 AND text = $2 AND "memos"."deleted_at" IS NULL
+SELECT * FROM "memos" WHERE id > $1 AND text = $2 AND "memos"."deleted_at" IS NULL ORDER BY id
+-- Checks.Sessions
+INSERT INTO "watcheds" ("text","hits") VALUES ($1,$2) RETURNING "id"
+SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
+SELECT * FROM "memos" WHERE id > 1 AND "memos"."deleted_at" IS NULL
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL
+-- Checks.SetThenSave
+INSERT INTO "goods" ("vendor_id","kind","age") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+INSERT INTO "goods" ("vendor_id","kind","age","id") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "vendor_id"="excluded"."vendor_id" RETURNING "id"
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id","id") VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$9,"deleted_at"="excluded"."deleted_at","name"="excluded"."name","level"="excluded"."level","active"="excluded"."active","market_id"="excluded"."market_id" RETURNING "id"
+SELECT * FROM "vendors" WHERE "vendors"."id" = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
+UPDATE "vendors" SET "created_at"=$1,"updated_at"=$2,"deleted_at"=$3,"name"=$4,"level"=$5,"active"=$6,"market_id"=$7 WHERE "vendors"."deleted_at" IS NULL AND "id" = $8
+-- Checks.Setting
+INSERT INTO "settings" ("once","data","stamp","amount") VALUES ($1,$2,$3,$4) RETURNING "kind","id"
+INSERT INTO "settings" ("once","data","stamp","amount","id") VALUES ($1,$2,$3,$4,$5) ON CONFLICT ("id") DO UPDATE SET "stamp"=$6,"data"="excluded"."data","amount"="excluded"."amount" RETURNING "kind","id"
+UPDATE "settings" SET "amount"=$1,"stamp"=$2 WHERE "id" = $3
+UPDATE "settings" SET "data"=$1,"stamp"=$2,"amount"=$3,"kind"=$4 WHERE "id" = $5
+-- Checks.Short
+SELECT * FROM "memos" WHERE "id" IN ($1,$2) AND "memos"."deleted_at" IS NULL
+SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL
+SELECT * FROM "memos" WHERE "memos"."id" IN ($1,$2) AND "memos"."deleted_at" IS NULL
+SELECT * FROM "memos" WHERE "text" = $1 AND "memos"."deleted_at" IS NULL
+-- Checks.Single
+UPDATE "clerks" SET "name"=$1 WHERE "id" = $2
+-- Checks.Small
+SELECT "name" FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+SELECT "vendors"."id","vendors"."created_at","vendors"."updated_at","vendors"."deleted_at","vendors"."active","vendors"."market_id" FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+SELECT "vendors"."id","vendors"."name" FROM "vendors" WHERE level = 1 AND "vendors"."deleted_at" IS NULL
+SELECT DISTINCT "name" FROM "vendors" WHERE "vendors"."deleted_at" IS NULL ORDER BY name
+-- Checks.Switch
+SELECT * FROM "goods" ORDER BY age, kind
+SELECT * FROM "goods" ORDER BY age, kind DESC
+SELECT * FROM "goods" ORDER BY id
+SELECT * FROM "goods" ORDER BY id DESC
+SELECT * FROM "goods" ORDER BY id, kind
+SELECT * FROM "goods" ORDER BY id, kind DESC
+-- Checks.Tx
+INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE id = $3 AND "memos"."deleted_at" IS NULL
+-- Checks.TxHelper
+UPDATE in_tx SET n = 1
+-- Checks.Unexported
+INSERT INTO "envelopes" ("size") VALUES ($1)
+SELECT * FROM "envelopes"
+-- Checks.UpdatesNoModel
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
+-- Checks.UpdatesSelect
+UPDATE "vendors" SET "updated_at"=$1,"name"=$2,"active"=$3 WHERE id = $4 AND "vendors"."deleted_at" IS NULL
+-- Checks.UpdatesStruct
+UPDATE "vendors" SET "updated_at"=$1 WHERE id = $2 AND "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "updated_at"=$1,"active"=$2 WHERE id = $3 AND "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "updated_at"=$1,"name"=$2 WHERE id = $3 AND "vendors"."deleted_at" IS NULL
+UPDATE "vendors" SET "updated_at"=$1,"name"=$2,"active"=$3 WHERE id = $4 AND "vendors"."deleted_at" IS NULL
+-- Checks.Upsert
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+UPDATE "memos" SET "deleted_at"=$1,"text"=$2,"updated_at"=$3 WHERE "memos"."deleted_at" IS NULL AND "id" = $4
+-- Checks.Validate
+INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+-- Checks.ZeroStruct
+SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE "vendors"."level" = $1 AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE "vendors"."name" = $1 AND "vendors"."deleted_at" IS NULL
+SELECT * FROM "vendors" WHERE ("vendors"."name" = $1 AND "vendors"."level" = $2) AND "vendors"."deleted_at" IS NULL

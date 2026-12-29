@@ -117,6 +117,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             list: false,
             name: self.text(value),
             scalar: false,
+            by_value: false,
             hole: None,
         };
         if out.name.ends_with("{}") {

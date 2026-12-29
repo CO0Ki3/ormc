@@ -388,6 +388,7 @@ INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`stat
 INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`,`id`) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`customer_id`=VALUES(`customer_id`),`status`=VALUES(`status`),`total`=VALUES(`total`),`placed_at`=VALUES(`placed_at`),`remark`=VALUES(`remark`)
 UPDATE `orders` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`customer_id`=?,`status`=?,`total`=?,`placed_at`=?,`remark`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
 -- Writes.SaveLoaded
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`,`id`) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`customer_id`=VALUES(`customer_id`),`status`=VALUES(`status`),`total`=VALUES(`total`),`placed_at`=VALUES(`placed_at`),`remark`=VALUES(`remark`)
 SELECT * FROM `orders` WHERE id = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
 UPDATE `orders` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`customer_id`=?,`status`=?,`total`=?,`placed_at`=?,`remark`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
 -- Writes.SaveMany
@@ -398,6 +399,7 @@ SELECT * FROM `orders` WHERE id = ? AND `orders`.`deleted_at` IS NULL ORDER BY `
 UPDATE `orders` SET `status`=?,`updated_at`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
 -- Writes.TransactionInside
 DELETE FROM `order_lines` WHERE `order_lines`.`id` = ?
+ROLLBACK TO SAVEPOINT sp
 SAVEPOINT sp
 -- Writes.UpdateAll
 UPDATE `orders` SET `total`=?,`updated_at`=? WHERE `orders`.`deleted_at` IS NULL
@@ -526,3 +528,444 @@ UPDATE `orders` SET `updated_at`=? WHERE `orders`.`deleted_at` IS NULL AND `id` 
 UPDATE `orders` SET `updated_at`=?,`total`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
 -- More.UpdateSelectMap
 UPDATE `orders` SET `status`=?,`updated_at`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- Checks.AfterFind
+SELECT * FROM `watcheds` WHERE `watcheds`.`id` = ? ORDER BY `watcheds`.`id` LIMIT ?
+UPDATE seen SET n = n + 1
+-- Checks.Allowed
+SELECT * FROM `goods` ORDER BY age
+SELECT * FROM `goods` ORDER BY id
+SELECT * FROM `goods` ORDER BY kind DESC
+-- Checks.Batches
+INSERT INTO `entries` (`text`) VALUES (?)
+SELECT * FROM `memos` WHERE id > ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+-- Checks.BeginDefer
+DELETE FROM `goods` WHERE `goods`.`id` = ?
+INSERT INTO `entries` (`text`) VALUES (?)
+-- Checks.BigHelper
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc LIMIT ?
+UPDATE each SET n = ?
+UPDATE none SET n = 1
+-- Checks.BigHelperMake
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc LIMIT ?
+UPDATE each SET n = ?
+-- Checks.BigHelperOne
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc LIMIT ?
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+UPDATE none SET n = 1
+-- Checks.BigHelperVar
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc LIMIT ?
+UPDATE each SET n = ?
+UPDATE none SET n = 1
+-- Checks.Builder
+SELECT * FROM goods WHERE 1=1
+SELECT * FROM goods WHERE 1=1 AND age = ?
+SELECT * FROM goods WHERE 1=1 AND kind = ?
+SELECT * FROM goods WHERE 1=1 AND kind = ? AND age = ?
+-- Checks.Channel
+UPDATE ch SET n = ?
+-- Checks.Collected
+UPDATE none SET n = 1
+UPDATE some SET n = 1
+-- Checks.Collected2
+UPDATE none SET n = 1
+UPDATE some SET n = 1
+-- Checks.Conds
+SELECT * FROM `goods`
+SELECT * FROM `goods` WHERE age = ?
+SELECT * FROM `goods` WHERE kind = ?
+SELECT * FROM `goods` WHERE kind = ? AND age = ?
+-- Checks.ConflictList
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `text`=?
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`text`=VALUES(`text`),`deleted_at`=VALUES(`deleted_at`)
+-- Checks.CountFind
+SELECT * FROM `goods` ORDER BY age desc LIMIT ? OFFSET ?
+SELECT * FROM `goods` WHERE kind = ? ORDER BY age desc LIMIT ? OFFSET ?
+SELECT count(*) FROM `goods`
+SELECT count(*) FROM `goods` WHERE kind = ?
+-- Checks.CountOrder
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL ORDER BY text
+SELECT count(*) FROM `memos` WHERE `memos`.`deleted_at` IS NULL
+SELECT count(*) FROM `memos` WHERE `memos`.`deleted_at` IS NULL LIMIT ?
+-- Checks.Counts
+SELECT COUNT(DISTINCT(`name`)) FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+SELECT COUNT(`name`) FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+SELECT count(*) FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+SELECT count(*) FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL GROUP BY `name`
+SELECT count(*) FROM `vendors` WHERE level = 1
+-- Checks.CreateAssoc
+INSERT INTO `labels` (`word`) VALUES (?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `labels` (`word`,`id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `vendor_tags` (`vendor_id`,`label_id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `vendor_id`=`vendor_id`
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE level = 1 AND `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE level = 1 AND `vendors`.`deleted_at` IS NULL AND `id` = ?
+UPDATE `vendors` SET `updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.CreateByHelper
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.CreateDeleteModel
+DELETE FROM `vendors` WHERE `vendors`.`id` = ?
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+UPDATE `vendors` SET `deleted_at`=? WHERE `vendors`.`id` = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.CreateIfZero
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+UPDATE made SET n = 1
+UPDATE notmade SET n = 1
+-- Checks.CreateList
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+-- Checks.CreateNested
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`) VALUES (?,?,?),(?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+INSERT INTO `labels` (`word`) VALUES (?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `licenses` (`vendor_id`,`serial`) VALUES (?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+INSERT INTO `markets` (`title`,`region_id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `regions` (`label`) VALUES (?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `vendor_tags` (`vendor_id`,`label_id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `vendor_id`=`vendor_id`
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+-- Checks.CreateOmit
+INSERT INTO `licenses` (`vendor_id`,`serial`) VALUES (?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+-- Checks.CreateSaveModel
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`,`id`) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`name`=VALUES(`name`),`level`=VALUES(`level`),`active`=VALUES(`active`),`market_id`=VALUES(`market_id`)
+UPDATE `vendors` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`name`=?,`level`=?,`active`=?,`market_id`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.CreateTake
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+SELECT * FROM `goods` WHERE `goods`.`vendor_id` = ?
+SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL AND `vendors`.`id` = ? ORDER BY `vendors`.`id` LIMIT ?
+SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+SELECT * FROM `vendors` WHERE `vendors`.`id` = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+-- Checks.CreateThen
+DELETE FROM `crates` WHERE `crates`.`id` = ?
+INSERT INTO `crates` (`code`,`amount`) VALUES (?,?)
+UPDATE `crates` SET `amount`=? WHERE `id` = ?
+-- Checks.CreateThenModelKey
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.CreateThenPlainKey
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.CreateThenSave
+INSERT INTO `crates` (`code`,`amount`) VALUES (?,?)
+INSERT INTO `crates` (`code`,`amount`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `code`=VALUES(`code`),`amount`=VALUES(`amount`)
+UPDATE `crates` SET `code`=?,`amount`=? WHERE `id` = ?
+-- Checks.DeleteFunc
+DELETE FROM `goods` WHERE `goods`.`id` = ?
+SELECT * FROM `goods`
+-- Checks.Deletes
+DELETE FROM `goods` WHERE `goods`.`id` = ?
+DELETE FROM `goods` WHERE `goods`.`id` IN (?,?)
+DELETE FROM `memos` WHERE text = ?
+UPDATE `memos` SET `deleted_at`=? WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL
+UPDATE `memos` SET `deleted_at`=? WHERE id IN (?) AND `memos`.`deleted_at` IS NULL
+UPDATE `memos` SET `deleted_at`=? WHERE id IN (?,?) AND `memos`.`deleted_at` IS NULL
+UPDATE `memos` SET `deleted_at`=? WHERE id IN (NULL) AND `memos`.`deleted_at` IS NULL
+-- Checks.Double
+UPDATE `clerks` SET `name`=? WHERE `id` = ?
+-- Checks.DoubleCreate
+INSERT INTO `clerks` (`name`) VALUES (?)
+INSERT INTO `clerks` (`name`,`id`) VALUES (?,?)
+-- Checks.DoubleDelete
+DELETE FROM `clerks` WHERE `clerks`.`id` = ?
+-- Checks.DoubleFirst
+SELECT * FROM `clerks` ORDER BY `clerks`.`id` LIMIT ?
+SELECT * FROM `clerks` WHERE `clerks`.`id` = ? ORDER BY `clerks`.`id` LIMIT ?
+-- Checks.DoubleSave
+INSERT INTO `clerks` (`name`) VALUES (?)
+INSERT INTO `clerks` (`name`,`id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `name`=VALUES(`name`)
+UPDATE `clerks` SET `name`=? WHERE `id` = ?
+-- Checks.DoubleTruck
+DELETE FROM `trucks` WHERE `trucks`.`id` = ?
+UPDATE `trucks` SET `name`=? WHERE `id` = ?
+-- Checks.Element
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`,`id`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+SELECT * FROM `goods` WHERE `goods`.`vendor_id` = ?
+SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.ErrorLater
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`) VALUES (?,?,?)
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`,`id`) VALUES (?,?,?,?)
+UPDATE `goods` SET `age`=? WHERE id = ?
+-- Checks.FilledByHelper
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL
+UPDATE `entries` SET `text`=? WHERE id = ?
+-- Checks.FindInList
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
+-- Checks.FindNotFound
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.FirstOrCreate
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`,`id`) VALUES (?,?,?,?,?)
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+SELECT * FROM `memos` WHERE `memos`.`text` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+-- Checks.FirstOrCreateAssign
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`) VALUES (?,?,?)
+SELECT * FROM `goods` WHERE vendor_id = ? ORDER BY `goods`.`id` LIMIT ?
+UPDATE `goods` SET `kind`=? WHERE vendor_id = ? AND `id` = ?
+-- Checks.FirstOrCreateThen
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+SELECT * FROM `vendors` WHERE name = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Generic
+SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `deleted_at`=? WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.Generics
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `deleted_at`=? WHERE id = ? AND `memos`.`deleted_at` IS NULL
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE id = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.Global
+UPDATE `memos` SET `deleted_at`=? WHERE 1 = 1 AND `memos`.`deleted_at` IS NULL
+-- Checks.Hooks
+DELETE FROM `entries` WHERE text = ?
+DELETE FROM `watcheds` WHERE `watcheds`.`id` = ?
+INSERT INTO `entries` (`text`) VALUES (?)
+INSERT INTO `watcheds` (`text`,`hits`) VALUES (?,?)
+UPDATE `watcheds` SET `hits`=?,`text`=? WHERE id = ?
+-- Checks.Ignored
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`,`id`) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`text`=VALUES(`text`),`deleted_at`=VALUES(`deleted_at`)
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `text`=?,`created_at`=?,`updated_at`=?,`deleted_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Init
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`,`id`) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`text`=VALUES(`text`),`deleted_at`=VALUES(`deleted_at`)
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+SELECT * FROM `memos` WHERE `memos`.`text` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `text`=?,`created_at`=?,`updated_at`=?,`deleted_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Inline
+SELECT * FROM `memos` WHERE (text = ? OR text = ?) AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` DESC LIMIT ?
+SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+SELECT * FROM `memos` WHERE `memos`.`text` = ? AND `memos`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `memos` WHERE id = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+-- Checks.Interface
+UPDATE moved SET n = 1
+UPDATE moved SET n = 2
+-- Checks.Joins
+SELECT * FROM `labels` WHERE `labels`.`id` = ?
+SELECT * FROM `vendor_tags` WHERE `vendor_tags`.`vendor_id` = ?
+SELECT `vendors`.`id`,`vendors`.`created_at`,`vendors`.`updated_at`,`vendors`.`deleted_at`,`vendors`.`name`,`vendors`.`level`,`vendors`.`active`,`vendors`.`market_id`,`Market`.`id` AS `Market__id`,`Market`.`title` AS `Market__title`,`Market`.`region_id` AS `Market__region_id` FROM `vendors` LEFT JOIN `markets` `Market` ON `vendors`.`market_id` = `Market`.`id` JOIN goods ON goods.vendor_id = vendors.id AND goods.kind = ? WHERE Market.title = ? AND `vendors`.`deleted_at` IS NULL GROUP BY `vendors`.`id`
+SELECT `vendors`.`id`,`vendors`.`created_at`,`vendors`.`updated_at`,`vendors`.`deleted_at`,`vendors`.`name`,`vendors`.`level`,`vendors`.`active`,`vendors`.`market_id`,`Market`.`id` AS `Market__id`,`Market`.`title` AS `Market__title`,`Market`.`region_id` AS `Market__region_id` FROM `vendors` LEFT JOIN `markets` `Market` ON `vendors`.`market_id` = `Market`.`id` WHERE Market.title = ? AND `vendors`.`deleted_at` IS NULL
+SELECT count(*) FROM `vendors` LEFT JOIN `markets` `Market` ON `vendors`.`market_id` = `Market`.`id` WHERE `vendors`.`deleted_at` IS NULL
+-- Checks.Labelled
+SELECT * FROM `goods` WHERE `goods`.`vendor_id` = ?
+SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+UPDATE c SET n = 1
+UPDATE d SET n = 1
+-- Checks.Leak
+SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL AND text = ? ORDER BY id LIMIT ?
+SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id
+-- Checks.Like
+SELECT * FROM `memos` WHERE (text LIKE ? OR id = ?) AND id > ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc 
+SELECT * FROM `memos` WHERE id > ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc 
+-- Checks.LoadSave
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`,`id`) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`text`=VALUES(`text`),`deleted_at`=VALUES(`deleted_at`)
+SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `text`=?,`created_at`=?,`updated_at`=?,`deleted_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Loaded
+DELETE FROM `crates` WHERE `crates`.`id` = ?
+INSERT INTO `crates` (`code`,`amount`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `code`=VALUES(`code`),`amount`=VALUES(`amount`)
+SELECT * FROM `crates` WHERE `crates`.`id` = ? ORDER BY `crates`.`id` LIMIT ?
+UPDATE `crates` SET `code`=?,`amount`=? WHERE `id` = ?
+-- Checks.Local
+DELETE FROM `clerks` WHERE `clerks`.`id` = ?
+SELECT * FROM `clerks` WHERE `clerks`.`id` = ? ORDER BY `clerks`.`id` LIMIT ?
+UPDATE `clerks` SET `name`=? WHERE `id` = ?
+-- Checks.Lock
+SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ? FOR UPDATE
+-- Checks.Loop
+INSERT INTO `entries` (`text`) VALUES (?)
+SELECT 'done'
+SELECT * FROM `goods`
+-- Checks.LoopCreate
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+UPDATE `vendors` SET `level`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Loops
+SELECT * FROM `goods` WHERE id <> ? AND id <> ?
+UPDATE tried SET n = 1
+-- Checks.Map
+SELECT * FROM `vendors` WHERE (`vendors`.`market_id` = ? AND `vendors`.`name` = ?) AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE `vendors`.`level` IN (?,?) AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE `vendors`.`market_id` IS NULL AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE `vendors`.`name` = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.MapOfPlain
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.MapOfRows
+SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.ModelKey
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.ModelReuse
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL AND id > ?
+SELECT count(*) FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.Named
+SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Nested
+ROLLBACK TO SAVEPOINT sp
+SAVEPOINT sp
+UPDATE one SET n = 1
+UPDATE outside SET n = 1
+UPDATE two SET n = 1
+-- Checks.NoAssignFresh
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
+-- Checks.NoAssignShared
+SELECT * FROM `memos` WHERE id > ? AND `memos`.`deleted_at` IS NULL
+SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.OneBranch
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.OneDeeper
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc LIMIT ?
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+UPDATE none SET n = 1
+-- Checks.Open
+INSERT INTO `markets` (`title`,`region_id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `markets` (`title`,`region_id`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+UPDATE `vendors` SET `name`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.OpenPlain
+INSERT INTO `markets` (`title`,`region_id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `markets` (`title`,`region_id`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+UPDATE `vendors` SET `name`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.OrFlat
+SELECT * FROM `vendors` WHERE (active = ? OR name = ?) AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE active = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.OrGroup
+SELECT * FROM `vendors` WHERE active = ? AND (name = ? OR level = ?) AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE active = ? AND name = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.Param
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL AND `memos`.`id` = ? ORDER BY `memos`.`id` LIMIT ?
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+-- Checks.PointerZero
+SELECT * FROM `vendors` WHERE (`vendors`.`level` = ? AND `vendors`.`active` = ?) AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `updated_at`=?,`level`=?,`market_id`=? WHERE id = 1 AND `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `updated_at`=?,`market_id`=? WHERE id = 1 AND `vendors`.`deleted_at` IS NULL
+-- Checks.PreloadSave
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`,`id`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`,`id`) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`name`=VALUES(`name`),`level`=VALUES(`level`),`active`=VALUES(`active`),`market_id`=VALUES(`market_id`)
+SELECT * FROM `goods` WHERE `goods`.`vendor_id` = ?
+SELECT * FROM `vendors` WHERE `vendors`.`id` = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+UPDATE `vendors` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`name`=?,`level`=?,`active`=?,`market_id`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.PreloadSaveOne
+INSERT INTO `licenses` (`vendor_id`,`serial`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`,`id`) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`name`=VALUES(`name`),`level`=VALUES(`level`),`active`=VALUES(`active`),`market_id`=VALUES(`market_id`)
+SELECT * FROM `licenses` WHERE `licenses`.`vendor_id` = ?
+SELECT * FROM `vendors` WHERE `vendors`.`id` = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+UPDATE `vendors` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`name`=?,`level`=?,`active`=?,`market_id`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.PreloadUpdateOne
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`,`id`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+SELECT * FROM `goods` WHERE `goods`.`vendor_id` = ?
+SELECT * FROM `vendors` WHERE `vendors`.`id` = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.PreloadUpdates
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`,`id`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+SELECT * FROM `goods` WHERE `goods`.`vendor_id` = ?
+SELECT * FROM `vendors` WHERE `vendors`.`id` = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+UPDATE `vendors` SET `updated_at`=?,`level`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Promoted
+INSERT INTO `crates` (`code`,`amount`) VALUES (?,?)
+INSERT INTO `crates` (`code`,`amount`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `code`=VALUES(`code`),`amount`=VALUES(`amount`)
+UPDATE `crates` SET `code`=?,`amount`=? WHERE `id` = ?
+-- Checks.PromotedParam
+INSERT INTO `crates` (`code`,`amount`) VALUES (?,?)
+INSERT INTO `crates` (`code`,`amount`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `code`=VALUES(`code`),`amount`=VALUES(`amount`)
+UPDATE `crates` SET `code`=?,`amount`=? WHERE `id` = ?
+-- Checks.Recover
+INSERT INTO `entries` (`text`) VALUES (?)
+UPDATE fine SET n = 1
+-- Checks.Restore
+UPDATE `memos` SET `deleted_at`=?,`updated_at`=? WHERE id = ?
+UPDATE `memos` SET `text`=CONCAT(text, ?) WHERE id = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.Rows
+SELECT * FROM `goods` WHERE age > 1
+UPDATE each SET n = 1
+-- Checks.SameVariable
+SELECT * FROM `goods` WHERE `goods`.`id` = ? AND `goods`.`id` = ? ORDER BY `goods`.`id` LIMIT ?
+SELECT * FROM `goods` WHERE `goods`.`id` = ? ORDER BY `goods`.`id` LIMIT ?
+-- Checks.SameVariableTwice
+SELECT * FROM `goods` WHERE `goods`.`id` = ? AND `goods`.`id` = ? ORDER BY `goods`.`id` LIMIT ?
+SELECT * FROM `goods` WHERE `goods`.`id` = ? ORDER BY `goods`.`id` LIMIT ?
+-- Checks.SaveList
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`,`id`) VALUES (?,?,?,?,?),(?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`text`=VALUES(`text`),`deleted_at`=VALUES(`deleted_at`)
+-- Checks.SaveThen
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Scoped
+SELECT * FROM `goods` WHERE age < ?
+SELECT * FROM `goods` WHERE age < ? AND kind = ?
+SELECT count(*) FROM `goods` WHERE age < ?
+-- Checks.Scopes
+SELECT * FROM `goods` LIMIT ?
+SELECT * FROM `goods` LIMIT ? OFFSET ?
+SELECT * FROM `goods` WHERE age > ? LIMIT ?
+SELECT * FROM `goods` WHERE age > ? LIMIT ? OFFSET ?
+-- Checks.Session
+SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL
+SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id
+-- Checks.Sessions
+INSERT INTO `watcheds` (`text`,`hits`) VALUES (?,?)
+SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
+SELECT * FROM `memos` WHERE id > 1 AND `memos`.`deleted_at` IS NULL
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL
+-- Checks.SetThenSave
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`,`id`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `vendor_id`=VALUES(`vendor_id`)
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`,`id`) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`name`=VALUES(`name`),`level`=VALUES(`level`),`active`=VALUES(`active`),`market_id`=VALUES(`market_id`)
+SELECT * FROM `vendors` WHERE `vendors`.`id` = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
+UPDATE `vendors` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`name`=?,`level`=?,`active`=?,`market_id`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Setting
+INSERT INTO `settings` (`once`,`data`,`stamp`,`amount`) VALUES (?,?,?,?)
+INSERT INTO `settings` (`once`,`data`,`stamp`,`amount`,`id`) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE `stamp`=?,`data`=VALUES(`data`),`amount`=VALUES(`amount`)
+UPDATE `settings` SET `amount`=?,`stamp`=? WHERE `id` = ?
+UPDATE `settings` SET `data`=?,`stamp`=?,`amount`=?,`kind`=? WHERE `id` = ?
+-- Checks.Short
+SELECT * FROM `memos` WHERE `id` IN (?,?) AND `memos`.`deleted_at` IS NULL
+SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL
+SELECT * FROM `memos` WHERE `memos`.`id` IN (?,?) AND `memos`.`deleted_at` IS NULL
+SELECT * FROM `memos` WHERE `text` = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.Single
+UPDATE `clerks` SET `name`=? WHERE `id` = ?
+-- Checks.Small
+SELECT DISTINCT `name` FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL ORDER BY name
+SELECT `name` FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+SELECT `vendors`.`id`,`vendors`.`created_at`,`vendors`.`updated_at`,`vendors`.`deleted_at`,`vendors`.`active`,`vendors`.`market_id` FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+SELECT `vendors`.`id`,`vendors`.`name` FROM `vendors` WHERE level = 1 AND `vendors`.`deleted_at` IS NULL
+-- Checks.Switch
+SELECT * FROM `goods` ORDER BY age, kind
+SELECT * FROM `goods` ORDER BY age, kind DESC
+SELECT * FROM `goods` ORDER BY id
+SELECT * FROM `goods` ORDER BY id DESC
+SELECT * FROM `goods` ORDER BY id, kind
+SELECT * FROM `goods` ORDER BY id, kind DESC
+-- Checks.Tx
+INSERT INTO `entries` (`text`) VALUES (?)
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE id = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.TxHelper
+UPDATE in_tx SET n = 1
+-- Checks.Unexported
+INSERT INTO `envelopes` (`size`) VALUES (?)
+SELECT * FROM `envelopes`
+-- Checks.UpdatesNoModel
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.UpdatesSelect
+UPDATE `vendors` SET `updated_at`=?,`name`=?,`active`=? WHERE id = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.UpdatesStruct
+UPDATE `vendors` SET `updated_at`=? WHERE id = ? AND `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `updated_at`=?,`active`=? WHERE id = ? AND `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `updated_at`=?,`name`=? WHERE id = ? AND `vendors`.`deleted_at` IS NULL
+UPDATE `vendors` SET `updated_at`=?,`name`=?,`active`=? WHERE id = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.Upsert
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `deleted_at`=?,`text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Validate
+INSERT INTO `entries` (`text`) VALUES (?)
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+-- Checks.ZeroStruct
+SELECT * FROM `vendors` WHERE (`vendors`.`name` = ? AND `vendors`.`level` = ?) AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE `vendors`.`level` = ? AND `vendors`.`deleted_at` IS NULL
+SELECT * FROM `vendors` WHERE `vendors`.`name` = ? AND `vendors`.`deleted_at` IS NULL

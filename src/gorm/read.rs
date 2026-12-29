@@ -47,8 +47,9 @@ struct Chain<'p> {
     model: Option<V<'p>>,
     preloads: Vec<Preload<'p>>,
     scopes: Vec<(Guard, V<'p>)>,
-    /// The arguments of `Attrs` and `Assign`.
+    /// The arguments of `Assign`, and those of `Attrs`.
     assigns: Vec<V<'p>>,
+    attrs: Vec<V<'p>>,
     in_transaction: bool,
 }
 
@@ -110,7 +111,9 @@ pub struct Session {
 
 pub struct Association<'p> {
     chain: usize,
+    /// Any row of the model, and the structure that `Model` got.
     object: V<'p>,
+    row: Option<V<'p>>,
     ty: Type<'p>,
     relation: Relation,
     to: Type<'p>,
@@ -317,12 +320,7 @@ impl<'p> GoLibrary<'p> for Gorm<'p> {
 
     fn element(me: &mut Me<'p>, cell: usize, text: &str) -> Option<V<'p>> {
         let one = me.library.alike.get(&cell)?;
-        // Each is another one.
-        Some(Value::Object(Object {
-            text: text.into(),
-            fields: Rc::new(RefCell::new(one.fields.borrow().clone())),
-            ..one.clone()
-        }))
+        Some(Value::Object(one.again(text)))
     }
 
     fn guess(_me: &Me<'p>, name: &str) -> Option<V<'p>> {
@@ -721,6 +719,10 @@ impl<'p> Library<'p> for Gorm<'p> {
 
     fn join(me: &mut Me<'p>, guard: Guard, new: V<'p>, old: V<'p>) -> V<'p> {
         me.go_join(guard, new, old, &|a, b| Self::is_same(a, b))
+    }
+
+    fn filled(body: &'p [Stmt]) -> Vec<&'p str> {
+        golang::filled(body)
     }
 
     fn varies(me: &mut Me<'p>, name: &str, old: &V<'p>, span: Span) -> V<'p> {

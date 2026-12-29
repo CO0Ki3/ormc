@@ -63,11 +63,11 @@ pub enum Piece {
     Choice(Vec<(Guard, Vec<Piece>)>),
 }
 
-/// What a map has under each key, and when.
-type Entries<'p, P> = Vec<(Guard, Value<'p, P>, Value<'p, P>)>;
-
 /// How many expressions a function has, and the names of what it can change.
 type Size = (usize, Rc<HashSet<String>>);
+
+/// What a map has under each key, and when.
+type Entries<'p, P> = Vec<(Guard, Value<'p, P>, Value<'p, P>)>;
 
 pub enum Part<'p, P> {
     /// By its import path, with the folder that has its source.
@@ -133,12 +133,16 @@ pub struct Map<'p, P> {
     pub name: String,
     /// The type of its values, if anything says it.
     pub of: Option<GoType<'p>>,
+    /// A structure in it that is like all the others.
+    pub like: Option<Value<'p, P>>,
 }
 
 /// A structure that the code makes has this field, so nothing is unknown about it.
 pub const MADE: &str = "(made)";
 /// The error that tells whether a row was read into the structure.
 pub const LOADED: &str = "(loaded)";
+/// Something has the address of the structure.
+pub const ADDRESS: &str = "(address)";
 /// Words in the names of functions that write into what they get.
 const READS: [&str; 9] = [
     "Bind",
@@ -807,6 +811,25 @@ fn changed_in(body: &[Stmt]) -> HashSet<String> {
     out
 }
 
+/// The variables that calls such as `db.First(&order, id)` fill.
+pub fn filled(body: &[Stmt]) -> Vec<&str> {
+    let mut out = vec![];
+    walk(body, &mut |e| {
+        if let ExprKind::Call { name, args, .. } = &e.kind
+            && (matches!(&**name, "First" | "Take" | "Last")
+                || READS.iter().any(|w| name.contains(w)))
+        {
+            let by_address = |a: &&Arg| !matches!(a.value.kind, ExprKind::Name(_));
+            out.extend(
+                args.iter()
+                    .filter(by_address)
+                    .filter_map(|a| bare(&a.value)),
+            );
+        }
+    });
+    out
+}
+
 /// `x` or `&x`
 fn bare(e: &Expr) -> Option<&str> {
     match &e.kind {
@@ -1180,6 +1203,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             open,
             name: String::new(),
             of,
+            like: None,
         });
         let id = maps.len() - 1;
         self.part(Part::Map(id))
@@ -1625,6 +1649,9 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         };
         let value = self.eval(target, scope);
         let value = self.settle(value);
+        if let Value::Object(o) = &value {
+            o.fields.borrow_mut().insert(ADDRESS.into(), Value::Unit);
+        }
         let variable = matches!(
             target.kind,
             ExprKind::Name(_) | ExprKind::Member { .. } | ExprKind::Index { .. }
@@ -2105,6 +2132,10 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                         return Some(self.settle(Value::Choice(items)));
                     }
                     let rest = match ty {
+                        _ if map.like.is_some() => match &map.like {
+                            Some(Value::Object(o)) => Value::Object(o.again(&text)),
+                            _ => symbol(text),
+                        },
                         Some(ty) => self.go_typed(&ty, &text),
                         None => symbol(text),
                     };
@@ -3454,6 +3485,11 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
     pub fn go_put(&mut self, id: usize, key: V<'p, L>, value: V<'p, L>) {
         let go = self.library.go();
         if go.loops.last().is_some_and(|(_, maps, _)| id < *maps) {
+            let loaded = matches!(&value, Value::Object(o)
+                if o.fields.borrow().contains_key(LOADED));
+            let map = &mut self.library.maps()[id];
+            let first = map.entries.is_empty() && map.like.is_none();
+            map.like = (first && loaded).then_some(value);
             self.library.maps()[id].open = Some("keys that a loop adds".into());
             return;
         }

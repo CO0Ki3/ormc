@@ -408,6 +408,11 @@ pub trait Library<'p>: Sized {
         unknown(format!("{name} changes in a loop"))
     }
 
+    /// Variables that a loop gives a value in another way than by an assignment.
+    fn filled(_body: &'p [Stmt]) -> Vec<&'p str> {
+        vec![]
+    }
+
     /// What a variable is worth after such a loop, now that it is known what the loop
     /// gives it, if that is not what `varies` said.
     fn varied(
@@ -582,6 +587,17 @@ pub struct Object<'p, P> {
     pub text: String,
     pub nullable: bool,
     pub fields: Rc<RefCell<HashMap<String, Value<'p, P>>>>,
+}
+
+impl<P: Clone> Object<'_, P> {
+    /// Another one with the same fields.
+    pub fn again(&self, text: &str) -> Self {
+        Object {
+            text: text.into(),
+            fields: Rc::new(RefCell::new(self.fields.borrow().clone())),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1560,8 +1576,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     fn vary(
         &mut self,
         scope: &Rc<Scope<'p, L::Part>>,
-        test: Option<&Expr>,
-        body: &[Stmt],
+        test: Option<&'p Expr>,
+        body: &'p [Stmt],
         span: Span,
     ) {
         if !L::CAREFUL {
@@ -1570,6 +1586,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let mut names = BTreeSet::new();
         test.iter().for_each(|e| assigned_by(e, &mut names));
         assigned(body, &mut names);
+        names.extend(L::filled(body));
         for name in names {
             for s in scope.chain() {
                 let old = s.vars.borrow().get(name).cloned();

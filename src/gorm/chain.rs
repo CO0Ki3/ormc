@@ -137,6 +137,8 @@ pub struct Rows {
     pub name: String,
     /// Reads into a number or a text.
     pub scalar: bool,
+    /// A structure without a pointer, whose key is written like any other field.
+    pub by_value: bool,
     pub hole: Option<String>,
 }
 
@@ -385,15 +387,26 @@ impl Open for Cond {
                 args,
                 names,
                 named,
-            } => Cond::Text {
-                text: text.choose(yes),
-                args: given(args, yes),
-                names: names
-                    .iter()
-                    .map(|(name, arg)| (name.clone(), arg.choose(yes)))
-                    .collect(),
-                named: *named,
-            },
+            } => {
+                let (text, args) = (text.choose(yes), given(args, yes));
+                let nothing = |p: &Piece| match p {
+                    Piece::Fixed(text) => text.is_empty(),
+                    Piece::Join(items, _) => items.iter().all(|(_, one)| one.is_empty()),
+                    _ => false,
+                };
+                if args.is_empty() && text.iter().all(nothing) {
+                    // `strings.Join(conds, " AND ")` of an empty list is no condition.
+                    return Cond::And(vec![]);
+                }
+                let names = names.iter();
+                let names = names.map(|(name, arg)| (name.clone(), arg.choose(yes)));
+                Cond::Text {
+                    text,
+                    args,
+                    names: names.collect(),
+                    named: *named,
+                }
+            }
             Cond::Equal(column, arg, list) => Cond::Equal(column.clone(), arg.choose(yes), *list),
             Cond::Compare(op, column, arg) => Cond::Compare(op, column.clone(), arg.choose(yes)),
             Cond::In(columns, arg) => Cond::In(columns.clone(), arg.choose(yes)),
