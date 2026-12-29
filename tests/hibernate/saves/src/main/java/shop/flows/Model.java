@@ -155,6 +155,30 @@ class Trip {
     public void setPlaces(Set<String> places) { this.places = places; }
 }
 
+@Embeddable
+class Place {
+    @Column(name = "place_row") private String row;
+    private Integer seat;
+    public String getRow() { return row; }
+    public void setRow(String row) { this.row = row; }
+}
+
+@Entity
+class Ticket {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
+    private String name;
+    @Embedded private Place place;
+    protected Ticket() {}
+    public Ticket(String name) { this.name = name; }
+    public Place getPlace() {
+        if (place == null) {
+            place = new Place();
+        }
+        return place;
+    }
+    public void setPlace(Place place) { this.place = place; }
+}
+
 interface CustomerRepository extends JpaRepository<Customer, Long> {
     Optional<Customer> findByEmail(String email);
     boolean existsByName(String name);
@@ -169,3 +193,4 @@ interface CouponRepository extends JpaRepository<Coupon, String> {}
 interface CourseRepository extends JpaRepository<Course, Long> {}
 interface SignupRepository extends JpaRepository<Signup, SignupId> {}
 interface TripRepository extends JpaRepository<Trip, Long> {}
+interface TicketRepository extends JpaRepository<Ticket, Long> {}

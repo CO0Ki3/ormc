@@ -959,3 +959,40 @@ fn a_delete_of_its_own_is_told_by_its_parameter() {
         assert!(text.contains(want), "{declared} {text}");
     }
 }
+
+#[test]
+fn an_empty_embedded_value_is_the_same_as_none() {
+    let model = "package shop;
+        @Embeddable class Place { String row; void setRow(String row) { this.row = row; } }
+        @Entity class Ticket { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            @Embedded Place place; void setPlace(Place place) { this.place = place; }
+            Place getPlace() { if (place == null) { place = new Place(); } return place; } }
+        interface Tickets extends JpaRepository<Ticket, Long> {}";
+    for (code, note) in [
+        ("ticket.getPlace();", None),
+        (
+            "ticket.getPlace().setRow(row);",
+            Some("it changes place.row of ticket"),
+        ),
+        (
+            "ticket.setPlace(new Place());",
+            Some("it changes place of ticket"),
+        ),
+        (
+            "Place p = new Place(); p.setRow(row); ticket.setPlace(p);",
+            Some("it changes place of ticket"),
+        ),
+    ] {
+        let shop = format!(
+            "package shop; @Transactional class Shop {{ Tickets tickets; void a(Long id, String row) {{
+                 Ticket ticket = tickets.findById(id).orElseThrow(); {code} }} }}"
+        );
+        let text = report(&[("Ticket.java", model), ("Shop.java", &shop)]);
+        assert_eq!(
+            text.contains("note: it changes"),
+            note.is_some(),
+            "{code} {text}"
+        );
+        assert!(note.is_none_or(|note| text.contains(note)), "{code} {text}");
+    }
+}

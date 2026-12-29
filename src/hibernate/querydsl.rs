@@ -903,9 +903,9 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         me: &mut Interpreter<'p, Self>,
         object: &Object<'p, Part>,
         name: &str,
-        _value: &V<'p>,
+        value: &V<'p>,
     ) {
-        me.note_change(object, name);
+        me.note_value(object, name, value);
     }
 
     fn finish(me: &mut Interpreter<'p, Self>, callee: Option<Callee<'p>>, _value: V<'p>) {

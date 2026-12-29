@@ -88,6 +88,10 @@ public class Main {
         var trip = new Trip("t");
         trip.setPlaces(new HashSet<>(List.of("x")));
         manager.persist(trip);
+        manager.persist(new Ticket("none"));
+        var ticket = new Ticket("placed");
+        ticket.getPlace().setRow("z");
+        manager.persist(ticket);
     }
 
     private static void flow(String name, String state, Call call) {
@@ -171,5 +175,10 @@ public class Main {
         flow("f43NewCouponIfNone", "there", (s, id) -> s.f43NewCouponIfNone("OLD"));
         flow("f43NewCouponIfNone", "none", (s, id) -> s.f43NewCouponIfNone("NO"));
         flow("f44CountBySave", "there", (s, id) -> s.f44CountBySave("zz"));
+        flow("f45ReadPlace", "there", (s, id) -> s.f45ReadPlace(id));
+        flow("f46FillPlace", "there", (s, id) -> s.f46FillPlace(id));
+        flow("f46FillPlace", "filled", (s, id) -> s.f46FillPlace(2L));
+        flow("f47EmptyPlace", "there", (s, id) -> s.f47EmptyPlace(id));
+        flow("f47EmptyPlace", "filled", (s, id) -> s.f47EmptyPlace(2L));
     }
 }

@@ -19,9 +19,10 @@ public class FlowService {
     private final CourseRepository courses;
     private final SignupRepository signups;
     private final TripRepository trips;
+    private final TicketRepository tickets;
     private final TransactionTemplate template;
 
-    FlowService(CustomerRepository customers, PurchaseRepository purchases, PurchaseLineRepository lines, PostRepository posts, ReplyRepository replies, PaperRepository papers, SheetRepository sheets, CouponRepository coupons, CourseRepository courses, SignupRepository signups, TripRepository trips, TransactionTemplate template) {
+    FlowService(CustomerRepository customers, PurchaseRepository purchases, PurchaseLineRepository lines, PostRepository posts, ReplyRepository replies, PaperRepository papers, SheetRepository sheets, CouponRepository coupons, CourseRepository courses, SignupRepository signups, TripRepository trips, TicketRepository tickets, TransactionTemplate template) {
         this.customers = customers;
         this.purchases = purchases;
         this.lines = lines;
@@ -33,6 +34,7 @@ public class FlowService {
         this.courses = courses;
         this.signups = signups;
         this.trips = trips;
+        this.tickets = tickets;
         this.template = template;
     }
 
@@ -315,5 +317,23 @@ public class FlowService {
     public void f44CountBySave(String name) {
         if (customers.existsByName(name)) throw new IllegalStateException();
         customers.saveAndFlush(new Customer(name));
+    }
+
+    @Transactional
+    public void f45ReadPlace(Long id) {
+        Ticket ticket = tickets.findById(id).orElseThrow();
+        ticket.getPlace();
+    }
+
+    @Transactional
+    public void f46FillPlace(Long id) {
+        Ticket ticket = tickets.findById(id).orElseThrow();
+        ticket.getPlace().setRow("a");
+    }
+
+    @Transactional
+    public void f47EmptyPlace(Long id) {
+        Ticket ticket = tickets.findById(id).orElseThrow();
+        ticket.setPlace(new Place());
     }
 }

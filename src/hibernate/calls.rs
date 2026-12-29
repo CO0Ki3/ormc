@@ -773,12 +773,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return None;
         }
         let ty = field.ty.as_ref()?;
-        let class = self.names.type_named(owner.file, last(&ty.name))?;
-        let is_embedded = |a: &crate::program::Annotation| last(&a.name) == "Embeddable";
-        let is_asked = |a: &crate::program::Annotation| last(&a.name).starts_with("Embedded");
-        if !class.decl.annotations.iter().any(is_embedded)
-            && !field.annotations.iter().any(is_asked)
-        {
+        if !self.is_embedded(field, owner) {
             return None;
         }
         let text = format!("{}.{name}", object.text);
@@ -792,6 +787,58 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             self.library.embedded.push(place);
         }
         Some(value)
+    }
+
+    /// Whether the columns of a field's value are in the table of the object around it.
+    fn is_embedded(&self, field: &crate::program::Field, owner: crate::names::Type<'p>) -> bool {
+        let is = |a: &crate::program::Annotation| last(&a.name).starts_with("Embedded");
+        let is_one = |a: &crate::program::Annotation| last(&a.name) == "Embeddable";
+        let class = field.ty.as_ref();
+        let class = class.and_then(|ty| self.names.type_named(owner.file, last(&ty.name)));
+        class.is_some_and(|class| {
+            field.annotations.iter().any(is) || class.decl.annotations.iter().any(is_one)
+        })
+    }
+
+    /// A field gets another value. Hibernate compares an embedded one by its columns, so an
+    /// empty one is the same as none.
+    pub fn note_value(&mut self, object: &Object<'p, Part>, name: &str, value: &V<'p>) {
+        let field = self.names.field(object.ty, name);
+        let (Value::Object(inner), Some((field, owner))) = (value, field) else {
+            return self.note_change(object, name);
+        };
+        if self.library.is_quiet || !self.is_embedded(field, owner) {
+            return self.note_change(object, name);
+        }
+        let before = self.path.clone();
+        if self.is_empty(inner) {
+            let old = self.member(&Value::Object(object.clone()), name);
+            let old = self.settle(old);
+            self.path = before.clone().and(self.is_null(&old).negate());
+        }
+        if self.path != Guard::NEVER {
+            self.note_change(object, name);
+        }
+        self.path = before;
+        let place = (inner.clone(), object.clone(), name.to_string());
+        self.library.embedded.push(place);
+    }
+
+    /// Whether the code has just made an object, with null in every field.
+    fn is_empty(&self, object: &Object<'p, Part>) -> bool {
+        let fields = object.fields.borrow();
+        let is_null = |value: &V<'p>| matches!(value, Value::Null);
+        let lineage = self.names.lineage(object.ty);
+        let mut all = lineage
+            .iter()
+            .flat_map(|t| t.decl.fields.iter().map(|f| (f, t.file)));
+        fields.contains_key(MADE)
+            && all.all(|(field, file)| match fields.get(&field.name) {
+                Some(value) => is_null(value),
+                None => {
+                    field.is_static || field.init.is_none() && is_null(&Self::unset(field, file))
+                }
+            })
     }
 
     /// Something in an object gets another value.

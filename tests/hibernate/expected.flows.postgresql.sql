@@ -181,3 +181,16 @@ insert into coupon (amount,created_at,code) values (?,?,?)
 -- FlowService.f44CountBySave [there]
 select c1_0.id from customer c1_0 where c1_0.name=? fetch first ? rows only
 insert into customer (created_at,email,name,updated_at) values (?,?,?,?)
+-- FlowService.f45ReadPlace [there]
+select t1_0.id,t1_0.name,t1_0.place_row,t1_0.seat from ticket t1_0 where t1_0.id=?
+-- FlowService.f46FillPlace [there]
+select t1_0.id,t1_0.name,t1_0.place_row,t1_0.seat from ticket t1_0 where t1_0.id=?
+update ticket set name=?,place_row=?,seat=? where id=?
+-- FlowService.f46FillPlace [filled]
+select t1_0.id,t1_0.name,t1_0.place_row,t1_0.seat from ticket t1_0 where t1_0.id=?
+update ticket set name=?,place_row=?,seat=? where id=?
+-- FlowService.f47EmptyPlace [there]
+select t1_0.id,t1_0.name,t1_0.place_row,t1_0.seat from ticket t1_0 where t1_0.id=?
+-- FlowService.f47EmptyPlace [filled]
+select t1_0.id,t1_0.name,t1_0.place_row,t1_0.seat from ticket t1_0 where t1_0.id=?
+update ticket set name=?,place_row=?,seat=? where id=?
