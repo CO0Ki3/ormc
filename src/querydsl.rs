@@ -425,7 +425,12 @@ impl<'p> Interpreter<'p> {
                 Expr::Constant(mode) => vec![ClauseKind::Lock(mode)],
                 _ => vec![ClauseKind::Hole("a lock mode".into())],
             },
-            "setHint" => vec![ClauseKind::Hole("a hint".into())],
+            // Most are for the driver or the cache. The timeout of a lock is in the SQL.
+            "setHint" => match args.first().map(|(_, v)| self.text(v)) {
+                Some(name) if !name.contains("lock.timeout") && name.starts_with('"') => vec![],
+                Some(name) => vec![ClauseKind::Hole(format!("the hint {name}"))],
+                None => vec![],
+            },
             "fetch" | "fetchOne" | "execute" | "stream" | "iterate" | "createQuery" => {
                 return self.sent_as(self.queries[id].clone(), span);
             }
@@ -479,7 +484,7 @@ impl<'p> Interpreter<'p> {
 
     fn builder_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> Value<'p> {
         let exprs = self.exprs(&args);
-        let old = self.builders[id].clone();
+        let old = std::mem::replace(&mut self.builders[id], Expr::Nothing);
         let (op, new) = match name {
             "and" => (Op::And, exprs.first().cloned()),
             "or" => (Op::Or, exprs.first().cloned()),
@@ -493,14 +498,20 @@ impl<'p> Interpreter<'p> {
             ),
             "andAnyOf" => (Op::And, Some(call(Op::Or, exprs))),
             "orAllOf" => (Op::Or, Some(call(Op::And, exprs))),
-            "getValue" => return Value::Expr(old),
-            "hasValue" => return symbol("the builder has a value"),
+            "getValue" | "hasValue" => {
+                self.builders[id] = old.clone();
+                return match name {
+                    "getValue" => Value::Expr(old),
+                    _ => symbol("the builder has a value"),
+                };
+            }
             "not" => {
                 self.builders[id] = call(Op::Not, vec![old]);
                 return Value::Builder(id);
             }
             _ => {
                 let _ = span;
+                self.builders[id] = old.clone();
                 return self.expr_call(old, name, &args);
             }
         };

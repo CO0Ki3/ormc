@@ -49,7 +49,7 @@ pub enum PropertyKind {
 /// Properties with `@MapsId`, and the part of the id they stand for.
 fn shared_ids(decl: &TypeDecl) -> Vec<(String, String)> {
     let shared = decl.fields.iter().filter_map(|f| {
-        let maps = annotation(&f.annotations, "MapsId")?;
+        let maps = annotation(mapped(f, decl), "MapsId")?;
         Some((
             f.name.clone(),
             text(Some(maps), "value").unwrap_or_default(),
@@ -261,9 +261,36 @@ fn add_type(decl: &TypeDecl, types: &Types, entity: &mut Entity) {
     }
 }
 
+/// The annotations of a field, or of its getter where the class maps those.
+fn mapped<'a>(field: &'a Field, decl: &'a TypeDecl) -> &'a [Annotation] {
+    let getter = |f: &&Function| {
+        let name = f.name.strip_prefix("get").or(f.name.strip_prefix("is"));
+        let same = |n: &str| crate::eval::lower_first(n) == field.name || f.name == field.name;
+        f.params.is_empty() && name.is_some_and(same)
+    };
+    let known = |a: &Annotation| {
+        [
+            "Id",
+            "EmbeddedId",
+            "Column",
+            "ManyToOne",
+            "OneToOne",
+            "OneToMany",
+            "ManyToMany",
+        ]
+        .contains(&short(&a.name))
+            || ["Transient", "ElementCollection", "Embedded", "JoinColumn"]
+                .contains(&short(&a.name))
+    };
+    match decl.functions.iter().find(getter) {
+        Some(f) if f.annotations.iter().any(known) => &f.annotations,
+        _ => &field.annotations,
+    }
+}
+
 fn properties(decl: &TypeDecl, types: &Types) -> Vec<Property> {
     let persistent = |f: &&Field| {
-        !f.is_static && f.getter.is_none() && annotation(&f.annotations, "Transient").is_none()
+        !f.is_static && f.getter.is_none() && annotation(mapped(f, decl), "Transient").is_none()
     };
     let fields = decl.fields.iter().filter(persistent);
     let mut all: Vec<_> = fields.map(|f| property(f, decl, types)).collect();
@@ -329,7 +356,7 @@ fn overrides(list: &[Annotation]) -> Vec<Annotation> {
 }
 
 fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
-    let has = |name: &str| annotation(&field.annotations, name);
+    let has = |name: &str| annotation(mapped(field, decl), name);
     // `var order = order` in Kotlin has the type of the parameter.
     let inherited = match &field.init {
         Some(Expr {
@@ -383,7 +410,7 @@ fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
         match embedded {
             Some(decl) => {
                 let mut inner = properties(decl, types);
-                for one in overrides(&field.annotations) {
+                for one in overrides(mapped(field, decl)) {
                     override_columns(&mut inner, &one);
                 }
                 PropertyKind::Embedded(inner)
@@ -472,5 +499,18 @@ mod tests {
                 "<the collection tags>"
             ]
         );
+    }
+
+    #[test]
+    fn annotations_on_getters() {
+        let model = model(
+            "@Entity class Order { Long id; Customer customer; int total;
+                 @Id @Column(name = \"order_id\") public Long getId() { return id; }
+                 @ManyToOne public Customer getCustomer() { return customer; }
+                 @Transient public int getTotal() { return total; } }
+             @Entity class Customer { @Id Long id; }",
+        );
+        let order = &model.entities["Order"];
+        assert_eq!(columns(&order.properties), ["order_id", "customer_id"]);
     }
 }

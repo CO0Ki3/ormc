@@ -4,7 +4,7 @@
 //! side is recorded together with the condition that leads there. Nothing is
 //! ever run, and what cannot be followed becomes an unknown value with a reason.
 
-use crate::guard::{Guard, Test};
+use crate::guard::{Guard, Test, allow, exhausted};
 use crate::jpa::Model;
 use crate::names::{Callee, Names, Type, last, parent};
 use crate::program::*;
@@ -129,6 +129,10 @@ const DEPTH: usize = 40;
 const STEPS: usize = 20_000;
 /// For a function in a file that has nothing to do with queries.
 const ASIDE: usize = 300;
+/// Steps to work out the conditions of one function.
+const TANGLE: usize = 200_000;
+/// Longer texts are cut, since each may contain the ones before it twice.
+const TEXT: usize = 200;
 
 pub struct Interpreter<'p> {
     pub names: Names<'p>,
@@ -225,6 +229,7 @@ pub fn interpret<'p>(program: &'p Program, model: &'p Model) -> Vec<Sent> {
             }
         }
     }
+    allow(usize::MAX);
     interpreter.sent
 }
 
@@ -253,9 +258,21 @@ fn called_names(file: &File) -> HashSet<String> {
     names
 }
 
+/// The start of a long text, and a number that tells it from others.
+fn clip(text: String) -> String {
+    if text.len() <= TEXT {
+        return text;
+    }
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    let start: String = text.chars().take(TEXT / 2).collect();
+    format!("{start}...#{:x}", hasher.finish() as u32)
+}
+
 pub fn symbol<'p>(text: impl Into<String>) -> Value<'p> {
     Value::Symbol(Symbol {
-        text: text.into(),
+        text: clip(text.into()),
         nullable: true,
         about: None,
     })
@@ -308,9 +325,21 @@ impl<'p> Interpreter<'p> {
             Some(ty) => Some(self.typed(callee.file, Some(ty), "this", kotlin)),
             None => this,
         };
+        let before = self.sent.len();
+        allow(TANGLE);
         self.run(callee, owner, this, vars);
-        if self.steps > STEPS {
-            let hole = query::ClauseKind::Hole("too much code to follow".into());
+        let tangled = exhausted();
+        if tangled {
+            self.sent.truncate(before);
+        }
+        allow(usize::MAX);
+        if self.steps > STEPS || tangled {
+            let why = match tangled {
+                true => "too many conditions to follow",
+                false => "too much code to follow",
+            };
+            let hole = query::ClauseKind::Hole(why.into());
+            self.given = Guard::ALWAYS;
             self.path = Guard::ALWAYS;
             self.send_hole(hole, function.span);
         }
@@ -639,7 +668,7 @@ impl<'p> Interpreter<'p> {
 
     fn stmts(&mut self, stmts: &'p [Stmt], scope: &Rc<Scope<'p>>) {
         for stmt in stmts {
-            if self.steps > self.limit {
+            if self.steps > self.limit || exhausted() {
                 return;
             }
             let alive = self.alive(scope);
@@ -1031,7 +1060,7 @@ impl<'p> Interpreter<'p> {
 
     /// The code that a value stands for, for conditions and parameters.
     pub fn text(&self, value: &Value<'p>) -> String {
-        match value {
+        clip(match value {
             Value::Null => "null".into(),
             Value::Unit => "nothing".into(),
             Value::Bool(guard) => guard.to_string(),
@@ -1057,7 +1086,7 @@ impl<'p> Interpreter<'p> {
                 items.join(" or ")
             }
             Value::Unknown(why) => format!("unknown ({why})"),
-        }
+        })
     }
 
     pub fn equal(&self, a: &Value<'p>, b: &Value<'p>) -> Guard {
@@ -1099,7 +1128,7 @@ impl<'p> Interpreter<'p> {
 
     pub fn eval(&mut self, expr: &'p Expr, scope: &Rc<Scope<'p>>) -> Value<'p> {
         self.steps += 1;
-        if self.steps > self.limit {
+        if self.steps > self.limit || exhausted() {
             return unknown("too much code to follow");
         }
         match &expr.kind {
@@ -1317,7 +1346,7 @@ impl<'p> Interpreter<'p> {
     /// Computed from others when the code runs, and never null.
     pub fn computed(&self, text: String) -> Value<'p> {
         Value::Symbol(Symbol {
-            text,
+            text: clip(text),
             nullable: false,
             about: None,
         })
@@ -1894,7 +1923,7 @@ impl<'p> Interpreter<'p> {
         let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
         let object = Object {
             ty,
-            text: format!("{name}({})", texts.join(", ")),
+            text: clip(format!("{name}({})", texts.join(", "))),
             nullable: false,
             fields: Rc::default(),
         };
@@ -1972,7 +2001,7 @@ impl<'p> Interpreter<'p> {
         }
         let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
         Value::Symbol(Symbol {
-            text: format!("{text}({})", texts.join(", ")),
+            text: clip(format!("{text}({})", texts.join(", "))),
             nullable: true,
             about,
         })

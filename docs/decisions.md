@@ -99,3 +99,9 @@ condition or an order belongs counts as not understood.
 With those fixed and the library described further, 8,669 of 10,489 queries (83%) are
 understood, or 78% if every repository counts the same. These are the repositories
 that the work was based on, so expect less from others.
+
+That number left out four large repositories in which ormc did not finish. Now that it
+does, they count as well, and they are harder than most: 9,175 of 11,954 queries (77%)
+are understood. If every repository counts the same it is still 78%. Of the query
+methods that the script with regular expressions had found, ormc reports a query for
+99%.

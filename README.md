@@ -45,7 +45,7 @@ with `cargo build --release`.
 - [tests/hibernate](tests/hibernate) calls 150 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
-- In 522 public repositories it finds about 10,500 queries and understands 83% of
+- In 522 public repositories it finds about 12,000 queries and understands 77% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.
 - Understood does not have to mean right. Of 40 such queries drawn at random and

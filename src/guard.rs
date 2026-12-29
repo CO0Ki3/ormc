@@ -49,6 +49,8 @@ struct Diagram {
     possible: HashMap<u32, bool>,
     atoms: Vec<Atom>,
     numbers: HashMap<Atom, u32>,
+    /// Steps left before a function counts as too entangled.
+    left: usize,
 }
 
 thread_local! {
@@ -64,6 +66,7 @@ impl Diagram {
         };
         Diagram {
             nodes: vec![leaf(NEVER), leaf(ALWAYS)],
+            left: usize::MAX,
             ..Diagram::default()
         }
     }
@@ -92,6 +95,11 @@ impl Diagram {
         if let Some(id) = self.ands.get(&key) {
             return *id;
         }
+        // Whatever comes out from here on is thrown away, and must not be remembered.
+        if self.left == 0 {
+            return a;
+        }
+        self.left -= 1;
         let (x, y) = (self.nodes[a as usize], self.nodes[b as usize]);
         let atom = x.atom.min(y.atom);
         let sides = |id: u32, n: Node| {
@@ -105,7 +113,9 @@ impl Diagram {
         let no = self.and(a_no, b_no);
         let yes = self.and(a_yes, b_yes);
         let id = self.node(atom, no, yes);
-        self.ands.insert(key, id);
+        if self.left > 0 {
+            self.ands.insert(key, id);
+        }
         id
     }
 
@@ -150,7 +160,9 @@ impl Diagram {
                 }
             }
         }
-        self.possible.insert(id, rest != NEVER);
+        if self.left > 0 {
+            self.possible.insert(id, rest != NEVER);
+        }
         rest != NEVER
     }
 
@@ -182,6 +194,16 @@ fn clash(a: &Atom, b: &Atom) -> bool {
 
 fn diagram<T>(work: impl FnOnce(&mut Diagram) -> T) -> T {
     DIAGRAM.with(|d| work(&mut d.borrow_mut()))
+}
+
+/// Allows this many steps from here on.
+pub fn allow(steps: usize) {
+    diagram(|d| d.left = steps);
+}
+
+/// Whether the steps are used up, and conditions since then are wrong.
+pub fn exhausted() -> bool {
+    diagram(|d| d.left == 0)
 }
 
 impl Guard {
