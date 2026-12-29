@@ -469,6 +469,7 @@ mod tests {
         let parsed = parsed.filter_map(|(i, (path, text))| parse(path, text, FileId(i as u32)));
         let program = Program {
             files: parsed.collect(),
+            ..Program::default()
         };
         let names = Names::new(&program);
         let found = names.type_named(program.files.last().unwrap(), name)?;

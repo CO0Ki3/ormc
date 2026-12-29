@@ -41,6 +41,7 @@ fn program(files: &[(String, String)]) -> Program {
     let files = files.filter_map(|(i, (path, text))| parse(path, text, FileId(i as u32)));
     Program {
         files: files.collect(),
+        ..Program::default()
     }
 }
 
