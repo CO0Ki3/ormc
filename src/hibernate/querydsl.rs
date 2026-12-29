@@ -659,6 +659,22 @@ impl<'p> Library<'p> for QueryDsl<'p> {
                 let old = me.library.builders[*id].clone();
                 me.library.builders[*id] = call(Op::And, vec![old, hole]);
             }
+            Part::Building(id) => {
+                let piece = Piece::Open(format!("{to} may change it"));
+                me.library.texts[*id].push((me.path.clone(), piece));
+            }
+            Part::Typed(id) => {
+                let clause = Clause {
+                    guard: me.path.clone(),
+                    kind: ClauseKind::Hole(format!("{to} may change it")),
+                    span,
+                };
+                me.library.typed[*id].more.push(clause);
+            }
+            Part::In(_, values) => {
+                let value = unknown(format!("{to} may change it"));
+                me.lists[*values].push((me.path.clone(), value));
+            }
             _ => {}
         }
     }

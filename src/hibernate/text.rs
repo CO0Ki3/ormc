@@ -78,10 +78,14 @@ impl Statements for Written {
         if self.native {
             let text = text.unwrap_or_default();
             let sql = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let paged = more.count() > 0;
+            let hole = more.map(|clause| match &clause.kind {
+                ClauseKind::Hole(why) => why.clone(),
+                _ => "a page of a native query".into(),
+            });
+            let hole = hole.reduce(|_, last| last);
             let mut statement = Native {
                 sql,
-                hole: paged.then(|| "a page of a native query".into()),
+                hole,
                 span: self.span,
             }
             .write(yes, dialect);

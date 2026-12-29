@@ -148,3 +148,19 @@ to do with names or JPQL: three used another entity of the same name in the same
 repository, one had the name of a column in a constant, and one delete left out the
 statements for the join tables. Entities are now found by package and import like the
 language does it, which changed 1,600 statements in the 522 repositories.
+
+## Queries of an entity manager
+
+An entity manager takes a text, a criteria query, or the name of a query. Spring's
+specifications are functions that give a condition for a criteria query. All of them
+end in the query IR that QueryDSL uses, so there is one place that writes SQL.
+
+- **A text keeps its pieces.** Code often puts a query together with `+` or a
+  `StringBuilder`, and some pieces are only there under a condition. A piece keeps its
+  condition, and the text is read as JPQL once for each case. A piece that is only known
+  when the code runs makes a JPQL query unknown, since it could be anything. In SQL only
+  the place of the piece is unknown.
+- **A specification is evaluated where it is used**, with the root of that query, because
+  the same one can be part of several queries.
+- **Code without source may change what it gets.** A `StringBuilder` or a query that is
+  passed to such code gets a hole.

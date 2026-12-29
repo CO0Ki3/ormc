@@ -286,3 +286,33 @@ fn java_does_not_call_functions_of_kotlin_by_name() {
     ];
     assert_eq!(statements(&files), ["ITEM where i1_0.price<?"]);
 }
+
+#[test]
+fn code_without_source_may_change_a_text_or_a_query() {
+    assert_eq!(
+        manager(
+            "void f() { StringBuilder s = new StringBuilder(\"select id from item\");
+            Other.fill(s); em.createNativeQuery(s.toString()).getResultList(); }"
+        ),
+        ["select id from item/* unknown: Other.fill may change it */"]
+    );
+    let changed = manager(
+        "void f() { var q = em.createQuery(\"select i from Item i\", Item.class);
+        Other.limit(q); q.getResultList(); }",
+    );
+    assert_eq!(changed.len(), 1);
+    assert!(
+        changed[0].contains("unknown: Other.limit may change it"),
+        "{changed:?}"
+    );
+}
+
+#[test]
+fn a_method_with_source_adds_to_a_text() {
+    assert_eq!(
+        manager("void f(String n) { StringBuilder s = new StringBuilder(\"select id from item where 1=1\");
+            named(n, s); em.createNativeQuery(s.toString()).getResultList(); }
+            void named(String n, StringBuilder s) { if (n == null) return; s.append(\" and name = :n\"); }"),
+        ["n != null: select id from item where 1=1 and name = ?", "n == null: select id from item where 1=1"]
+    );
+}
