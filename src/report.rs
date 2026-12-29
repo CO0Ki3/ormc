@@ -1,0 +1,262 @@
+//! Prints the statements of every query, with the conditions that lead to them.
+
+use crate::eval::{Sent, interpret};
+use crate::guard::{Atom, Guard, answers, describe};
+use crate::jpa::Model;
+use crate::program::{Program, Span};
+use crate::sql::{Dialect, Statement, write};
+use std::collections::{BTreeSet, HashSet};
+use std::fmt::Write;
+
+/// More conditions than this give too many statements to list.
+const LIST: usize = 4;
+/// More than this are too many to try.
+const TRY: usize = 8;
+
+pub struct Variant {
+    /// When this statement is sent. Empty if there is only one.
+    pub when: String,
+    pub statement: Statement,
+}
+
+/// The statements a query can turn into, and how many conditions it depends on.
+pub fn variants(sent: &Sent, model: &Model, dialect: Dialect) -> (Vec<Variant>, usize) {
+    let mut atoms = BTreeSet::new();
+    sent.query.atoms(&mut atoms);
+    let own = atoms.len();
+    sent.guard.atoms(&mut atoms);
+    let mut found: Vec<(Guard, Statement)> = vec![];
+    let mut add = |yes: BTreeSet<Atom>| {
+        if !sent.guard.holds(&yes) {
+            return;
+        }
+        let statement = write(&sent.query.choose(&yes), model, dialect);
+        let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
+            let guard = Guard::from(atom.clone());
+            all.and(if yes.contains(atom) {
+                guard
+            } else {
+                guard.negate()
+            })
+        });
+        match found.iter_mut().find(|(_, s)| s.sql == statement.sql) {
+            Some((guard, _)) => *guard = guard.clone().or(when),
+            None => found.push((when, statement)),
+        }
+    };
+    if atoms.len() <= TRY {
+        answers(&atoms).for_each(&mut add);
+    } else {
+        // Everything that can be missing is there, or nothing is.
+        add(BTreeSet::new());
+        add(atoms.clone());
+    }
+    let single = found.len() == 1;
+    let variants = found.into_iter().map(|(guard, statement)| Variant {
+        when: if single {
+            String::new()
+        } else {
+            simple(&guard, &atoms)
+        },
+        statement,
+    });
+    (variants.collect(), own)
+}
+
+/// As few conditions as tell the ways to a statement from all other ways.
+fn simple(guard: &Guard, atoms: &BTreeSet<Atom>) -> String {
+    if atoms.len() > TRY {
+        return guard.to_string();
+    }
+    let (ways, others): (Vec<_>, Vec<_>) = answers(atoms).partition(|yes| guard.holds(yes));
+    let fits = |conditions: &[(&Atom, bool)], yes: &BTreeSet<Atom>| {
+        conditions
+            .iter()
+            .all(|(a, there)| yes.contains(a) == *there)
+    };
+    let mut out: Vec<Vec<(&Atom, bool)>> = vec![];
+    for way in &ways {
+        if out.iter().any(|known| fits(known, way)) {
+            continue;
+        }
+        let mut conditions: Vec<_> = atoms.iter().map(|a| (a, way.contains(a))).collect();
+        // Those that say what is there tell more, so the others go first.
+        for wanted in [false, true] {
+            for atom in atoms {
+                let is_it = |c: &(&Atom, bool)| c.0 == atom && c.1 == wanted;
+                let Some(at) = conditions.iter().position(is_it) else {
+                    continue;
+                };
+                let one = conditions.remove(at);
+                if others.iter().any(|yes| fits(&conditions, yes)) {
+                    conditions.insert(at, one);
+                }
+            }
+        }
+        out.push(conditions);
+    }
+    let owned =
+        |way: Vec<(&Atom, bool)>| way.into_iter().map(|(a, yes)| (a.clone(), yes)).collect();
+    describe(&out.into_iter().map(owned).collect::<Vec<_>>())
+}
+
+pub fn report(program: &Program, dialect: Dialect) -> String {
+    let model = Model::new(program);
+    let sent = interpret(program, &model);
+    let mut out = String::new();
+    let mut seen = HashSet::new();
+    let (mut queries, mut partly) = (0, 0);
+    let place = |span: Span| match program.files.get(span.file.0 as usize) {
+        Some(file) => format!("{}:{}", file.path, span.line),
+        None => "?".into(),
+    };
+    for one in &sent {
+        let (variants, conditions) = variants(one, &model, dialect);
+        let texts: Vec<_> = variants.iter().map(|v| v.statement.sql.clone()).collect();
+        if !seen.insert((one.span, one.function.clone(), texts)) {
+            continue;
+        }
+        queries += 1;
+        let holes: Vec<_> = variants.iter().flat_map(|v| &v.statement.holes).collect();
+        partly += !holes.is_empty() as usize;
+        let _ = writeln!(out, "{} {}", place(one.span), one.function);
+        let shown = if variants.len() > 1 << LIST {
+            2
+        } else {
+            variants.len()
+        };
+        for variant in ends(&variants, shown) {
+            if !variant.when.is_empty() {
+                let _ = writeln!(out, "  if {}", variant.when);
+            }
+            let _ = writeln!(out, "  {}", variant.statement.sql);
+        }
+        if shown < variants.len() || conditions > TRY {
+            let _ = writeln!(out, "  and more, depending on {conditions} conditions");
+        }
+        let mut told = HashSet::new();
+        for (why, span) in holes {
+            if told.insert((why, span)) {
+                let _ = writeln!(out, "  not understood: {why} ({})", place(*span));
+            }
+        }
+        out.push('\n');
+    }
+    let _ = writeln!(
+        out,
+        "{queries} queries, {partly} of them with parts that are not understood"
+    );
+    out
+}
+
+/// All, or the first and the last.
+fn ends(variants: &[Variant], shown: usize) -> Vec<&Variant> {
+    if shown == variants.len() {
+        return variants.iter().collect();
+    }
+    variants
+        .first()
+        .into_iter()
+        .chain(variants.last())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend::parse;
+    use crate::program::FileId;
+    use std::collections::BTreeMap;
+
+    /// What Hibernate sent for the queries in `tests/hibernate`, by function.
+    fn expected(text: &str) -> BTreeMap<String, BTreeSet<String>> {
+        let mut all: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut name = String::new();
+        for line in text.lines() {
+            match line.strip_prefix("-- ") {
+                Some(title) => name = title.into(),
+                None => {
+                    all.entry(name.clone()).or_default().insert(plain(line));
+                }
+            }
+        }
+        all
+    }
+
+    /// Without the types of parameters, and with one parameter for all values of a list.
+    fn plain(sql: &str) -> String {
+        let mut sql = sql.to_string();
+        while let Some(start) = sql.find("cast(? as ") {
+            let end = start + sql[start..].find(')').unwrap();
+            sql.replace_range(start..=end, "?");
+        }
+        while sql.contains("(?,?") {
+            sql = sql.replace("(?,?", "(?");
+        }
+        sql
+    }
+
+    fn compare(dialect: Dialect, hibernate: &str, unsupported: &[&str]) {
+        let mut program = Program::default();
+        let mut files = vec![];
+        for part in ["model", "java", "kotlin"] {
+            let folder = format!("{}/tests/hibernate/{part}/src", env!("CARGO_MANIFEST_DIR"));
+            crate::find(folder.as_ref(), &mut files).unwrap();
+        }
+        files.sort();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let id = FileId(program.files.len() as u32);
+            program
+                .files
+                .extend(parse(&path.to_string_lossy(), &text, id));
+        }
+        let model = Model::new(&program);
+        let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for sent in interpret(&program, &model) {
+            for variant in variants(&sent, &model, dialect).0 {
+                let sql = plain(&variant.statement.sql);
+                ours.entry(sent.function.clone()).or_default().insert(sql);
+            }
+        }
+        let theirs = expected(hibernate);
+        assert!(theirs.len() > 100);
+        let mut wrong = String::new();
+        let mut count = 0;
+        for (name, theirs) in &theirs {
+            let ours = ours.remove(name).unwrap_or_default();
+            if unsupported.contains(&&**name) {
+                assert!(ours.iter().all(|sql| sql.contains("/* unknown")), "{name}");
+                continue;
+            }
+            if ours != *theirs {
+                count += 1;
+                let _ = writeln!(wrong, "{name}");
+                ours.difference(theirs)
+                    .for_each(|s| wrong += &format!("  ormc      {s}\n"));
+                theirs
+                    .difference(&ours)
+                    .for_each(|s| wrong += &format!("  hibernate {s}\n"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{count} of {} differ\n{wrong}",
+            theirs.len()
+        );
+        assert!(ours.is_empty(), "never sent: {ours:?}");
+    }
+
+    #[test]
+    fn same_as_hibernate_for_mysql() {
+        let sql = include_str!("../tests/hibernate/expected.mysql.sql");
+        compare(Dialect::MySql, sql, &[]);
+    }
+
+    #[test]
+    fn same_as_hibernate_for_postgresql() {
+        let sql = include_str!("../tests/hibernate/expected.postgresql.sql");
+        let unsupported = ["Shapes.updateWithJoin", "Shapes.deleteWithJoin"];
+        compare(Dialect::PostgreSql, sql, &unsupported);
+    }
+}

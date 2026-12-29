@@ -156,6 +156,7 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
                     params,
                     receiver: None,
                     returns: None,
+                    is_private: false,
                     body: None,
                     annotations: annotations(s, part),
                     span: decl.span,
@@ -259,6 +260,7 @@ fn function(s: &Source, node: Node) -> Function {
         params: params(s, node),
         receiver: types(true),
         returns: types(false),
+        is_private: modifier(s, node, "private"),
         body: child(node, "function_body")
             .map(|n| body.function_body(n))
             .or_else(|| body.constructor_body(node)),

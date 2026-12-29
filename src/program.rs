@@ -13,6 +13,14 @@ pub struct Span {
     pub line: u32,
 }
 
+impl Span {
+    /// Of what no source line causes.
+    pub const NOWHERE: Span = Span {
+        file: FileId(u32::MAX),
+        line: 0,
+    };
+}
+
 #[derive(Debug, Default)]
 pub struct Program {
     pub files: Vec<File>,
@@ -115,6 +123,8 @@ pub struct Function {
     /// The type an extension function extends.
     pub receiver: Option<TypeRef>,
     pub returns: Option<TypeRef>,
+    /// Only the code around it can call it.
+    pub is_private: bool,
     /// `None` if there is only a signature.
     pub body: Option<Vec<Stmt>>,
     pub annotations: Vec<Annotation>,

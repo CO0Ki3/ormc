@@ -80,6 +80,7 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
             params,
             receiver: None,
             returns: None,
+            is_private: false,
             body: None,
             annotations: vec![],
             span: decl.span,
@@ -169,6 +170,7 @@ fn function(s: &Source, node: Node) -> Function {
             .map(|n| params(s, n))
             .unwrap_or_default(),
         receiver: None,
+        is_private: modifier(node, "private"),
         returns: node
             .child_by_field_name("type")
             .map(|n| type_ref(s.text(n))),

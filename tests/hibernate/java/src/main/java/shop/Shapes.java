@@ -1,0 +1,501 @@
+package shop;
+
+import static com.querydsl.core.group.GroupBy.groupBy;
+import static com.querydsl.core.group.GroupBy.list;
+import static shop.QCustomer.customer;
+import static shop.QOrder.order;
+import static shop.QOrderLine.orderLine;
+
+import com.querydsl.core.types.dsl.Expressions;
+import com.querydsl.core.types.dsl.Wildcard;
+import com.querydsl.jpa.JPAExpressions;
+import com.querydsl.jpa.impl.JPAQueryFactory;
+import jakarta.persistence.LockModeType;
+
+/** One query for every way to write one. */
+public class Shapes {
+    private final JPAQueryFactory q;
+    private final QOrder other = new QOrder("other");
+
+    public Shapes(JPAQueryFactory q) {
+        this.q = q;
+    }
+
+    public void limitOffset() {
+        q.selectFrom(order).offset(5).limit(10).fetch();
+    }
+
+    public void offsetOnly() {
+        q.selectFrom(order).offset(5).fetch();
+    }
+
+    public void implicitTwice() {
+        q.selectFrom(order)
+            .where(order.customer.name.eq("a"), order.customer.email.eq("b"))
+            .fetch();
+    }
+
+    public void implicitOrder() {
+        q.selectFrom(order).orderBy(order.customer.name.asc()).fetch();
+    }
+
+    public void implicitWithExplicitJoin() {
+        q.selectFrom(order)
+            .join(order.customer, customer)
+            .where(order.customer.name.eq("a"))
+            .fetch();
+    }
+
+    public void implicitWithLeftJoin() {
+        q.selectFrom(order)
+            .leftJoin(order.customer, customer)
+            .where(order.customer.name.eq("a"))
+            .fetch();
+    }
+
+    public void implicitOrderAndWhere() {
+        q.selectFrom(order)
+            .where(order.customer.name.eq("a"))
+            .orderBy(order.customer.email.asc())
+            .fetch();
+    }
+
+    public void implicitSelectAndOrder() {
+        q.select(order.customer.email).from(order).orderBy(order.customer.name.asc()).fetch();
+    }
+
+    public void implicitInOr() {
+        q.selectFrom(order).where(order.customer.name.eq("a").or(order.id.eq(1L))).fetch();
+    }
+
+    public void twoImplicit() {
+        q.selectFrom(order)
+            .where(order.customer.name.eq("a"), order.referredBy.name.eq("b"))
+            .fetch();
+    }
+
+    public void joinUnused() {
+        q.selectFrom(order).join(order.customer, customer).fetch();
+    }
+
+    public void joinWithoutAlias() {
+        q.selectFrom(order).join(order.customer).fetch();
+    }
+
+    public void rightJoin() {
+        q.selectFrom(order).rightJoin(order.customer, customer).fetch();
+    }
+
+    public void leftJoinOn() {
+        q.selectFrom(order).leftJoin(order.customer, customer).on(customer.name.eq("x")).fetch();
+    }
+
+    public void entityJoin() {
+        q.select(order.id)
+            .from(order)
+            .leftJoin(customer).on(customer.id.eq(order.customer.id))
+            .fetch();
+    }
+
+    public void entityJoinOnAssociation() {
+        q.selectFrom(order).join(customer).on(order.customer.eq(customer)).fetch();
+    }
+
+    public void collectionJoin() {
+        q.select(order.id)
+            .from(order)
+            .join(order.lines, orderLine)
+            .where(orderLine.sku.eq("a"))
+            .fetch();
+    }
+
+    public void joinOfJoin() {
+        q.select(orderLine.id).from(orderLine).join(orderLine.order.customer, customer).fetch();
+    }
+
+    public void leftThenImplicit() {
+        q.select(orderLine.id)
+            .from(orderLine)
+            .leftJoin(orderLine.order, order)
+            .where(order.customer.name.eq("a"))
+            .fetch();
+    }
+
+    public void collectionFetch() {
+        q.selectFrom(order).leftJoin(order.lines, orderLine).fetchJoin().fetch();
+    }
+
+    public void fetchWithoutAlias() {
+        q.selectFrom(order).join(order.customer).fetchJoin().fetch();
+    }
+
+    public void fetchAndImplicit() {
+        q.selectFrom(order)
+            .join(order.customer).fetchJoin()
+            .where(order.customer.name.eq("a"))
+            .fetch();
+    }
+
+    public void fetchChain() {
+        q.selectFrom(orderLine)
+            .leftJoin(orderLine.order, order).fetchJoin()
+            .leftJoin(order.customer, customer).fetchJoin()
+            .fetch();
+    }
+
+    public void deepPath() {
+        q.select(orderLine.order.customer.name).from(orderLine).fetch();
+    }
+
+    public void deepId() {
+        q.select(orderLine.order.customer.id).from(orderLine).fetch();
+    }
+
+    public void twoRoots() {
+        q.select(order.id, customer.id)
+            .from(order, customer)
+            .where(order.customer.eq(customer))
+            .fetch();
+    }
+
+    public void twoRootsAndJoin() {
+        q.select(order.id, customer.id)
+            .from(order, customer)
+            .join(order.lines, orderLine)
+            .where(orderLine.quantity.gt(1))
+            .fetch();
+    }
+
+    public void sameTableTwice() {
+        q.select(order.id).from(order, other).where(order.id.eq(other.id)).fetch();
+    }
+
+    public void selectAssociation() {
+        q.select(order.customer).from(order).fetch();
+    }
+
+    public void selectJoined() {
+        q.select(customer).from(order).join(order.customer, customer).fetch();
+    }
+
+    public void selectTwice() {
+        q.select(order.id, order.id, order.id.count(), order.id.count())
+            .from(order)
+            .groupBy(order.id)
+            .fetch();
+    }
+
+    public void selectConstants() {
+        q.select(Expressions.asNumber(1), Expressions.constant("x"), order.id).from(order).fetch();
+    }
+
+    public void explicitId() {
+        q.selectFrom(order)
+            .join(order.customer, customer)
+            .where(order.customer.id.eq(1L), customer.id.eq(1L))
+            .fetch();
+    }
+
+    public void orInAnd() {
+        q.selectFrom(order)
+            .where(order.id.eq(1L).or(order.id.eq(2L)).and(order.status.isNull()))
+            .fetch();
+    }
+
+    public void andInOr() {
+        q.selectFrom(order)
+            .where(order.id.eq(1L).and(order.id.eq(2L)).or(order.id.eq(3L)))
+            .fetch();
+    }
+
+    public void twoOrs() {
+        q.selectFrom(order)
+            .where(order.id.eq(1L).or(order.id.eq(2L)), order.id.eq(3L).or(order.id.eq(4L)))
+            .fetch();
+    }
+
+    public void notEq() {
+        q.selectFrom(order)
+            .where(order.id.eq(1L).not(), order.id.lt(1L).not(), order.id.isNull().not())
+            .fetch();
+    }
+
+    public void notAnd() {
+        q.selectFrom(order).where(order.id.eq(1L).and(order.id.eq(2L)).not()).fetch();
+    }
+
+    public void notOr() {
+        q.selectFrom(order).where(order.id.eq(1L).or(order.id.eq(2L)).not()).fetch();
+    }
+
+    public void comparisons() {
+        q.selectFrom(order)
+            .where(order.id.ne(1L), order.id.gt(1L), order.id.goe(1L), order.id.lt(9L), order.id.loe(9L))
+            .fetch();
+    }
+
+    public void between() {
+        q.selectFrom(order).where(order.id.between(1L, 3L), order.id.notBetween(5L, 6L)).fetch();
+    }
+
+    public void in() {
+        q.selectFrom(order).where(order.id.in(1L, 2L), order.id.notIn(3L, 4L)).fetch();
+    }
+
+    public void inOne() {
+        q.selectFrom(order).where(order.id.in(1L)).fetch();
+    }
+
+    public void inQuery() {
+        q.selectFrom(order)
+            .where(order.id.in(JPAExpressions.select(orderLine.order.id)
+            .from(orderLine)))
+            .fetch();
+    }
+
+    public void likes() {
+        q.selectFrom(customer)
+            .where(customer.name.like("a%"), customer.name.startsWith("a"), customer.name.endsWith("a"), customer.name.contains("a"))
+            .fetch();
+    }
+
+    public void likesIgnoringCase() {
+        q.selectFrom(customer)
+            .where(customer.name.containsIgnoreCase("A"), customer.name.equalsIgnoreCase("A"), customer.name.startsWithIgnoreCase("A"))
+            .fetch();
+    }
+
+    public void notLike() {
+        q.selectFrom(customer)
+            .where(customer.name.contains("a").not(), customer.name.notLike("a%"))
+            .fetch();
+    }
+
+    public void emptyText() {
+        q.selectFrom(customer).where(customer.name.isEmpty(), customer.email.isNotEmpty()).fetch();
+    }
+
+    public void emptyCollection() {
+        q.selectFrom(order).where(order.lines.isEmpty()).fetch();
+    }
+
+    public void notEmptyCollection() {
+        q.selectFrom(order).where(order.lines.isNotEmpty()).fetch();
+    }
+
+    public void collectionSize() {
+        q.selectFrom(order).where(order.lines.size().gt(1)).fetch();
+    }
+
+    public void flags() {
+        q.selectFrom(customer).where(customer.active.isTrue(), customer.active.eq(false)).fetch();
+    }
+
+    public void embedded() {
+        q.select(customer.home.city).from(customer).where(customer.home.zipCode.eq("1")).fetch();
+    }
+
+    public void count() {
+        q.select(order.count()).from(order).fetch();
+    }
+
+    public void countDistinct() {
+        q.select(order.customer.countDistinct()).from(order).fetch();
+    }
+
+    public void countAll() {
+        q.select(Wildcard.count).from(order).fetch();
+    }
+
+    public void fetchCount() {
+        q.selectFrom(order).orderBy(order.id.asc()).fetchCount();
+    }
+
+    public void fetchCountDistinct() {
+        q.select(order.id).from(order).join(order.lines, orderLine).distinct().fetchCount();
+    }
+
+    public void fetchFirst() {
+        q.selectFrom(order).fetchFirst();
+    }
+
+    public void selectOne() {
+        q.selectOne().from(order).where(order.id.eq(1L)).fetchFirst();
+    }
+
+    public void distinct() {
+        q.selectDistinct(order.status).from(order).fetch();
+    }
+
+    public void distinctEntity() {
+        q.selectFrom(order).distinct().join(order.lines, orderLine).fetch();
+    }
+
+    public void groupByForeignKey() {
+        q.select(order.customer.id, order.count())
+            .from(order)
+            .groupBy(order.customer.id).having(order.count().gt(1L))
+            .fetch();
+    }
+
+    public void groupByEntity() {
+        q.select(customer, order.count())
+            .from(order)
+            .join(order.customer, customer)
+            .groupBy(customer)
+            .fetch();
+    }
+
+    public void groupByImplicit() {
+        q.select(order.customer.name, order.count())
+            .from(order)
+            .groupBy(order.customer.name)
+            .orderBy(order.count().desc())
+            .fetch();
+    }
+
+    public void transform() {
+        q.from(order)
+            .join(order.lines, orderLine)
+            .transform(groupBy(order.id).as(list(orderLine.sku)));
+    }
+
+    public void nullsDefault() {
+        q.selectFrom(order)
+            .orderBy(order.placedAt.desc().nullsLast(), order.id.asc().nullsFirst())
+            .fetch();
+    }
+
+    public void nullsOther() {
+        q.selectFrom(order)
+            .orderBy(order.placedAt.desc().nullsFirst(), order.id.asc().nullsLast())
+            .fetch();
+    }
+
+    public void countInSelect() {
+        q.select(order.id, JPAExpressions.select(orderLine.count())
+            .from(orderLine)
+            .where(orderLine.order.eq(order)))
+            .from(order)
+            .fetch();
+    }
+
+    public void maxOfSameTable() {
+        q.selectFrom(order)
+            .where(order.id.eq(JPAExpressions.select(other.id.max())
+            .from(other)
+            .where(other.customer.eq(order.customer))))
+            .fetch();
+    }
+
+    public void implicitOfOuter() {
+        q.selectFrom(order)
+            .where(JPAExpressions.selectOne()
+            .from(orderLine)
+            .where(orderLine.sku.eq(order.customer.name)).exists())
+            .fetch();
+    }
+
+    public void notExists() {
+        q.selectFrom(order)
+            .where(JPAExpressions.selectOne()
+            .from(orderLine)
+            .where(orderLine.order.eq(order)).notExists())
+            .fetch();
+    }
+
+    public void coalesce() {
+        q.select(orderLine.quantity.sum().coalesce(0)).from(orderLine).fetch();
+    }
+
+    public void arithmetic() {
+        q.select(orderLine.unitPrice.multiply(orderLine.quantity).sum(), orderLine.unitPrice.add(1).multiply(2), orderLine.unitPrice.subtract(1).negate())
+            .from(orderLine)
+            .fetch();
+    }
+
+    public void aggregates() {
+        q.select(orderLine.quantity.sum(), orderLine.quantity.avg(), orderLine.quantity.max(), orderLine.quantity.min())
+            .from(orderLine)
+            .fetch();
+    }
+
+    public void textFunctions() {
+        q.select(customer.name.lower(), customer.name.upper(), customer.name.trim(), customer.name.length(), customer.name.concat("x"), customer.name.prepend("x"))
+            .from(customer)
+            .fetch();
+    }
+
+    public void dateFunctions() {
+        q.select(order.placedAt.year(), order.placedAt.month(), order.placedAt.dayOfMonth(), order.placedAt.hour())
+            .from(order)
+            .fetch();
+    }
+
+    public void template() {
+        q.select(Expressions.stringTemplate("function('date_format', {0}, {1})", order.placedAt, "%Y"))
+            .from(order)
+            .fetch();
+    }
+
+    public void templateWithConstant() {
+        q.select(Expressions.stringTemplate("function('date_format', {0}, '%Y')", order.placedAt))
+            .from(order)
+            .fetch();
+    }
+
+    public void nullAssociation() {
+        q.selectFrom(order)
+            .where(order.customer.isNull(), order.referredBy.id.isNotNull())
+            .fetch();
+    }
+
+    public void lock() {
+        q.selectFrom(order).setLockMode(LockModeType.PESSIMISTIC_WRITE).fetch();
+    }
+
+    public void lockForReading() {
+        q.selectFrom(order).setLockMode(LockModeType.PESSIMISTIC_READ).fetch();
+    }
+
+    public void update() {
+        q.update(order).set(order.status, OrderStatus.PAID).where(order.id.eq(1L)).execute();
+    }
+
+    public void updateFromItself() {
+        q.update(orderLine).set(orderLine.quantity, orderLine.quantity.add(1))
+            .where(orderLine.order.id.eq(1L))
+            .execute();
+    }
+
+    public void updateNull() {
+        q.update(order).setNull(order.placedAt).execute();
+    }
+
+    public void updateForeignKey() {
+        q.update(order).set(order.customer.id, 1L).execute();
+    }
+
+    public void updateInQuery() {
+        q.update(order).setNull(order.placedAt)
+            .where(order.id.in(JPAExpressions.select(orderLine.order.id)
+            .from(orderLine)))
+            .execute();
+    }
+
+    public void delete() {
+        q.delete(orderLine).where(orderLine.order.id.in(1L, 2L)).execute();
+    }
+
+    public void deleteAll() {
+        q.delete(orderLine).execute();
+    }
+
+    public void updateWithJoin() {
+        q.update(order).setNull(order.placedAt).where(order.customer.name.eq("a")).execute();
+    }
+
+    public void deleteWithJoin() {
+        q.delete(orderLine).where(orderLine.order.status.eq(OrderStatus.PAID)).execute();
+    }
+}

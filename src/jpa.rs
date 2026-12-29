@@ -195,7 +195,9 @@ fn properties(decl: &TypeDecl, types: &Types) -> Vec<Property> {
         !f.is_static && f.getter.is_none() && annotation(&f.annotations, "Transient").is_none()
     };
     let fields = decl.fields.iter().filter(persistent);
-    fields.map(|f| property(f, types)).collect()
+    let mut all: Vec<_> = fields.map(|f| property(f, types)).collect();
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    all
 }
 
 fn property(field: &Field, types: &Types) -> Property {

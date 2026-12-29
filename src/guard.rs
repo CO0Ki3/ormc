@@ -1,6 +1,7 @@
 //! Conditions that decide whether a part of a query is there.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One yes-or-no question about a value that is only known when the code runs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -19,106 +20,233 @@ pub enum Test {
     Holds(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Guard {
-    Always,
-    Never,
-    Atom(Atom),
-    Not(Box<Guard>),
-    And(Vec<Guard>),
-    Or(Vec<Guard>),
+/// A condition over any number of questions.
+///
+/// It is a node in a binary decision diagram: ask one question, go on with one of
+/// two smaller conditions. Equal conditions are the same node, however they came
+/// about, so comparing them and finding contradictions costs nothing.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Guard(u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Node {
+    /// Questions are asked in the order of their numbers.
+    atom: u32,
+    no: u32,
+    yes: u32,
 }
 
-/// Beyond this many questions, `possible` stops trying all answers.
-const LIMIT: usize = 14;
+const NEVER: u32 = 0;
+const ALWAYS: u32 = 1;
+
+#[derive(Default)]
+struct Diagram {
+    /// The first two stand for never and always.
+    nodes: Vec<Node>,
+    known: HashMap<Node, u32>,
+    ands: HashMap<(u32, u32), u32>,
+    nots: HashMap<u32, u32>,
+    possible: HashMap<u32, bool>,
+    atoms: Vec<Atom>,
+    numbers: HashMap<Atom, u32>,
+}
+
+thread_local! {
+    static DIAGRAM: RefCell<Diagram> = RefCell::new(Diagram::new());
+}
+
+impl Diagram {
+    fn new() -> Diagram {
+        let leaf = |id| Node {
+            atom: u32::MAX,
+            no: id,
+            yes: id,
+        };
+        Diagram {
+            nodes: vec![leaf(NEVER), leaf(ALWAYS)],
+            ..Diagram::default()
+        }
+    }
+
+    fn node(&mut self, atom: u32, no: u32, yes: u32) -> u32 {
+        if no == yes {
+            return no;
+        }
+        let node = Node { atom, no, yes };
+        let next = self.nodes.len() as u32;
+        let id = *self.known.entry(node).or_insert(next);
+        if id == next {
+            self.nodes.push(node);
+        }
+        id
+    }
+
+    fn and(&mut self, a: u32, b: u32) -> u32 {
+        match (a, b) {
+            (NEVER, _) | (_, NEVER) => return NEVER,
+            (ALWAYS, x) | (x, ALWAYS) => return x,
+            _ if a == b => return a,
+            _ => {}
+        }
+        let key = (a.min(b), a.max(b));
+        if let Some(id) = self.ands.get(&key) {
+            return *id;
+        }
+        let (x, y) = (self.nodes[a as usize], self.nodes[b as usize]);
+        let atom = x.atom.min(y.atom);
+        let sides = |id: u32, n: Node| {
+            if n.atom == atom {
+                (n.no, n.yes)
+            } else {
+                (id, id)
+            }
+        };
+        let ((a_no, a_yes), (b_no, b_yes)) = (sides(a, x), sides(b, y));
+        let no = self.and(a_no, b_no);
+        let yes = self.and(a_yes, b_yes);
+        let id = self.node(atom, no, yes);
+        self.ands.insert(key, id);
+        id
+    }
+
+    fn not(&mut self, a: u32) -> u32 {
+        if a <= ALWAYS {
+            return ALWAYS - a;
+        }
+        if let Some(id) = self.nots.get(&a) {
+            return *id;
+        }
+        let Node { atom, no, yes } = self.nodes[a as usize];
+        let (no, yes) = (self.not(no), self.not(yes));
+        let id = self.node(atom, no, yes);
+        self.nots.insert(a, id);
+        id
+    }
+
+    fn support(&self, id: u32, seen: &mut HashSet<u32>, out: &mut BTreeSet<u32>) {
+        if id > ALWAYS && seen.insert(id) {
+            let node = self.nodes[id as usize];
+            out.insert(node.atom);
+            self.support(node.no, seen, out);
+            self.support(node.yes, seen, out);
+        }
+    }
+
+    fn possible(&mut self, id: u32) -> bool {
+        if let Some(known) = self.possible.get(&id) {
+            return *known;
+        }
+        let mut atoms = BTreeSet::new();
+        self.support(id, &mut HashSet::new(), &mut atoms);
+        let atoms: Vec<u32> = atoms.into_iter().collect();
+        let mut rest = id;
+        for (i, a) in atoms.iter().enumerate() {
+            for b in &atoms[i + 1..] {
+                if clash(&self.atoms[*a as usize], &self.atoms[*b as usize]) {
+                    let (a, b) = (self.node(*a, NEVER, ALWAYS), self.node(*b, NEVER, ALWAYS));
+                    let both = self.and(a, b);
+                    let not_both = self.not(both);
+                    rest = self.and(rest, not_both);
+                }
+            }
+        }
+        self.possible.insert(id, rest != NEVER);
+        rest != NEVER
+    }
+
+    /// The answers that lead to `always`.
+    fn ways(&self, id: u32, way: &mut Vec<(u32, bool)>, out: &mut Vec<Vec<(u32, bool)>>) {
+        match id {
+            NEVER => {}
+            ALWAYS => out.push(way.clone()),
+            _ => {
+                let node = self.nodes[id as usize];
+                for (next, answer) in [(node.yes, true), (node.no, false)] {
+                    way.push((node.atom, answer));
+                    self.ways(next, way, out);
+                    way.pop();
+                }
+            }
+        }
+    }
+}
+
+/// Whether two questions cannot both be answered with yes. What is null equals no
+/// constant and has no properties.
+fn clash(a: &Atom, b: &Atom) -> bool {
+    a.subject == b.subject
+        && (a.test == Test::Null
+            || b.test == Test::Null
+            || matches!((&a.test, &b.test), (Test::Is(_), Test::Is(_))))
+}
+
+fn diagram<T>(work: impl FnOnce(&mut Diagram) -> T) -> T {
+    DIAGRAM.with(|d| work(&mut d.borrow_mut()))
+}
 
 impl Guard {
+    pub const NEVER: Guard = Guard(NEVER);
+    pub const ALWAYS: Guard = Guard(ALWAYS);
+
     pub fn atom(subject: impl Into<String>, test: Test) -> Guard {
-        Guard::Atom(Atom {
+        Guard::from(Atom {
             subject: subject.into(),
             test,
         })
     }
 
     pub fn negate(self) -> Guard {
-        match self {
-            Guard::Always => Guard::Never,
-            Guard::Never => Guard::Always,
-            Guard::Not(inner) => *inner,
-            other => Guard::Not(Box::new(other)),
-        }
+        Guard(diagram(|d| d.not(self.0)))
     }
 
     pub fn and(self, other: Guard) -> Guard {
-        match (self, other) {
-            (Guard::Never, _) | (_, Guard::Never) => Guard::Never,
-            (Guard::Always, g) | (g, Guard::Always) => g,
-            (a, b) if a == b => a,
-            (a, b) => {
-                let mut all = match a {
-                    Guard::And(items) => items,
-                    a => vec![a],
-                };
-                let more = match b {
-                    Guard::And(items) => items,
-                    b => vec![b],
-                };
-                for item in more {
-                    if all.contains(&item.clone().negate()) {
-                        return Guard::Never;
-                    }
-                    if !all.contains(&item) {
-                        all.push(item);
-                    }
-                }
-                Guard::And(all)
-            }
-        }
+        Guard(diagram(|d| d.and(self.0, other.0)))
     }
 
     pub fn or(self, other: Guard) -> Guard {
-        self.negate().and(other.negate()).negate().flat()
-    }
-
-    /// `!(!a && !b)` as `a || b`.
-    fn flat(self) -> Guard {
-        match self {
-            Guard::Not(inner) => match *inner {
-                Guard::And(items) => Guard::Or(items.into_iter().map(Guard::negate).collect()),
-                other => Guard::Not(Box::new(other)),
-            },
-            other => other,
-        }
+        self.negate().and(other.negate()).negate()
     }
 
     pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        match self {
-            Guard::Always | Guard::Never => {}
-            Guard::Atom(atom) => {
-                out.insert(atom.clone());
-            }
-            Guard::Not(inner) => inner.atoms(out),
-            Guard::And(items) | Guard::Or(items) => items.iter().for_each(|g| g.atoms(out)),
-        }
+        diagram(|d| {
+            let mut numbers = BTreeSet::new();
+            d.support(self.0, &mut HashSet::new(), &mut numbers);
+            out.extend(numbers.into_iter().map(|n| d.atoms[n as usize].clone()));
+        });
     }
 
     /// Whether it holds if exactly these questions are answered with yes.
     pub fn holds(&self, yes: &BTreeSet<Atom>) -> bool {
-        match self {
-            Guard::Always => true,
-            Guard::Never => false,
-            Guard::Atom(atom) => yes.contains(atom),
-            Guard::Not(inner) => !inner.holds(yes),
-            Guard::And(items) => items.iter().all(|g| g.holds(yes)),
-            Guard::Or(items) => items.iter().any(|g| g.holds(yes)),
-        }
+        diagram(|d| {
+            let mut id = self.0;
+            while id > ALWAYS {
+                let node = d.nodes[id as usize];
+                id = if yes.contains(&d.atoms[node.atom as usize]) {
+                    node.yes
+                } else {
+                    node.no
+                };
+            }
+            id == ALWAYS
+        })
     }
 
-    /// Whether some answers make it hold. In doubt, yes.
+    /// Whether some answers that do not contradict each other make it hold.
     pub fn possible(&self) -> bool {
-        let mut atoms = BTreeSet::new();
-        self.atoms(&mut atoms);
-        atoms.len() > LIMIT || answers(&atoms).any(|yes| self.holds(&yes))
+        diagram(|d| d.possible(self.0))
+    }
+}
+
+impl From<Atom> for Guard {
+    fn from(atom: Atom) -> Guard {
+        Guard(diagram(|d| {
+            let next = d.atoms.len() as u32;
+            let number = *d.numbers.entry(atom.clone()).or_insert(next);
+            if number == next {
+                d.atoms.push(atom);
+            }
+            d.node(number, NEVER, ALWAYS)
+        }))
     }
 }
 
@@ -128,50 +256,76 @@ pub fn answers(atoms: &BTreeSet<Atom>) -> impl Iterator<Item = BTreeSet<Atom>> {
     (0u64..1 << atoms.len().min(63)).filter_map(move |bits| {
         let yes = atoms.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1);
         let yes: Vec<&Atom> = yes.map(|(_, a)| a).collect();
-        // What is null equals no constant and has no properties.
-        let clash = yes.iter().enumerate().any(|(i, a)| {
-            yes[i + 1..].iter().any(|b| {
-                a.subject == b.subject
-                    && (a.test == Test::Null
-                        || b.test == Test::Null
-                        || matches!((&a.test, &b.test), (Test::Is(_), Test::Is(_))))
-            })
-        });
+        let mut pairs = yes.iter().enumerate();
+        let clash = pairs.any(|(i, a)| yes[i + 1..].iter().any(|b| clash(a, b)));
         (!clash).then(|| yes.into_iter().cloned().collect())
     })
 }
 
+impl std::fmt::Display for Atom {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match &self.test {
+            Test::Null => write!(f, "{} == null", self.subject),
+            Test::Is(value) => write!(f, "{} == {value}", self.subject),
+            Test::Holds(text) => write!(f, "{text}"),
+        }
+    }
+}
+
+/// One answer to a question, as text.
+fn answer(atom: &Atom, yes: bool) -> String {
+    match &atom.test {
+        _ if yes => atom.to_string(),
+        Test::Null => format!("{} != null", atom.subject),
+        Test::Is(value) => format!("{} != {value}", atom.subject),
+        Test::Holds(text) if text.contains(' ') => format!("!({text})"),
+        Test::Holds(text) => format!("!{text}"),
+    }
+}
+
+/// `a && b || c && d`
+pub fn describe(ways: &[Vec<(Atom, bool)>]) -> String {
+    let ways: Vec<String> = ways
+        .iter()
+        .map(|way| {
+            let way: Vec<String> = way.iter().map(|(a, yes)| answer(a, *yes)).collect();
+            way.join(" && ")
+        })
+        .collect();
+    ways.join(" || ")
+}
+
 impl std::fmt::Display for Guard {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let join = |items: &[Guard], sign: &str| {
-            let items: Vec<String> = items
-                .iter()
-                .map(|g| match g {
-                    Guard::And(_) | Guard::Or(_) => format!("({g})"),
-                    _ => g.to_string(),
-                })
-                .collect();
-            items.join(sign)
-        };
-        match self {
-            Guard::Always => write!(f, "always"),
-            Guard::Never => write!(f, "never"),
-            Guard::Atom(Atom { subject, test }) => match test {
-                Test::Null => write!(f, "{subject} == null"),
-                Test::Is(value) => write!(f, "{subject} == {value}"),
-                Test::Holds(text) => write!(f, "{text}"),
-            },
-            Guard::Not(inner) => match &**inner {
-                Guard::Atom(Atom { subject, test }) => match test {
-                    Test::Null => write!(f, "{subject} != null"),
-                    Test::Is(value) => write!(f, "{subject} != {value}"),
-                    Test::Holds(text) => write!(f, "!{text}"),
-                },
-                other => write!(f, "!({other})"),
-            },
-            Guard::And(items) => write!(f, "{}", join(items, " && ")),
-            Guard::Or(items) => write!(f, "{}", join(items, " || ")),
+        match self.0 {
+            NEVER => return write!(f, "never"),
+            ALWAYS => return write!(f, "always"),
+            _ => {}
         }
+        let ways = |guard: &Guard| {
+            diagram(|d| {
+                let mut out = vec![];
+                d.ways(guard.0, &mut vec![], &mut out);
+                let name = |(n, yes): (u32, bool)| (d.atoms[n as usize].clone(), yes);
+                let named = out
+                    .into_iter()
+                    .map(|way| way.into_iter().map(name).collect());
+                named.collect::<Vec<Vec<_>>>()
+            })
+        };
+        // `a || b` is one way to say no.
+        let no = ways(&self.clone().negate());
+        if let [no] = &no[..] {
+            let turned: Vec<_> = no.iter().map(|(a, yes)| vec![(a.clone(), !yes)]).collect();
+            return write!(f, "{}", describe(&turned));
+        }
+        write!(f, "{}", describe(&ways(self)))
+    }
+}
+
+impl std::fmt::Debug for Guard {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{self}")
     }
 }
 
@@ -189,9 +343,9 @@ mod tests {
 
     #[test]
     fn simplifies() {
-        assert_eq!(null("a").and(null("a").negate()), Guard::Never);
-        assert_eq!(null("a").or(null("a").negate()), Guard::Always);
-        assert_eq!(null("a").and(Guard::Always), null("a"));
+        assert_eq!(null("a").and(null("a").negate()), Guard::NEVER);
+        assert_eq!(null("a").or(null("a").negate()), Guard::ALWAYS);
+        assert_eq!(null("a").and(Guard::ALWAYS), null("a"));
         assert_eq!(
             null("a").or(null("b")).to_string(),
             "a == null || b == null"
@@ -202,6 +356,7 @@ mod tests {
     #[test]
     fn contradictions_are_not_possible() {
         assert!(!is("s", "A").and(is("s", "B")).possible());
+        assert!(!is("s", "A").or(is("s", "B")).and(null("s")).possible());
         assert!(!is("s", "A").and(null("s")).possible());
         assert!(is("s", "A").and(is("t", "B")).possible());
         assert!(is("s", "A").negate().and(is("s", "B").negate()).possible());

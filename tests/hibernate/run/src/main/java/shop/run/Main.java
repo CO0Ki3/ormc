@@ -1,0 +1,111 @@
+package shop.run;
+
+import com.querydsl.jpa.impl.JPAQueryFactory;
+import jakarta.persistence.EntityManager;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.TreeSet;
+import java.util.logging.LogManager;
+import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
+import org.hibernate.cfg.Configuration;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
+import shop.Customer;
+import shop.KotlinSearch;
+import shop.Order;
+import shop.OrderLine;
+import shop.OrderStatus;
+import shop.Search;
+import shop.Shapes;
+
+/** Calls every query with every combination of arguments, and prints the SQL that Hibernate sends. */
+public class Main {
+    private static final List<String> SENT = new ArrayList<>();
+
+    public static void main(String[] args) throws Exception {
+        LogManager.getLogManager().reset();
+        String database = args[0];
+        Configuration configuration = new Configuration()
+            .addAnnotatedClass(Customer.class)
+            .addAnnotatedClass(Order.class)
+            .addAnnotatedClass(OrderLine.class)
+            .setPhysicalNamingStrategy(new CamelCaseToUnderscoresNamingStrategy())
+            .setProperty("hibernate.dialect", "org.hibernate.dialect." + database + "Dialect")
+            // Hibernate writes for the other database. What H2 thinks of it does not matter.
+            .setProperty("hibernate.connection.url", "jdbc:h2:mem:t;MODE=" + database)
+            .setProperty("hibernate.hbm2ddl.auto", "create");
+        configuration.setStatementInspector((StatementInspector) sql -> {
+            SENT.add(sql);
+            return sql;
+        });
+        try (var factory = configuration.buildSessionFactory(); var manager = factory.createEntityManager()) {
+            var queries = new JPAQueryFactory(manager);
+            for (Object target : List.of(new Shapes(queries), new Search(queries), new KotlinSearch(queries))) {
+                Method[] methods = target.getClass().getDeclaredMethods();
+                Arrays.sort(methods, Comparator.comparing(Method::getName));
+                for (Method method : methods) {
+                    if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
+                        call(target, method, manager);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void call(Object target, Method method, EntityManager manager) throws Exception {
+        var all = new TreeSet<String>();
+        String problem = null;
+        for (List<Object> arguments : combinations(method.getParameterTypes())) {
+            SENT.clear();
+            manager.getTransaction().begin();
+            try {
+                method.invoke(target, arguments.toArray());
+            } catch (InvocationTargetException e) {
+                problem = String.valueOf(e.getCause());
+            }
+            manager.getTransaction().rollback();
+            all.addAll(SENT);
+        }
+        if (all.isEmpty()) {
+            throw new IllegalStateException(method + " sent nothing: " + problem);
+        }
+        System.out.println("-- " + target.getClass().getSimpleName() + "." + method.getName());
+        all.forEach(System.out::println);
+    }
+
+    private static List<List<Object>> combinations(Class<?>[] types) {
+        List<List<Object>> all = List.of(List.of());
+        for (Class<?> type : types) {
+            List<List<Object>> longer = new ArrayList<>();
+            for (List<Object> start : all) {
+                for (Object value : values(type)) {
+                    var next = new ArrayList<>(start);
+                    next.add(value);
+                    longer.add(next);
+                }
+            }
+            all = longer;
+        }
+        return all;
+    }
+
+    private static List<Object> values(Class<?> type) {
+        if (type == boolean.class) return List.of(true, false);
+        if (type == long.class) return List.of(1L);
+        if (type == int.class) return List.of(1);
+        if (type == String.class) return Arrays.asList(null, "", "a");
+        if (type == Long.class) return Arrays.asList(null, 1L);
+        if (type == Integer.class) return Arrays.asList(null, 1);
+        if (type == List.class) return List.of(List.of(OrderStatus.PAID, OrderStatus.PLACED));
+        if (type == OrderStatus.class) {
+            var values = new ArrayList<Object>(Arrays.asList(OrderStatus.values()));
+            values.add(null);
+            return values;
+        }
+        throw new IllegalArgumentException("no values for " + type);
+    }
+}

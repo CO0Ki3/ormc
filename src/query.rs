@@ -57,6 +57,8 @@ pub enum ClauseKind {
     Limit(Expr),
     Offset(Expr),
     Set(Expr, Expr),
+    /// Keeps others from the rows, with the name of the mode in JPA.
+    Lock(String),
     /// Something was done to the query that is not understood.
     Hole(String),
 }
@@ -76,6 +78,8 @@ pub enum Expr {
     /// Known when the code runs, with the text that computes it.
     Param(String),
     Literal(Literal),
+    /// Part of the statement itself, where other literals are parameters.
+    Inline(Literal),
     /// A constant of an enum.
     Constant(String),
     Call(Op, Vec<Expr>),
@@ -148,7 +152,7 @@ impl Query {
             .iter()
             .filter(|c| c.guard.holds(yes))
             .map(|c| Clause {
-                guard: Guard::Always,
+                guard: Guard::ALWAYS,
                 kind: c.kind.choose(yes),
                 span: c.span,
             })
@@ -174,7 +178,10 @@ impl ClauseKind {
             | ClauseKind::Limit(e)
             | ClauseKind::Offset(e) => vec![e],
             ClauseKind::Set(a, b) => vec![a, b],
-            ClauseKind::Distinct | ClauseKind::Fetch | ClauseKind::Hole(_) => vec![],
+            ClauseKind::Distinct
+            | ClauseKind::Fetch
+            | ClauseKind::Lock(_)
+            | ClauseKind::Hole(_) => vec![],
         }
     }
 
@@ -205,6 +212,7 @@ impl ClauseKind {
             ClauseKind::Set(a, b) => ClauseKind::Set(a.choose(yes), b.choose(yes)),
             ClauseKind::Distinct => ClauseKind::Distinct,
             ClauseKind::Fetch => ClauseKind::Fetch,
+            ClauseKind::Lock(mode) => ClauseKind::Lock(mode.clone()),
             ClauseKind::Hole(why) => ClauseKind::Hole(why.clone()),
         }
     }
@@ -225,6 +233,7 @@ impl Expr {
             Expr::Var(_)
             | Expr::Param(_)
             | Expr::Literal(_)
+            | Expr::Inline(_)
             | Expr::Constant(_)
             | Expr::Nothing
             | Expr::Hole(_) => {}
@@ -261,6 +270,7 @@ impl Expr {
                     _ => Expr::Call(*op, items),
                 }
             }
+            // `a.in(null)` and the like would fail before anything is sent.
             Expr::Call(op, items) => Expr::Call(*op, all(items)),
             Expr::Function(name, items) => Expr::Function(name.clone(), all(items)),
             Expr::Tuple(items) => Expr::Tuple(all(items)),
@@ -280,7 +290,7 @@ mod tests {
         let a = Guard::atom("a", Test::Null);
         let maybe = Expr::Choice(vec![
             (a.clone(), Expr::Nothing),
-            (Guard::Always, Expr::Param("a".into())),
+            (Guard::ALWAYS, Expr::Param("a".into())),
         ]);
         let both = Expr::Call(Op::And, vec![maybe, Expr::Param("b".into())]);
         let mut atoms = BTreeSet::new();

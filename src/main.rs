@@ -1,54 +1,75 @@
 mod dump;
+mod eval;
 mod frontend;
-#[allow(dead_code)]
 mod guard;
-#[allow(dead_code)]
 mod jpa;
-#[allow(dead_code)]
+mod names;
 mod program;
-#[allow(dead_code)]
 mod query;
+mod querydsl;
+mod report;
+mod sql;
 
 use program::{FileId, Program};
+use sql::Dialect;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ormc ir PATH...
+const USAGE: &str = "usage: ormc [--database mysql|postgresql] PATH...
+       ormc ir PATH...
 
-Prints the program IR of the Java and Kotlin files in the given folders.";
+Prints the SQL that the QueryDSL queries in the given Java and Kotlin files and
+folders send. The entities have to be among them. `ormc ir` prints what ormc
+reads from the files.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.split_first() {
-        Some((command, paths)) if command == "ir" && !paths.is_empty() => {
-            // Long chains of calls nest deeply.
-            let paths = paths.to_vec();
-            let work = std::thread::Builder::new()
-                .stack_size(1 << 29)
-                .spawn(move || ir(&paths))
-                .expect("a thread can start");
-            work.join().unwrap_or(ExitCode::FAILURE)
+    // Long chains of calls nest deeply.
+    let work = std::thread::Builder::new()
+        .stack_size(1 << 29)
+        .spawn(move || run(args))
+        .expect("a thread can start");
+    match work.join() {
+        Ok(Ok(text)) => {
+            use std::io::Write;
+            // A closed pipe, as with `head`, is no reason to complain.
+            let _ = std::io::stdout().lock().write_all(text.as_bytes());
+            ExitCode::SUCCESS
         }
-        _ => {
-            eprintln!("{USAGE}");
+        Ok(Err(message)) => {
+            eprintln!("{message}");
             ExitCode::from(2)
         }
+        Err(_) => ExitCode::FAILURE,
     }
 }
 
-fn ir(paths: &[String]) -> ExitCode {
-    match read(paths) {
-        Ok(program) => {
-            use std::io::Write;
-            // A closed pipe, as with `head`, is no reason to complain.
-            let _ = write!(std::io::stdout().lock(), "{program}");
-            ExitCode::SUCCESS
-        }
-        Err(message) => {
-            eprintln!("ormc: {message}");
-            ExitCode::from(2)
+fn run(args: Vec<String>) -> Result<String, String> {
+    let mut dialect = Dialect::MySql;
+    let mut paths = vec![];
+    let mut args = args.into_iter().peekable();
+    let ir = args.next_if(|a| a == "ir").is_some();
+    while let Some(arg) = args.next() {
+        if arg == "--database" && !ir {
+            dialect = match args.next().as_deref() {
+                Some("mysql") => Dialect::MySql,
+                Some("postgresql") => Dialect::PostgreSql,
+                _ => return Err(USAGE.into()),
+            };
+        } else if arg.starts_with('-') {
+            return Err(USAGE.into());
+        } else {
+            paths.push(arg);
         }
     }
+    if paths.is_empty() {
+        return Err(USAGE.into());
+    }
+    let program = read(&paths).map_err(|e| format!("ormc: {e}"))?;
+    if ir {
+        return Ok(program.to_string());
+    }
+    Ok(report::report(&program, dialect))
 }
 
 fn read(paths: &[String]) -> Result<Program, String> {
