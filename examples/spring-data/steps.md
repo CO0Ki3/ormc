@@ -84,6 +84,10 @@ use prog = 1
 file Order = "examples/spring-data/Order.java"
 file OrderRepository = "examples/spring-data/OrderRepository.java"
 
+prog.project {
+  hibernate 6
+}
+
 @Order:1 prog.file {
   package shop
   import_all jakarta.persistence

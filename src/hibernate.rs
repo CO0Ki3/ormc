@@ -20,11 +20,14 @@ mod spring;
 mod sql;
 mod template;
 mod text;
+mod version;
 
 use crate::eval::{Sent, interpret};
 use crate::program::Program;
 use crate::report::{Dialect, Load, Statement};
 use std::rc::Rc;
+
+pub use version::{others as other_versions, versions};
 
 pub fn find(program: &Program) -> Vec<Sent> {
     let model = Rc::new(mapping::Model::new(program));

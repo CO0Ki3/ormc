@@ -421,8 +421,9 @@ annotation of a parameter, `private`, `receiver: Type` for the type that it exte
 
 `prog.project` has what the build and config files say. Those files often have passwords in
 them, so nothing else of them is kept: `batches` (Hibernate loads several at a time),
-`spring_data_rest`, `jsqlparser`, and `kotlin_opens_entities true` or `false`, which is
-missing if nobody knows.
+`spring_data_rest`, `jsqlparser`, `kotlin_opens_entities true` or `false`, which is missing
+if nobody knows, and `hibernate` with its version, 5, 6 or 7, for each module that uses it.
+The name of the module follows, if it has a build file.
 
 ```oir
 prog.project {
@@ -430,6 +431,8 @@ prog.project {
   spring_data_rest
   jsqlparser
   kotlin_opens_entities true
+  hibernate 7, "orders"
+  hibernate 5, "bills"
 }
 ```
 

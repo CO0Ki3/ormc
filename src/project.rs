@@ -2,7 +2,8 @@
 //! configure it.
 
 use crate::find;
-use crate::program::Settings;
+use crate::program::{File, FileId, Module, Settings};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const BUILDS: [&str; 5] = [
@@ -56,6 +57,7 @@ pub fn facts(builds: &[String]) -> Settings {
         spring_data_rest: names("data-rest"),
         jsqlparser: names("jsqlparser"),
         kotlin_opens_entities: opened(builds),
+        hibernate: vec![],
     }
 }
 
@@ -135,6 +137,107 @@ pub fn settings(paths: &[String]) -> Settings {
         batches: found.iter().filter_map(|p| read(p)).any(|t| batches(&t)),
         ..facts(&builds(paths))
     }
+}
+
+/// Every folder with a build file and what belongs to it. Without any, all files are one.
+pub fn modules(files: &[File]) -> Vec<Module> {
+    let mut modules: Vec<Module> = vec![];
+    let mut known: HashMap<Option<PathBuf>, usize> = HashMap::new();
+    let mut folders: HashMap<PathBuf, usize> = HashMap::new();
+    for (id, file) in files.iter().enumerate() {
+        let Some(folder) = Path::new(&file.path).parent() else {
+            continue;
+        };
+        let index = *folders.entry(folder.into()).or_insert_with(|| {
+            let real = std::fs::canonicalize(&file.path).unwrap_or_default();
+            let mut above = above(&real).into_iter();
+            let own = above.find(|folder| {
+                let builds = ["pom.xml", "build.gradle", "build.gradle.kts"];
+                builds.iter().any(|name| folder.join(name).is_file())
+            });
+            *known.entry(own.clone()).or_insert_with(|| {
+                let name = own.as_deref().map_or("", name).into();
+                let mut all = own.into_iter().chain(above);
+                modules.push(Module {
+                    name,
+                    hibernate: all.find_map(|folder| hibernate_in(&folder)),
+                    files: vec![],
+                });
+                modules.len() - 1
+            })
+        });
+        modules[index].files.push(FileId(id as u32));
+    }
+    modules
+}
+
+/// The version of Hibernate that the build files in a folder say.
+fn hibernate_in(folder: &Path) -> Option<u32> {
+    let mut files: Vec<_> = BUILDS.iter().map(|name| folder.join(name)).collect();
+    files.push(folder.join("gradle").join("libs.versions.toml"));
+    files.iter().find_map(|path| hibernate(&read(path)?))
+}
+
+/// The version of Hibernate in a build file, or else the one that comes with Spring Boot.
+fn hibernate(text: &str) -> Option<u32> {
+    let text = format!("\n{}", text.to_lowercase());
+    let own = [
+        "hibernate-core",
+        "org.hibernate.orm",
+        "hibernateversion",
+        "hibernate.version",
+        "hibernate_version",
+        "hibernate-version",
+    ];
+    let boot = [
+        "org.springframework.boot",
+        "spring-boot-starter-parent",
+        "spring-boot-dependencies",
+        "spring-boot-gradle-plugin",
+        "springbootversion",
+        "spring.boot.version",
+        "spring-boot.version",
+        "spring_boot_version",
+        "spring-boot-version",
+        "\nspring-boot",
+        "\nspringboot",
+        "\nspring_boot",
+    ];
+    only_major(&text, &own).or_else(|| {
+        Some(match only_major(&text, &boot)? {
+            ..=2 => 5,
+            3 => 6,
+            _ => 7,
+        })
+    })
+}
+
+/// The first number of the version behind these names, if it is always the same.
+fn only_major(text: &str, names: &[&str]) -> Option<u32> {
+    let behind = |name: &&str| {
+        let found = text.match_indices(*name);
+        let rest = found.map(|(at, _)| &text[at + name.len()..]);
+        rest.filter_map(major).collect::<Vec<_>>()
+    };
+    let mut all = names.iter().flat_map(behind);
+    let first = all.next()?;
+    all.all(|other| other == first).then_some(first)
+}
+
+/// `") version "4.0.1"` or `</artifactId> <version>4.0.1` starts with 4. Other words in
+/// between mean that the number belongs to something else.
+fn major(mut rest: &str) -> Option<u32> {
+    loop {
+        rest =
+            rest.trim_start_matches(|c: char| c.is_whitespace() || "\"'()[]{}<>/:=,".contains(c));
+        let words = ["version", "artifactid", "by extra"];
+        match words.iter().find_map(|word| rest.strip_prefix(word)) {
+            Some(after) => rest = after,
+            None => break,
+        }
+    }
+    let (number, _) = rest.split_once('.')?;
+    number.parse().ok()
 }
 
 fn is_config(name: &str) -> bool {
@@ -237,6 +340,96 @@ mod tests {
         ] {
             assert_eq!(batches(text), is_on, "{text}");
         }
+    }
+
+    #[test]
+    fn build_files_tell_the_version_of_hibernate() {
+        for (text, version) in [
+            (
+                "id(\"org.springframework.boot\") version \"4.0.1\"",
+                Some(7),
+            ),
+            ("id 'org.springframework.boot' version '2.7.3'", Some(5)),
+            (
+                "<artifactId>spring-boot-starter-parent</artifactId>\n  <version>3.4.1</version>",
+                Some(6),
+            ),
+            ("<spring-boot.version>4.0.0</spring-boot.version>", Some(7)),
+            ("[versions]\nspring-boot = \"4.0.0\"", Some(7)),
+            ("springBootVersion=1.5.6.RELEASE", Some(5)),
+            ("ext { springBootVersion = '2.4.5' }", Some(5)),
+            // What is said about Hibernate itself counts first.
+            (
+                "id(\"org.springframework.boot\") version \"3.5.0\"
+                 implementation(\"org.hibernate.orm:hibernate-core:7.1.0.Final\")",
+                Some(7),
+            ),
+            ("id(\"org.hibernate.orm\") version \"7.2.0\"", Some(7)),
+            // Others have such names too.
+            (
+                "\"org.hibernate.validator:hibernate-validator:7.0.1\"",
+                None,
+            ),
+            (
+                "\"org.mybatis.spring.boot:mybatis-spring-boot-starter:4.0.0\"",
+                None,
+            ),
+            (
+                "\"org.springframework.boot:spring-boot-starter-web\"\n\"a:b:4.0\"",
+                None,
+            ),
+            (
+                "id(\"org.springframework.boot\") version libs.versions.boot",
+                None,
+            ),
+            // Which of them is it?
+            (
+                "springBootVersion = '2.7.0'\nid 'org.springframework.boot' version '4.0.0'",
+                None,
+            ),
+        ] {
+            assert_eq!(hibernate(text), version, "{text}");
+        }
+    }
+
+    #[test]
+    fn each_module_has_its_own_version() {
+        let entity = |package: &str| {
+            format!(
+                "import {package}.persistence.*; @Entity class Order {{ @Id Long id; }}
+                 interface Orders extends JpaRepository<Order, Long> {{ long countById(Long id); }}"
+            )
+        };
+        let (old, new) = (entity("javax"), entity("jakarta"));
+        let folder = Folder::new(
+            "modules",
+            &[
+                (".git/HEAD", ""),
+                (
+                    "build.gradle",
+                    "id 'org.springframework.boot' version '4.0.0'",
+                ),
+                ("orders/build.gradle", ""),
+                ("orders/src/main/java/Order.java", &new),
+                ("orders/src/main/java/other/Order.java", &new),
+                ("bills/build.gradle", ""),
+                ("bills/src/main/java/Order.java", &old),
+            ],
+        );
+        let lines = |inner: &str| -> Vec<String> {
+            let text = crate::run(vec![folder.path(inner)]).unwrap();
+            let about = text.lines().filter(|l| l.contains("Hibernate"));
+            about.map(|l| l.split('.').next().unwrap().into()).collect()
+        };
+        assert_eq!(
+            lines(""),
+            ["bills uses Hibernate 5", "orders uses Hibernate 7"]
+        );
+        assert_eq!(
+            lines("bills/src/main/java"),
+            ["This project uses Hibernate 5"]
+        );
+        assert_eq!(lines("orders"), ["This project uses Hibernate 7"]);
     }
 
     #[test]

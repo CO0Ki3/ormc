@@ -202,6 +202,8 @@ fn read(paths: &[String]) -> Result<Program, String> {
         program.files.extend(file);
     }
     program.settings = project::settings(paths);
+    let modules = project::modules(&program.files);
+    program.settings.hibernate = hibernate::versions(&program.files, &modules);
     Ok(program)
 }
 

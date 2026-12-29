@@ -33,6 +33,17 @@ pub struct Program {
     pub settings: Settings,
 }
 
+/// The files that one build file is about.
+#[derive(Debug)]
+pub struct Module {
+    /// Its folder.
+    pub name: String,
+    /// The version of Hibernate that the build files give, or that comes with the version of
+    /// Spring Boot in them.
+    pub hibernate: Option<u32>,
+    pub files: Vec<FileId>,
+}
+
 /// What is known from the files that build and configure a program. They often have
 /// passwords in them, so none of their text is kept.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,6 +56,8 @@ pub struct Settings {
     pub jsqlparser: bool,
     /// Whether the classes of entities in Kotlin can have subclasses. `None` if nobody knows.
     pub kotlin_opens_entities: Option<bool>,
+    /// The version of Hibernate in each module that has to do with JPA: 5, 6 or 7.
+    pub hibernate: Vec<(String, u32)>,
 }
 
 #[derive(Debug, Default)]

@@ -80,6 +80,7 @@ fn project(settings: &Settings) -> Op {
         spring_data_rest,
         jsqlparser,
         kotlin_opens_entities,
+        hibernate,
     } = settings;
     let new = |name| Op::new(name, Span::NOWHERE);
     let facts = [
@@ -90,6 +91,14 @@ fn project(settings: &Settings) -> Op {
     let mut body: Vec<Op> = facts.iter().filter(|f| f.0).map(|f| new(f.1)).collect();
     let opens = kotlin_opens_entities.map(|is| Term::new(K::Bool(is), Span::NOWHERE));
     body.extend(opens.map(|opens| new("kotlin_opens_entities").arg(opens)));
+    body.extend(hibernate.iter().map(|(module, version)| {
+        let number = Term::new(K::Number(version.to_string()), Span::NOWHERE);
+        let op = new("hibernate").arg(number);
+        match module.is_empty() {
+            true => op,
+            false => op.arg(Term::text(module, Span::NOWHERE)),
+        }
+    }));
     new("prog.project").body(body)
 }
 
@@ -504,6 +513,22 @@ pub fn read_project(op: &Op, settings: &mut Settings) -> Result<()> {
                 return op.wrong("expected true or false");
             };
             settings.kotlin_opens_entities = Some(is);
+            continue;
+        }
+        if op.name == "hibernate" {
+            let (version, module) = match &op.args[..] {
+                [version] => (version, String::new()),
+                [version, module] => (version, module.value(op.place)?.as_text()?.into()),
+                _ => return op.wrong("expected `hibernate VERSION, \"MODULE\"`"),
+            };
+            let version = match &version.value(op.place)?.kind {
+                K::Number(version) => version.parse().ok(),
+                _ => None,
+            };
+            let Some(version @ 5..=7) = version else {
+                return op.wrong("expected 5, 6 or 7 as the version of Hibernate");
+            };
+            settings.hibernate.push((module, version));
             continue;
         }
         op.args::<0>("")?;

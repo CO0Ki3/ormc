@@ -64,6 +64,10 @@ use prog = 1
 file Order = "examples/kotlin/Order.kt"
 file Search = "examples/kotlin/Search.kt"
 
+prog.project {
+  hibernate 6
+}
+
 @Order:1 prog.file {
   package shop
   import_all jakarta.persistence

@@ -540,6 +540,8 @@ prog.project {
   spring_data_rest
   jsqlparser
   kotlin_opens_entities false
+  hibernate 7, "orders"
+  hibernate 6
 }
 
 @Search:1 prog.file {

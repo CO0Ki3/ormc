@@ -295,6 +295,11 @@ pub fn report(program: &Program, sent: &[Sent], dialect: Dialect) -> String {
         Some(file) => format!("{}:{}", file.path, span.line),
         None => "?".into(),
     };
+    if !sent.is_empty() {
+        for line in crate::hibernate::other_versions(&program.settings.hibernate) {
+            let _ = writeln!(out, "{line}\n");
+        }
+    }
     for all in &places(sent) {
         let one = all[0];
         let (variants, asked) = variants(all, dialect);

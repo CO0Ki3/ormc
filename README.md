@@ -48,6 +48,8 @@ JavaScript are meant to follow. There is no release yet: build it with
 
 Hibernate:
 
+- Only version 6.6.4 is recorded. If a project uses 5 or 7, ormc says at the top of the report
+  that aliases, joins and loads can differ.
 - [tests/hibernate](tests/hibernate) calls 396 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
