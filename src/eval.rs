@@ -106,6 +106,12 @@ pub trait Library<'p>: Sized {
         None
     }
 
+    /// A call that was followed only in part, since it takes too long.
+    fn gave_up(_me: &mut Interpreter<'p, Self>, _callee: Callee<'p>) {}
+
+    /// The end of a function that is reported on its own.
+    fn finish(_me: &mut Interpreter<'p, Self>, _callee: Callee<'p>) {}
+
     /// `-x` and `!x`
     fn unary(
         me: &mut Interpreter<'p, Self>,
@@ -446,6 +452,9 @@ enum Kind {
     Block,
     /// An unknown number of rounds.
     Loop,
+    /// All rounds of a loop whose values are known, and one of them.
+    Rounds,
+    Round,
     Plain,
 }
 
@@ -500,7 +509,9 @@ pub struct Interpreter<'p, L: Library<'p>> {
     steps: usize,
     /// `steps` must not go beyond this.
     limit: usize,
-    muted: usize,
+    pub muted: usize,
+    /// When the function that is followed has ended with an error, if loops are `CAREFUL`.
+    pub thrown: Guard,
 }
 
 pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Sent> {
@@ -522,6 +533,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         steps: 0,
         limit: STEPS,
         muted: 0,
+        thrown: Guard::NEVER,
     };
     let types = interpreter.names.types.clone();
     let direct = |f: &&'p File| L::relevant(&interpreter, f);
@@ -653,6 +665,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.loops.clear();
         self.path = Guard::ALWAYS;
         self.given = Guard::ALWAYS;
+        self.thrown = Guard::NEVER;
         self.steps = 0;
         self.limit = STEPS;
         self.function = match owner {
@@ -687,6 +700,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let before = self.sent.len();
         allow(L::TANGLE);
         self.run(callee, owner, this, vars);
+        L::finish(self, callee);
         let tangled = exhausted();
         if tangled && !L::LEFTOVERS {
             self.sent.truncate(before);
@@ -837,6 +851,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         self.limit = limit;
         if gave_up {
+            L::gave_up(self, callee);
             let object = object.map_or(String::new(), |o| format!("{o}."));
             let name = &callee.function.name;
             return symbol(format!("{object}{name}({})", texts.join(", ")));
@@ -1191,9 +1206,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let values = self.eval(values, scope);
                 match self.settle(values) {
                     Value::List(id) if self.lists[id].len() <= L::ROUNDS => {
+                        let (all, kind) = match L::CAREFUL {
+                            true => (self.nested(scope, Kind::Rounds), Kind::Round),
+                            false => (scope.clone(), Kind::Plain),
+                        };
                         for (guard, value) in self.lists[id].clone() {
                             self.under(guard, |me| {
-                                let round = me.nested(scope, Kind::Plain);
+                                let round = me.nested(&all, kind);
                                 round.vars.borrow_mut().insert(name.clone(), value);
                                 me.stmts(body, &round);
                                 Value::Unit
@@ -1243,6 +1262,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.leave(scope, &target);
             }
             StmtKind::Throw(_) => {
+                if L::CAREFUL {
+                    self.thrown = self.thrown.clone().or(self.path.clone());
+                }
                 let target = self.target(&Exit::Function, scope);
                 self.leave(scope, &target);
             }
@@ -1274,13 +1296,21 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.stmts(finally, &inner);
             }
             StmtKind::Break(_) | StmtKind::Continue(_) => {
-                // The rest of this round. An unrolled loop has no scope of its own kind.
+                // The rest of this round. An unrolled loop has no scope of its own kind, if
+                // the library does not care.
                 let mut target = scope.clone();
                 for s in scope.chain() {
                     target = s.clone();
-                    if s.kind == Kind::Loop || s.outer.is_none() {
+                    if matches!(s.kind, Kind::Loop | Kind::Round) || s.outer.is_none() {
                         break;
                     }
+                }
+                if target.kind == Kind::Round {
+                    if let (StmtKind::Break(_), Some(all)) = (&stmt.kind, &target.outer) {
+                        target = all.clone();
+                    }
+                    self.leave(scope, &target);
+                    return;
                 }
                 if target.kind == Kind::Loop {
                     self.leave(scope, &target);
