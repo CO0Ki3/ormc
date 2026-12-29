@@ -1586,7 +1586,7 @@ impl<'m> Lowering<'m> {
                 None => format!("{base}_{}", first + n + 1),
             };
             for property in &child.properties {
-                if entity.property(&property.name).is_none() {
+                if self.is_declared_in(property, name, entity) {
                     self.property_columns(&alias, &property.kind, out);
                 }
             }

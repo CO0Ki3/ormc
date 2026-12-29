@@ -120,8 +120,10 @@ impl<'a, 'p> Callers<'a, 'p> {
             sites: HashMap::new(),
             references: BTreeSet::new(),
             has_resolver: program.files.iter().any(|f| {
-                let mut names = f.imports.iter().map(|i| last(&i.path));
-                names.any(|n| n.ends_with("HandlerMethodArgumentResolver"))
+                let is_one = |n: &str| last(n).ends_with("HandlerMethodArgumentResolver");
+                // The import can be one of all names.
+                let mut supers = f.types.iter().flat_map(|t| &t.supers);
+                f.imports.iter().any(|i| is_one(&i.path)) || supers.any(|t| is_one(&t.name))
             }),
             is_published: program.builds.iter().any(|b| b.contains("data-rest")),
         };

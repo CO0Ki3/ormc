@@ -1,6 +1,8 @@
 package shop.loads;
 
 import static shop.loads.QBuyer.buyer;
+import static shop.loads.QCatalog.catalog;
+import static shop.loads.QPage.page;
 import static shop.loads.QPurchase.purchase;
 import static shop.loads.QRefund.refund;
 
@@ -373,6 +375,82 @@ public class Queries {
 
     public List<Lanyard> lanyardsFetched(long most) {
         return find("select l from Lanyard l join fetch l.pins where l.id <= :most", Lanyard.class, most);
+    }
+
+    public List<Safe> safes(long most) {
+        return find("select s from Safe s where s.id <= :most", Safe.class, most);
+    }
+
+    public List<SafeUse> safeUses(long most) {
+        return find("select s from SafeUse s where s.id <= :most", SafeUse.class, most);
+    }
+
+    public List<Invoice> invoices(long most) {
+        return find("select i from Invoice i where i.id <= :most", Invoice.class, most);
+    }
+
+    public List<Letter> letters(long most) {
+        return find("select l from Letter l where l.id <= :most", Letter.class, most);
+    }
+
+    public List<InvoiceUse> invoiceUses(long most) {
+        return find("select i from InvoiceUse i where i.id <= :most", InvoiceUse.class, most);
+    }
+
+    public List<Board> boards(long most) {
+        return find("select b from Board b where b.id <= :most", Board.class, most);
+    }
+
+    public List<BoardUse> boardUses(long most) {
+        return find("select b from BoardUse b where b.id <= :most", BoardUse.class, most);
+    }
+
+    public List<Vendor> vendors(long most) {
+        return find("select v from Vendor v where v.id <= :most", Vendor.class, most);
+    }
+
+    public List<VendorInfo> vendorInfos(long most) {
+        return find("select v from VendorInfo v where v.id <= :most", VendorInfo.class, most);
+    }
+
+    public List<Vehicle> vehicles(long most) {
+        return find("select v from Vehicle v where v.id <= :most", Vehicle.class, most);
+    }
+
+    public List<VehicleUse> vehicleUses(long most) {
+        return find("select v from VehicleUse v where v.id <= :most", VehicleUse.class, most);
+    }
+
+    public List<Neighbor> neighbors(long most) {
+        return find("select n from Neighbor n where n.id <= :most", Neighbor.class, most);
+    }
+
+    public List<Page> pagesOfCatalogs(long most) {
+        return find("select p from Catalog c join c.pages p where c.id <= :most", Page.class, most);
+    }
+
+    public List<BasketItem> itemsOfBaskets(long most) {
+        return find("select i from Basket b join b.items i where b.id <= :most and i.id < 100", BasketItem.class, most);
+    }
+
+    public List<Card> cardsOfMembers(long most) {
+        return find("select c from Member m join m.card c where m.id <= :most", Card.class, most);
+    }
+
+    public List<Member> membersOfCards(long most) {
+        return find("select m from Card c join c.member m where c.id <= :most", Member.class, most);
+    }
+
+    public List<Object[]> purchasesAndBuyers(long most) {
+        return find("select p, b from Purchase p join p.buyer b where p.id <= :most", Object[].class, most);
+    }
+
+    public List<Object[]> pathAndPurchase(long most) {
+        return find("select p.buyer, p from Purchase p where p.id <= :most", Object[].class, most);
+    }
+
+    public List<Page> pagesOfQueryDsl(long most) {
+        return queries.select(page).from(catalog).join(catalog.pages, page).where(catalog.id.loe(most)).fetch();
     }
 
     public List<Refund> refundsOfQueryDsl(long most) {

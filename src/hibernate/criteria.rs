@@ -233,7 +233,20 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 self.send_typed(id, span);
                 return symbol(format!("the result of line {}", span.line));
             }
-            // Parameters, hints and the kind of the result change no statement.
+            "setHint" => {
+                let hint = args.first().map(|(_, v)| self.text(v));
+                let graph = hint.and_then(|hint| super::querydsl::graph_hint(&hint));
+                for kind in graph.into_iter().flatten() {
+                    let guard = self.path.clone();
+                    let clause = Clause { guard, kind, span };
+                    self.library.typed[id].more.push(clause);
+                }
+                return same;
+            }
+            "addEntity" | "addRoot" | "addJoin" | "addFetch" => {
+                ClauseKind::Hole(format!("the columns that {name} puts into the query"))
+            }
+            // Parameters, other hints and the kind of the result change no statement.
             _ => return same,
         };
         let clause = Clause {

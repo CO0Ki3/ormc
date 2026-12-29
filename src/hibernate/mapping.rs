@@ -826,6 +826,9 @@ fn add_type<'p>(ty: Type<'p>, reader: &Reader<'_, 'p>, entity: &mut Entity) {
             .holes
             .push(format!("@SecondaryTable on {}", decl.name));
     }
+    if annotation(&annotations, "SoftDelete").is_some() {
+        entity.holes.push(format!("@SoftDelete on {}", decl.name));
+    }
     for (name, argument) in [("SQLRestriction", "value"), ("Where", "clause")] {
         if let Some(found) = annotation(&annotations, name) {
             match text(Some(found), argument) {
@@ -1157,6 +1160,38 @@ fn overrides(list: &[Annotation]) -> Vec<Annotation> {
     out
 }
 
+/// A value of several columns whose parts only its type knows, unless they get names here.
+fn composite(annotations: &[Annotation], name: &str) -> PropertyKind {
+    let columns = overrides(annotations).into_iter().map(|one| {
+        let column = match value(&one, "column")? {
+            ExprKind::New { args, .. } | ExprKind::Call { args, .. } => Annotation {
+                name: "Column".into(),
+                args: args.clone(),
+            },
+            _ => return None,
+        };
+        Some((
+            text(Some(&one), "name")?,
+            snake_case(&text(Some(&column), "name")?),
+        ))
+    });
+    let columns: Option<Vec<_>> = columns.collect();
+    let Some(mut columns) = columns.filter(|columns| !columns.is_empty()) else {
+        return PropertyKind::Hole(format!("the columns of {name}, which its type has"));
+    };
+    columns.sort();
+    let parts = columns.into_iter().map(|(name, column)| Property {
+        name,
+        id: false,
+        ty: String::new(),
+        by_name: false,
+        above: 0,
+        kind: PropertyKind::Column(column),
+        loading: None,
+    });
+    PropertyKind::Embedded(parts.collect())
+}
+
 fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Property {
     let decl = of.decl;
     let annotations = reader.read(of, mapped(field, decl));
@@ -1238,6 +1273,8 @@ fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Propert
             },
             _ => PropertyKind::Hole(format!("the collection {}", field.name)),
         }
+    } else if has("CompositeType").is_some() {
+        composite(&annotations, &field.name)
     } else if has("Formula").is_some() {
         PropertyKind::Hole(format!("the formula of {}", field.name))
     } else {
@@ -1475,5 +1512,28 @@ mod tests {
             "kotlin(\"plugin.jpa\")\nimplementation(\"a:jackson-module-kotlin:2.15.2\")";
         assert_eq!(opened(&[elsewhere]), None);
         assert_eq!(opened(&[elsewhere, "kotlinVersion=1.9.25"]), Some(false));
+    }
+
+    #[test]
+    fn values_of_several_columns() {
+        let model = model(
+            "@Entity class Order { @Id Long id;
+                 @CompositeType(WhoType.class) @AttributeOverrides({
+                     @AttributeOverride(name = \"user\", column = @Column(name = \"MADE_BY\")),
+                     @AttributeOverride(name = \"host\", column = @Column(name = \"MADE_AT\"))}) Who made;
+                 @CompositeType(WhoType.class) Who paid; }
+             @Entity @SoftDelete class Offer { @Id Long id; }",
+        );
+        // By the names of the parts, which come before those of the columns.
+        assert_eq!(
+            columns(&model.entities["Order"].properties),
+            [
+                "id",
+                "made_at",
+                "made_by",
+                "<the columns of paid, which its type has>"
+            ]
+        );
+        assert_eq!(model.entities["Offer"].holes, ["@SoftDelete on Offer"]);
     }
 }

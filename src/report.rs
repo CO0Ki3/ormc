@@ -273,13 +273,17 @@ mod tests {
 
     /// What Hibernate sent for the queries in `tests/hibernate`, by function.
     fn expected(text: &str) -> BTreeMap<String, BTreeSet<String>> {
+        expected_as(text, plain)
+    }
+
+    fn expected_as(text: &str, form: fn(&str) -> String) -> BTreeMap<String, BTreeSet<String>> {
         let mut all: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut name = String::new();
         for line in text.lines() {
             match line.strip_prefix("-- ") {
                 Some(title) => name = title.into(),
                 None => {
-                    all.entry(name.clone()).or_default().insert(plain(line));
+                    all.entry(name.clone()).or_default().insert(form(line));
                 }
             }
         }
@@ -288,6 +292,11 @@ mod tests {
 
     /// Without the types of parameters, and with one parameter for all values of a list.
     fn plain(sql: &str) -> String {
+        renumbered(&exact(sql))
+    }
+
+    /// The same with the numbers of the aliases as they are.
+    fn exact(sql: &str) -> String {
         let mut sql = sql.to_string();
         while let Some(start) = sql.find("cast(? as ") {
             let end = start + sql[start..].find(')').unwrap();
@@ -296,7 +305,7 @@ mod tests {
         while sql.contains("(?,?") {
             sql = sql.replace("(?,?", "(?");
         }
-        renumbered(&sql)
+        sql
     }
 
     /// With the aliases counted in the order in which they stand. Hibernate also counts
@@ -418,6 +427,9 @@ mod tests {
         compare(Dialect::PostgreSql, sql, &unsupported);
     }
 
+    /// Stands in front of the query itself, next to what follows it.
+    const QUERY: &str = "query: ";
+
     /// What follows a query, for which there are rows. What a function sends has to be the
     /// same as a whole.
     fn compare_loads(dialect: Dialect, hibernate: &str, batches: bool) {
@@ -435,20 +447,26 @@ mod tests {
             }
             for variant in variants(&[&sent], dialect).0 {
                 let all = ours.entry(sent.function.clone()).or_default();
-                let loads = variant.then.into_iter().map(|load| load.statement);
-                for statement in std::iter::once(variant.statement).chain(loads) {
-                    // The runner asks for no order.
-                    if !statement.sql.contains("/* unknown: the order that") {
-                        all.insert(plain(&statement.sql));
-                    }
+                all.extend(variant.then.iter().map(|load| exact(&load.statement.sql)));
+                // The runner asks for no order.
+                if !variant.statement.sql.contains("/* unknown: the order that") {
+                    all.insert(format!("{QUERY}{}", plain(&variant.statement.sql)));
                 }
             }
         }
-        let theirs = expected(hibernate);
+        let theirs = expected_as(hibernate, exact);
         assert!(theirs.len() > 80);
         let mut wrong = String::new();
         for (name, theirs) in &theirs {
             let ours = ours.remove(name).unwrap_or_default();
+            // Which one is the query itself does not stand there. Its aliases have the numbers
+            // of ormc, since those that Hibernate leaves out are not known for it.
+            let query = |sql: &String| format!("{QUERY}{}", plain(sql));
+            let theirs = theirs.iter().map(|sql| match ours.contains(&query(sql)) {
+                true => query(sql),
+                false => sql.clone(),
+            });
+            let theirs: &BTreeSet<String> = &theirs.collect();
             if unsupported.iter().any(|end| name.ends_with(end)) {
                 let is_hole = |sql: &String| sql.contains("/* unknown");
                 assert!(ours.iter().any(is_hole), "{name}");
@@ -529,5 +547,76 @@ mod tests {
     fn same_for_every_kind_as_hibernate_for_postgresql() {
         let sql = include_str!("../tests/hibernate/expected.kinds.postgresql.sql");
         compare_kinds(Dialect::PostgreSql, sql);
+    }
+
+    /// What the report says about two files.
+    fn of(model: &str, code: (&str, &str)) -> String {
+        let mut program = Program::default();
+        for (path, text) in [("Model.java", model), code] {
+            let id = FileId(program.files.len() as u32);
+            let file = parse(path, text, id).unwrap();
+            assert_eq!(file.errors, [], "{path}");
+            program.files.push(file);
+        }
+        report(&program, Dialect::MySql)
+    }
+
+    const SHOP: &str = "package shop; import jakarta.persistence.*;
+        @Entity class Order { @Id Long id; @OneToMany(mappedBy = \"order\") List<Line> lines; }
+        @Entity class Line { @Id Long id; @ManyToOne(fetch = FetchType.LAZY) Order order; }";
+
+    #[test]
+    fn a_note_tells_that_a_page_is_cut_in_memory() {
+        let repository = |query: &str| {
+            let text = format!(
+                "package shop; interface Orders extends JpaRepository<Order, Long> {{
+                     @Query(\"{query}\") List<Order> all(PageRequest page); }}"
+            );
+            of(SHOP, ("Orders.java", &text))
+        };
+        let note = "  note: a page takes all rows into memory, since lines is fetched with them\n";
+        let fetched = repository("select o from Order o join fetch o.lines");
+        assert_eq!(fetched.matches(note).count(), 1, "{fetched}");
+        assert!(!fetched.contains("limit") && !fetched.contains("not understood: a page"));
+        let joined = repository("select o from Order o join o.lines l");
+        assert!(
+            !joined.contains("note:") && joined.contains(" limit ?"),
+            "{joined}"
+        );
+    }
+
+    #[test]
+    fn queries_with_an_import_of_all_names_are_found() {
+        let java = "package shop; import jakarta.persistence.*; class Find { EntityManager em;
+            List<Order> all() { return em.createQuery(\"select o from Order o\").getResultList(); } }";
+        let kotlin =
+            "package shop\nimport jakarta.persistence.*\nclass Find(val em: EntityManager) {
+            fun all() = em.createQuery(\"select o from Order o\").resultList }";
+        for code in [("Find.java", java), ("Find.kt", kotlin)] {
+            let text = of(SHOP, code);
+            assert!(text.contains(&format!("{}:", code.0)), "{text}");
+            assert!(text.contains("select o1_0.id from order o1_0"), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_changes_a_query_from_outside_is_a_hole() {
+        for (call, hole) in [
+            (
+                "em.createQuery(\"select o from Order o\").setHint(\"jakarta.persistence.fetchgraph\", g)",
+                "the entity graph in a hint",
+            ),
+            (
+                "em.createNativeQuery(\"select {o.*} from orders o\").addEntity(\"o\", Order.class)",
+                "the columns that addEntity puts into the query",
+            ),
+        ] {
+            let text = format!(
+                "package shop; import jakarta.persistence.EntityManager; class Find {{ EntityManager em;
+                     List<Order> all(Object g) {{ return {call}.getResultList(); }} }}"
+            );
+            let text = of(SHOP, ("Find.java", &text));
+            assert!(text.contains(&format!("not understood: {hole}")), "{text}");
+        }
     }
 }

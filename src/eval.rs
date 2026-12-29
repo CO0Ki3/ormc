@@ -163,6 +163,16 @@ pub trait Library<'p>: Sized {
 
     fn member(me: &mut Interpreter<'p, Self>, part: &Self::Part, name: &str) -> Val<'p, Self>;
 
+    /// The same with where the code asks for it. Only needed if that sends a query.
+    fn member_at(
+        me: &mut Interpreter<'p, Self>,
+        part: &Self::Part,
+        name: &str,
+        _span: Span,
+    ) -> Val<'p, Self> {
+        Self::member(me, part, name)
+    }
+
     /// A member of a type without an object.
     fn static_member(me: &mut Interpreter<'p, Self>, ty: &str, name: &str)
     -> Option<Val<'p, Self>>;
@@ -2232,7 +2242,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
             }
             Value::Type(ty) => self.static_member(ty, name),
-            Value::Part(part) => L::member(self, part, name),
+            Value::Part(part) => L::member_at(self, part, name, span),
             Value::Constant(constant, Some(ty)) => {
                 let args = ty.decl.constants.iter().find(|c| c.name == *constant);
                 let index = ty

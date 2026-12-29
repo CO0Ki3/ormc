@@ -40,7 +40,9 @@ public class Main {
         Sticker.class, Stamp.class, Coupon.class, CouponUse.class, Coded.class, Scan.class,
         ScanCheck.class, Seat.class, Booking.class, Album.class, Photo.class, Playlist.class,
         Fair.class, Safe.class, SafeKey.class, SafeUse.class, Invoice.class, Letter.class,
-        InvoiceUse.class, Board.class, Notice.class, BoardUse.class,
+        InvoiceUse.class, Board.class, Notice.class, BoardUse.class, Vendor.class,
+        VendorInfo.class, VendorPhone.class, Vehicle.class, Truck.class, CoolTruck.class,
+        VehicleUse.class, Neighbor.class,
     };
     static final List<String> SENT = new ArrayList<>();
 
@@ -55,6 +57,7 @@ public class Main {
                 manager.getTransaction().commit();
             }
             calls(factory, Queries.class, Queries::new);
+            calls(factory, StickerQueries.class, StickerQueries::new);
             for (Class<?> type : List.of(
                 PurchaseRepository.class, VisitRepository.class, CatalogRepository.class,
                 MemberRepository.class, RefundRepository.class)) {
@@ -206,6 +209,7 @@ public class Main {
             special();
             inheritance();
             others();
+            otherSides();
         }
 
         private Product product(long id) {
@@ -425,6 +429,64 @@ public class Main {
                 r.stops.add(courier(++last));
                 r.pays.add(cash(++last));
             });
+        }
+
+        private Safe safe(long id) {
+            var safe = row(new Safe(), id, s -> {});
+            row(new SafeKey(), id, k -> k.safe = safe);
+            return safe;
+        }
+
+        private Letter letter(long id) {
+            return row(new Letter(), id, l -> {});
+        }
+
+        private Invoice invoice(long id) {
+            var letter = letter(id);
+            return row(new Invoice(), id, i -> i.letter = letter);
+        }
+
+        private Board board(long id) {
+            var board = row(new Board(), id, b -> {});
+            row(new Notice(), id, n -> n.board = board);
+            return board;
+        }
+
+        private <T extends Truck> T truck(T truck, long id) {
+            truck.id = id;
+            truck.maker = maker();
+            if (truck instanceof CoolTruck cool) cool.region = region();
+            manager.persist(truck);
+            return truck;
+        }
+
+        private Neighbor neighbor(long id, Neighbor best) {
+            return row(new Neighbor(), id, n -> {
+                n.best = best;
+                if (best != null) n.friends.add(row(new Neighbor(), ++last, f -> f.best = best));
+            });
+        }
+
+        private void otherSides() {
+            safe(number);
+            row(new SafeUse(), number, u -> u.safe = safe(++last));
+            invoice(number);
+            row(new InvoiceUse(), number, u -> u.invoice = invoice(++last));
+            board(number);
+            row(new BoardUse(), number, u -> u.board = board(++last));
+            var vendor = row(new Vendor(), number, v -> {});
+            var info = row(new VendorInfo(), 0, i -> {
+                i.vendor = vendor;
+                i.id = null;
+            });
+            row(new VendorPhone(), number, p -> p.info = info);
+            truck(number % 2 == 0 ? new CoolTruck() : new Truck(), number);
+            row(new VehicleUse(), number, u -> u.vehicle = truck(new CoolTruck(), ++last));
+            Neighbor best = null;
+            for (int i = number == 1 ? 1 : 6; i > 0; i--) {
+                best = neighbor(++last, best);
+            }
+            neighbor(number, best);
         }
 
         private Offer offer(long id) {

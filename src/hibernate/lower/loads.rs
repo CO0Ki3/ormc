@@ -35,6 +35,8 @@ struct Way {
     keys: Vec<Key>,
     /// The last association, and whether the entity before this one has its keys.
     last: Option<(Key, bool)>,
+    /// Whose collection the last one is, if its elements do not say how they call it.
+    owner: Option<String>,
 }
 
 /// What the rows of a load are, since a second list would multiply them.
@@ -153,20 +155,25 @@ fn all_loads(
             }
             continue;
         }
-        let mut loader = Loader {
-            lowering: Lowering::new(model, dialect.depth(), span),
-            rows: Rows::One,
-            is_collection: matches!(start, Start::Collection(..)),
-            open: vec![],
-            holes: vec![],
-        };
-        if let Some((outer, _)) = query {
-            // A query inside of this one must not have the same names.
-            if open.alias.is_some() && open.loading().style == Style::Subselect {
-                loader.lowering.aliases = outer.aliases.clone();
+        let loader = |aliases| {
+            let mut lowering = Lowering::new(model, dialect.depth(), span);
+            lowering.aliases = aliases;
+            Loader {
+                lowering,
+                rows: Rows::One,
+                is_collection: matches!(start, Start::Collection(..)),
+                open: vec![],
+                holes: vec![],
             }
+        };
+        let select = query.map(|(_, select)| select);
+        let mut first = loader(HashMap::new());
+        let (one, mut several) = first.load(&start, &open, &key, select);
+        if let (Style::Subselect, Some((outer, _))) = (open.loading().style, query) {
+            // The query inside of this one must not have the same names.
+            (_, several) = loader(outer.aliases.clone()).load(&start, &open, &key, select);
         }
-        let (one, several) = loader.load(&start, &open, &key, query.map(|(_, select)| select));
+        let loader = first;
         let is_list = loader.rows != Rows::One || matches!(start, Start::Collection(..));
         // Two entities can have the same collection from a third one.
         if let Some(plan) = plans.iter_mut().find(|p| p.one == one) {
@@ -211,7 +218,9 @@ fn one_at_a_time(plans: &mut [Plan]) {
                 Some(at) => {
                     let before: &Plan = &plans[*at];
                     let is_batch = before.several.is_some() && several[*at];
-                    before.is_list || is_batch || plan.from[..i].contains(from)
+                    // One after the other is asked for, and what they lead to waits.
+                    let is_row = matches!(before.start, Start::ByKey(..)) && several[*at];
+                    before.is_list || is_batch || is_row || plan.from[..i].contains(from)
                 }
             })
         };
@@ -317,6 +326,26 @@ impl<'m> Open<'m> {
             },
         }
     }
+}
+
+/// The entity with a collection whose elements do not know about it.
+fn owner_without_name(owner: &str, property: &Property) -> Option<String> {
+    let is_one = property.loading.as_ref().is_some_and(|l| l.is_one);
+    let is_named = matches!(
+        property.kind,
+        PropertyKind::Inverse { .. } | PropertyKind::LinkInverse { .. }
+    );
+    (!is_one && !is_named).then(|| owner.into())
+}
+
+/// Whether a property has the column of the id.
+fn is_id(entity: &Entity, property: &str) -> bool {
+    let column = |p: Option<&Property>| match &p?.kind {
+        PropertyKind::Column(column) | PropertyKind::ToOne { column, .. } => Some(column.clone()),
+        _ => None,
+    };
+    let id = column(entity.id());
+    id.is_some() && id == column(entity.property(property))
 }
 
 /// The table of an entity that has the column of a property.
@@ -426,10 +455,17 @@ impl<'m> Lowering<'m> {
         add(at, entity.properties.iter(), &mut out);
         for (name, alias, child) in self.children(index, entity) {
             let own = child.properties.iter();
-            let own = own.filter(|p| entity.property(&p.name).is_none());
+            let own = own.filter(|p| self.is_declared_in(p, &name, entity));
             add((&name, &alias, ""), own, &mut out);
         }
         out
+    }
+
+    /// Whether an entity below another one has a property itself, and not from one between.
+    pub(super) fn is_declared_in(&self, property: &Property, name: &str, top: &Entity) -> bool {
+        let has = |e: &Entity| e.property(&property.name).is_some();
+        let mut between = top.family.below.iter().filter_map(|n| self.entity(n));
+        !has(top) && !between.any(|e| has(e) && e.family.below.iter().any(|n| n == name))
     }
 
     /// The entities that inherit from the one of a source, with the alias of their table.
@@ -484,7 +520,7 @@ impl<'m> Lowering<'m> {
                 let source = &self.levels[0][*i];
                 source.from == from && source.is_plain()
             };
-            if self.selected.iter().any(is_selected) {
+            if loading.is_one && self.selected.iter().any(is_selected) {
                 continue;
             }
             let mut sources = self.levels[0].iter();
@@ -577,7 +613,14 @@ impl<'m> Loader<'m> {
         let batch = match start {
             Start::Entity(entity) => self.lowering.entity(entity).map(|e| &e.batch),
             Start::Collection(..) => Some(&loading.batch),
-            Start::ByKey(..) => Some(&Batch::Off),
+            // Only a key that is the id as well can wait.
+            Start::ByKey(entity, property) => {
+                let entity = self.lowering.entity(entity);
+                entity
+                    .filter(|e| is_id(e, property))
+                    .map(|e| &e.batch)
+                    .or(Some(&Batch::Off))
+            }
         };
         let is_collection = matches!(start, Start::Collection(..));
         let several = match batch.unwrap_or(&Batch::Off) {
@@ -739,6 +782,7 @@ impl<'m> Loader<'m> {
                     .chain(self.lowering.key_beyond(&open.owner, property))
                     .collect(),
                 last: keys.map(|key| (key, false)),
+                owner: None,
             };
             // The elements of a list are rows already.
             if open.loading().holds == Holds::Bag {
@@ -761,14 +805,14 @@ impl<'m> Loader<'m> {
         };
         let mut bags = vec![];
         for (n, property) in entity.properties.iter().enumerate() {
-            if n == 1 {
+            self.property(index, (&name, &alias), property, way, out, &mut bags);
+            if n == 0 {
                 self.lowering.kind_column(0, index, entity, out);
             }
-            self.property(index, (&name, &alias), property, way, out, &mut bags);
         }
         for (name, alias, child) in self.lowering.children(index, entity) {
             for property in &child.properties {
-                if entity.property(&property.name).is_none() {
+                if self.lowering.is_declared_in(property, &name, entity) {
                     self.property(index, (&name, &alias), property, way, out, &mut bags);
                 }
             }
@@ -823,10 +867,13 @@ impl<'m> Loader<'m> {
         let has_key = matches!(property.kind, PropertyKind::ToOne { .. });
         let key = self.lowering.key(name, property);
         let is_known = key.as_ref().is_some_and(|key| way.keys.contains(key));
-        if let (true, Some((last, had_key))) = (loading.is_one && is_known, &way.last)
-            && key.as_ref() == Some(last)
-            && has_key != *had_key
-        {
+        let is_back = way.last.as_ref().is_some_and(|(last, had_key)| {
+            let same = key.as_ref() == Some(last) && has_key != *had_key;
+            // Without `mappedBy`, Hibernate takes any that leads to such an entity for it.
+            let target = crate::hibernate::jpql::target(&property.kind);
+            same || has_key && way.owner.is_some() && target == way.owner.as_ref()
+        });
+        if loading.is_one && is_known && is_back {
             // The way back to where this comes from.
             return;
         }
@@ -850,8 +897,13 @@ impl<'m> Loader<'m> {
                 depth,
                 keys,
                 last: Some((key, has_key)),
+                owner: owner_without_name(name, property),
             };
             return self.joined(index, alias, property, loading, &way, out);
+        }
+        if has_key && loading.fetch == Fetch::AtOnce {
+            // Hibernate gives a name to the table that it does not join then.
+            self.lowering.alias(&property.name);
         }
         if has_key && !loading.same_key || matches!(property.kind, PropertyKind::Hole(_)) {
             let alias = self.lowering.reach(alias, property.above);
@@ -897,8 +949,8 @@ impl<'m> Loader<'m> {
             self.lowering.property_columns(&alias, &property.kind, out);
         }
         // A collection can be empty, so nothing in it is there for sure.
-        let is_there =
-            !self.is_collection && self.lowering.levels[0][index].join != Some(JoinKind::Left);
+        let is_there = (!self.is_collection || property.id)
+            && self.lowering.levels[0][index].join != Some(JoinKind::Left);
         let kind = match loading.is_one && loading.required && is_there {
             true => JoinKind::Inner,
             false => JoinKind::Left,

@@ -71,3 +71,58 @@ class BoardUse {
     @Id Long id;
     @ManyToOne Board board;
 }
+
+/** The other side has the same id as this. */
+@Entity
+class Vendor {
+    @Id Long id;
+    String name;
+    @OneToOne(mappedBy = "vendor") VendorInfo info;
+}
+
+@Entity
+class VendorInfo {
+    @Id Long id;
+    String text;
+    @OneToOne(fetch = FetchType.LAZY) @MapsId Vendor vendor;
+    @OneToMany(mappedBy = "info", fetch = FetchType.EAGER) List<VendorPhone> phones = new ArrayList<>();
+}
+
+@Entity
+class VendorPhone {
+    @Id Long id;
+    String number;
+    @ManyToOne(fetch = FetchType.LAZY) VendorInfo info;
+}
+
+/** Has nothing but an id, and those that inherit from it inherit from each other. */
+@Entity
+@Inheritance
+class Vehicle {
+    @Id Long id;
+}
+
+@Entity
+class Truck extends Vehicle {
+    int volume;
+    @ManyToOne Maker maker;
+}
+
+@Entity
+class CoolTruck extends Truck {
+    @ManyToOne Region region;
+}
+
+@Entity
+class VehicleUse {
+    @Id Long id;
+    @ManyToOne Vehicle vehicle;
+}
+
+/** Knows others, who do not know that. */
+@Entity
+class Neighbor {
+    @Id Long id;
+    @ManyToOne Neighbor best;
+    @ManyToMany(fetch = FetchType.EAGER) Set<Neighbor> friends = new HashSet<>();
+}

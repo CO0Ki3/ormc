@@ -404,7 +404,13 @@ impl<'p> Library<'p> for QueryDsl<'p> {
                 "org.hibernate.Session",
                 "org.springframework.data.jpa.domain",
             ];
-            others.iter().any(|o| i.path.starts_with(o)) || q_type.is_some()
+            // `jakarta.persistence.*` has all of them that are in there.
+            let inside = |o: &str| {
+                let rest = o.strip_prefix(&*i.path);
+                i.wildcard && rest.is_some_and(|rest| rest.starts_with('.'))
+            };
+            let is_one = |o: &&str| i.path.starts_with(*o) || inside(o);
+            others.iter().any(is_one) || q_type.is_some()
         })
     }
 
@@ -559,6 +565,14 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         Some(expr(Expr::Path(Box::new(e.clone()), name.into())))
     }
 
+    fn member_at(me: &mut Interpreter<'p, Self>, part: &Part, name: &str, span: Span) -> V<'p> {
+        match part {
+            // `query.resultList` in Kotlin.
+            Part::Typed(_) => me.call_member(Value::Part(part.clone()), name, vec![], span),
+            _ => Self::member(me, part, name),
+        }
+    }
+
     fn member(me: &mut Interpreter<'p, Self>, part: &Part, name: &str) -> V<'p> {
         let same = || Value::Part(part.clone());
         match part {
@@ -577,8 +591,6 @@ impl<'p> Library<'p> for QueryDsl<'p> {
             }
             Part::Expr(e) => expr(Expr::Path(Box::new(e.clone()), name.into())),
             Part::Manager if name == "criteriaBuilder" => Value::Part(Part::Criteria),
-            // `query.resultList` in Kotlin.
-            Part::Typed(_) => me.call_member(same(), name, vec![], Span::NOWHERE),
             _ if name == "value" => me.call_member(same(), "getValue", vec![], Span::NOWHERE),
             _ => symbol(format!("{}.{name}", Self::text(me, part))),
         }
@@ -1023,6 +1035,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             },
             // Most are for the driver or the cache. The timeout of a lock is in the SQL.
             "setHint" => match args.first().map(|(_, v)| self.text(v)) {
+                Some(name) if graph_hint(&name).is_some() => graph_hint(&name).unwrap_or_default(),
                 Some(name) if !name.contains("lock.timeout") && name.starts_with('"') => vec![],
                 Some(name) => vec![ClauseKind::Hole(format!("the hint {name}"))],
                 None => vec![],
@@ -1632,6 +1645,21 @@ fn short(e: &Expr) -> &'static str {
         Expr::Path(..) => "of a path",
         _ => "of an unknown kind",
     }
+}
+
+/// What a hint with an entity graph does to a query. What the graph names is put together in
+/// the code, which is not followed.
+pub fn graph_hint(name: &str) -> Option<Vec<ClauseKind>> {
+    let name = name.to_lowercase().replace('_', "");
+    let only = name.contains("fetchgraph");
+    (only || name.contains("loadgraph")).then(|| {
+        let graph = ClauseKind::Graph {
+            entity: String::new(),
+            paths: vec![],
+            only,
+        };
+        vec![graph, ClauseKind::Hole("the entity graph in a hint".into())]
+    })
 }
 
 /// `select count(...)` for the same rows.
