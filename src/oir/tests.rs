@@ -42,11 +42,15 @@ fn message(text: &str) -> String {
 
 /// All programs that tests or examples have.
 fn programs() -> Vec<(&'static str, Program)> {
-    let folders = [&["model/src", "java/src", "kotlin/src"][..], &["loads/src"]];
+    let folders = [
+        &["model/src", "java/src", "kotlin/src"][..],
+        &["loads/src"],
+        &["saves/src"],
+    ];
     let folders = folders.map(|all| all.iter().map(|f| format!("tests/hibernate/{f}")).collect());
     let others = ["tests/gorm/shop", "tests/drizzle", "examples"].map(|f| vec![f.to_string()]);
     let all: Vec<Vec<String>> = folders.into_iter().chain(others).collect();
-    let names = ["hibernate", "loads", "gorm", "drizzle", "examples"];
+    let names = ["hibernate", "loads", "saves", "gorm", "drizzle", "examples"];
     let read = |paths: Vec<String>| crate::read(&paths).unwrap();
     let mut all: Vec<_> = names.into_iter().zip(all.into_iter().map(read)).collect();
     all.push(("sqlalchemy", crate::sqlalchemy::tests::shop()));

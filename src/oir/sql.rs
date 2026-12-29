@@ -228,7 +228,7 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
         });
         let notes = variant.notes.into_iter().map(|n| (Guard::ALWAYS, n));
         let text = Text {
-            dialect: Some(dialect).filter(|_| call.as_deref() != Some(NOTE)),
+            dialect: (call.as_deref() != Some(NOTE)).then_some(dialect),
             order,
             is_partial,
             call: call.clone(),
