@@ -54,6 +54,11 @@ pub enum TypeKind {
     Enum,
     /// One instance that goes by the name of the type.
     Object,
+    /// Made from the only one of its `supers`, with the same fields and none of its
+    /// functions.
+    Derived,
+    /// Another name for the only one of its `supers`.
+    Alias,
 }
 
 #[derive(Debug)]

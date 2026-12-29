@@ -1,5 +1,6 @@
 //! Turns source files into the program IR.
 
+mod go;
 mod java;
 mod kotlin;
 
@@ -12,6 +13,8 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
         (tree_sitter_java::LANGUAGE.into(), java::file)
     } else if path.ends_with(".kt") {
         (tree_sitter_kotlin_ng::LANGUAGE.into(), kotlin::file)
+    } else if path.ends_with(".go") {
+        (tree_sitter_go::LANGUAGE.into(), go::file)
     } else {
         return None;
     };
@@ -19,7 +22,12 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
     parser
         .set_language(&language)
         .expect("the grammar fits the library");
-    let tree = parser.parse(text, None).expect("no limit was set");
+    // Same places, without what the grammar does not know yet.
+    let known = match path.ends_with(".go") {
+        true => go::known(text),
+        false => text.into(),
+    };
+    let tree = parser.parse(&*known, None).expect("no limit was set");
     let source = Source { path, text, id };
     let mut file = read(&source, tree.root_node());
     source.errors(tree.root_node(), &mut file.errors);
