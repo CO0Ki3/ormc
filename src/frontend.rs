@@ -128,34 +128,80 @@ fn number(text: &str) -> Literal {
     Literal::Number(text.trim_end_matches(suffixes).into())
 }
 
+/// Replaces the escape sequences in the text of a literal.
 fn unescape(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next();
-    match chars.next() {
-        Some('n') => "\n".into(),
-        Some('t') => "\t".into(),
-        Some('r') => "\r".into(),
-        Some('b') => "\u{8}".into(),
-        Some('f') => "\u{c}".into(),
-        Some('s') => " ".into(),
-        Some('\n') => String::new(),
-        Some('u') => {
-            let digits = chars.as_str().trim_start_matches('u');
-            u32::from_str_radix(digits, 16)
-                .ok()
-                .and_then(char::from_u32)
-                .map_or_else(|| text.into(), String::from)
-        }
-        Some(c @ '0'..='7') => {
-            let digits = format!("{c}{}", chars.as_str());
-            u32::from_str_radix(&digits, 8)
-                .ok()
-                .and_then(char::from_u32)
-                .map_or_else(|| text.into(), String::from)
-        }
-        Some(c) => c.into(),
-        None => String::new(),
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let Some(c) = rest.chars().next() else {
+            break;
+        };
+        let mut length = c.len_utf8();
+        let code = match c {
+            'n' => 10,
+            't' => 9,
+            'r' => 13,
+            'b' => 8,
+            'f' => 12,
+            's' => 32,
+            // Continues the line.
+            '\n' => {
+                rest = &rest[length..];
+                continue;
+            }
+            'u' => {
+                let start = rest.len() - rest.trim_start_matches('u').len();
+                length = start + 4;
+                let digits = rest.get(start..length).unwrap_or("");
+                u32::from_str_radix(digits, 16).unwrap_or(0xfffd)
+            }
+            '0'..='7' => {
+                let most = if c <= '3' { 3 } else { 2 };
+                let octal = |c: &char| ('0'..='7').contains(c);
+                length = rest.chars().take(most).take_while(octal).count();
+                u32::from_str_radix(&rest[..length], 8).unwrap_or(0xfffd)
+            }
+            c => c as u32,
+        };
+        // Half of a surrogate pair says nothing alone.
+        out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+        rest = rest.get(length..).unwrap_or("");
     }
+    out + rest
+}
+
+/// `'x'` without its quotes.
+fn character(text: &str) -> ExprKind {
+    let inner = text.strip_prefix('\'').and_then(|t| t.strip_suffix('\''));
+    ExprKind::Literal(Literal::Text(unescape(inner.unwrap_or(text))))
+}
+
+/// Whether reading it twice is the same as reading it once.
+fn repeatable(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Name(_) | ExprKind::This(_) | ExprKind::Literal(_) => true,
+        ExprKind::Member { object, .. } => repeatable(object),
+        _ => false,
+    }
+}
+
+/// The value under a name that no source can contain, unless it is as good as one.
+fn once(value: Expr, out: &mut Vec<Stmt>) -> Expr {
+    if repeatable(&value) {
+        return value;
+    }
+    let span = value.span;
+    let name = format!("(value {})", span.line);
+    let kind = StmtKind::Let {
+        name: name.clone(),
+        ty: None,
+        init: Some(value),
+    };
+    out.push(Stmt { kind, span });
+    let kind = ExprKind::Name(name);
+    Expr { kind, span }
 }
 
 /// Reads a type from its text, which looks almost the same in Java and Kotlin.

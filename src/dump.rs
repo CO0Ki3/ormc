@@ -41,7 +41,11 @@ fn members(
 ) -> fmt::Result {
     let pad = "  ".repeat(depth);
     for field in fields {
-        write!(f, "{pad}{}: field {}", field.span.line, field.name)?;
+        write!(f, "{pad}{}: field ", field.span.line)?;
+        if let Some(receiver) = &field.receiver {
+            write!(f, "{receiver}.")?;
+        }
+        write!(f, "{}", field.name)?;
         if let Some(ty) = &field.ty {
             write!(f, ": {ty}")?;
         }
@@ -50,6 +54,9 @@ fn members(
         }
         if let Some(getter) = &field.getter {
             write!(f, " get {}", block(getter))?;
+        }
+        if let Some(setter) = &field.setter {
+            write!(f, " set {}", block(setter))?;
         }
         writeln!(f)?;
     }
@@ -66,9 +73,29 @@ fn type_decl(f: &mut Formatter, decl: &TypeDecl, depth: usize) -> fmt::Result {
     if !decl.supers.is_empty() {
         write!(f, " : {}", list(&decl.supers))?;
     }
+    if !decl.super_args.is_empty() {
+        write!(f, " super({})", list(&decl.super_args))?;
+    }
     writeln!(f)?;
-    if !decl.constants.is_empty() {
-        writeln!(f, "{pad}  constants {}", decl.constants.join(", "))?;
+    if !decl.init.is_empty() {
+        writeln!(f, "{pad}  init {}", block(&decl.init))?;
+    }
+    for constant in &decl.constants {
+        write!(
+            f,
+            "{pad}  {}: constant {}",
+            constant.span.line, constant.name
+        )?;
+        if !constant.args.is_empty() {
+            write!(f, "({})", list(&constant.args))?;
+        }
+        writeln!(f)?;
+        members(f, &constant.fields, &constant.functions, depth + 2)?;
+    }
+    for constructor in &decl.constructors {
+        if constructor.body.is_some() {
+            writeln!(f, "{pad}  {}: {constructor}", constructor.span.line)?;
+        }
     }
     members(f, &decl.fields, &decl.functions, depth + 1)?;
     decl.types
@@ -136,14 +163,24 @@ impl Display for Stmt {
                     false => write!(f, " else {}", block(otherwise)),
                 }
             }
-            StmtKind::Loop { each, body } => match each {
-                Some((name, values)) => write!(f, "for {name} in {values} {}", block(body)),
-                None => write!(f, "loop {}", block(body)),
-            },
+            StmtKind::Each { name, values, body } => {
+                write!(f, "for {name} in {values} {}", block(body))
+            }
+            StmtKind::While {
+                test,
+                body,
+                at_least_once,
+            } => {
+                let test = test.as_ref().map_or("true".into(), Expr::to_string);
+                match at_least_once {
+                    true => write!(f, "do {} while {test}", block(body)),
+                    false => write!(f, "while {test} {}", block(body)),
+                }
+            }
             StmtKind::Return { value, from } => {
                 match from {
                     Exit::Function => write!(f, "return")?,
-                    Exit::Lambda => write!(f, "return@")?,
+                    Exit::Block => write!(f, "yield")?,
                     Exit::Label(label) => write!(f, "return@{label}")?,
                 }
                 match value {
@@ -166,7 +203,8 @@ impl Display for Stmt {
                     false => write!(f, " finally {}", block(finally)),
                 }
             }
-            StmtKind::Jump => write!(f, "jump"),
+            StmtKind::Break(label) => write!(f, "break{}", at(label)),
+            StmtKind::Continue(label) => write!(f, "continue{}", at(label)),
             StmtKind::Unknown(what) => write!(f, "<unknown: {what}>"),
         }
     }
@@ -185,8 +223,8 @@ impl Display for Expr {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match &self.kind {
             ExprKind::Name(name) => write!(f, "{name}"),
-            ExprKind::This => write!(f, "this"),
-            ExprKind::Super => write!(f, "super"),
+            ExprKind::This(label) => write!(f, "this{}", at(label)),
+            ExprKind::Super(label) => write!(f, "super{}", at(label)),
             ExprKind::Literal(literal) => match literal {
                 Literal::Null => write!(f, "null"),
                 Literal::Bool(b) => write!(f, "{b}"),
@@ -221,9 +259,18 @@ impl Display for Expr {
                 otherwise,
             } => write!(f, "({cond} ? {then} : {otherwise})"),
             ExprKind::Block(stmts) => write!(f, "{}", block(stmts)),
-            ExprKind::Lambda { params, body } => {
-                let params = params.as_ref().map_or("it".into(), |p| p.join(", "));
-                write!(f, "|{params}| {}", block(body))
+            ExprKind::Lambda(lambda) => {
+                if let Some(label) = &lambda.label {
+                    write!(f, "{label}@")?;
+                }
+                if lambda.is_function {
+                    write!(f, "fn ")?;
+                }
+                if let Some(receiver) = &lambda.receiver {
+                    write!(f, "{receiver}.")?;
+                }
+                let params = lambda.params.as_ref().map_or("it".into(), |p| p.join(", "));
+                write!(f, "|{params}| {}", block(&lambda.body))
             }
             ExprKind::MethodRef { object, name } => match object {
                 Some(object) => write!(f, "{object}::{name}"),
@@ -231,13 +278,22 @@ impl Display for Expr {
             },
             ExprKind::Template(parts) => write!(f, "text({})", list(parts)),
             ExprKind::Array(items) => write!(f, "[{}]", list(items)),
-            ExprKind::Cast { value, ty } => write!(f, "({value} as {ty})"),
-            ExprKind::IsType { value, ty } => write!(f, "({value} is {ty})"),
+            ExprKind::Cast { value, ty, safe } => {
+                write!(f, "({value} as{} {ty})", if *safe { "?" } else { "" })
+            }
+            ExprKind::IsType { value, ty, name } => match name {
+                Some(name) => write!(f, "({value} is {ty} {name})"),
+                None => write!(f, "({value} is {ty})"),
+            },
             ExprKind::TypeLiteral(ty) => write!(f, "type {ty}"),
             ExprKind::Diverge(stmt) => write!(f, "{stmt}"),
             ExprKind::Unknown(what) => write!(f, "<unknown: {what}>"),
         }
     }
+}
+
+fn at(label: &Option<String>) -> String {
+    label.as_ref().map_or(String::new(), |l| format!("@{l}"))
 }
 
 fn dot(safe: bool) -> &'static str {
@@ -262,5 +318,6 @@ fn sign(op: BinaryOp) -> &'static str {
         BinaryOp::In => "in",
         BinaryOp::NotIn => "not in",
         BinaryOp::Range => "..",
+        BinaryOp::RangeUntil => "..<",
     }
 }

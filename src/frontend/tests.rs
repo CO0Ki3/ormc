@@ -91,7 +91,7 @@ fn java_switch() {
 
 #[test]
 fn return_knows_what_it_leaves() {
-    assert_eq!(java("f(x -> { return 1; });"), "{ f(|x| { return@ 1 }) }");
+    assert_eq!(java("f(x -> { return 1; });"), "{ f(fn |x| { return 1 }) }");
     assert_eq!(kotlin("x.let { return 1 }"), "{ x.let(|it| { return 1 }) }");
     assert_eq!(
         kotlin("x.let { return@let 1 }"),
@@ -99,9 +99,12 @@ fn return_knows_what_it_leaves() {
     );
     assert_eq!(
         kotlin("val g = fun(a: Int): Int { return a }"),
-        "{ let g = |a| { return@ a } }"
+        "{ let g = fn |a| { return a } }"
     );
-    assert_eq!(kotlin("fun g(a: Int) = a"), "{ let g = |a| { return@ a } }");
+    assert_eq!(
+        kotlin("fun g(a: Int) = a"),
+        "{ let g = fn |a| { return a } }"
+    );
     assert_eq!(
         kotlin("val a = b ?: return null"),
         "{ let a = (b ?? return null) }"
@@ -183,7 +186,7 @@ fn declarations() {
     assert_eq!(a.annotations[1].args[0].name.as_deref(), Some("name"));
     assert!(!a.fields[0].is_static && a.fields[1].is_static);
     assert_eq!(a.fields[0].annotations[0].name, "Id");
-    assert_eq!(a.types[0].constants, ["ONE", "TWO"]);
+    assert_eq!(names(&a.types[0]), ["ONE", "TWO"]);
     assert_eq!(a.types[0].functions[0].name, "f");
     assert_eq!(a.types[1].fields[0].annotations[0].name, "Column");
     assert!(a.types[1].constructors[0].params[1].vararg);
@@ -214,7 +217,8 @@ fn kotlin_declarations() {
     assert_eq!(a.fields[3].init.as_ref().unwrap().to_string(), "{ 1 }");
     assert_eq!(a.types[0].name, "Companion");
     assert!(a.types[0].fields[0].is_static);
-    assert_eq!(file.types[1].constants, ["ONE", "TWO"]);
+    assert_eq!(names(&file.types[1]), ["ONE", "TWO"]);
+    assert_eq!(file.types[1].constants[1].args[0].to_string(), "2");
     let ext = &file.functions[0];
     assert_eq!(ext.receiver.as_ref().unwrap().to_string(), "String?");
     assert_eq!(ext.returns.as_ref().unwrap().to_string(), "X?");
@@ -235,4 +239,213 @@ fn types() {
     ] {
         assert_eq!(type_ref(text).to_string(), want);
     }
+}
+
+fn names(decl: &TypeDecl) -> Vec<&str> {
+    decl.constants.iter().map(|c| &*c.name).collect()
+}
+
+fn whole(path: &str, text: &str) -> String {
+    let file = parse(path, text, FileId(0)).unwrap();
+    assert_eq!(file.errors, [], "{text}");
+    file.to_string()
+}
+
+#[test]
+fn kotlin_generic_calls() {
+    for (code, want) in [
+        ("x = JPAQuery<Order>(em)", "x = JPAQuery(em)"),
+        ("x = a.b<C>(d)", "x = a.b(d)"),
+        ("x = a.b<C> { d }", "x = a.b(|it| { d })"),
+        ("x = f(a.b<C>(\"x\"))", "x = f(a.b(\"x\"))"),
+        (
+            "x = JPAQuery<Order>(em).from(o)",
+            "x = JPAQuery(em).from(o)",
+        ),
+        ("x = a + b.c<D>(e)", "x = (a + b.c(e))"),
+        ("x = a + b.c<D> { e }", "x = (a + b.c(|it| { e }))"),
+        ("x = a ?: b.c<D>(e, f)", "x = (a ?? b.c(e, f))"),
+        ("x = a ?: b.c<D>(e, f).g()", "x = (a ?? b.c(e, f).g())"),
+        ("x = (a + b).c()", "x = (a + b).c()"),
+        ("x = a < b", "x = (a < b)"),
+    ] {
+        assert_eq!(kotlin(code), format!("{{ {want} }}"), "{code}");
+    }
+}
+
+#[test]
+fn kotlin_operators() {
+    for (code, want) in [
+        ("x = y as? Z ?: return", "x = ((y as? Z) ?? return)"),
+        ("x = a in 1..<9", "x = (a in (1 ..< 9))"),
+        ("x = a in 1..9", "x = (a in (1 .. 9))"),
+        ("this@Repo.x(this)", "this@Repo.x(this)"),
+        ("super<I>.y()", "super@I.y()"),
+        (
+            "a.forEach outer@{ return@outer }",
+            "a.forEach(outer@|it| { return@outer })",
+        ),
+        ("fun Q.act(n: Int) = n", "let act = fn Q.|n| { return n }"),
+        ("x = '\\''", "x = \"'\""),
+        ("x = \"$${p}\"", "x = text(\"$\", p)"),
+        ("x = \"$$p\"", "x = text(\"$\", p)"),
+        ("x = \"a\\u0041b \\$n\"", "x = \"aAb $n\""),
+        ("x = \"\"\"a\\n$p\"\"\"", "x = text(\"a\\\\n\", p)"),
+    ] {
+        assert_eq!(kotlin(code), format!("{{ {want} }}"), "{code}");
+    }
+}
+
+#[test]
+fn a_value_is_read_once() {
+    assert_eq!(
+        kotlin("val (a, b) = r.next()"),
+        "{ let (value 2) = r.next(); let a = (value 2).component1(); let b = (value 2).component2() }"
+    );
+    assert_eq!(
+        kotlin("when (r.find()) { A -> f()\n B -> g() }"),
+        "{ let (value 2) = r.find(); if ((value 2) == A) { f() } else { if ((value 2) == B) { g() } } }"
+    );
+    assert_eq!(
+        java("switch (r.find()) { case A -> f(); case B -> g(); }"),
+        "{ let (value 1) = r.find(); if ((value 1) == A) { f() } else { if ((value 1) == B) { g() } } }"
+    );
+}
+
+#[test]
+fn loops() {
+    assert_eq!(kotlin("while (a) b()"), "{ while a { b() } }");
+    assert_eq!(kotlin("do { b() } while (a)"), "{ do { b() } while a }");
+    assert_eq!(
+        kotlin("outer@ for (a in b) { if (c) continue@outer\n if (d) break }"),
+        "{ for a in b { if c { continue@outer }; if d { break } } }"
+    );
+    assert_eq!(
+        java("for (int i = 0, j = 9; i < j; i++, j--) f();"),
+        "{ let i = 0; let j = 9; while (i < j) { f(); i = (i + 1); j = (j - 1) } }"
+    );
+    assert_eq!(
+        java("while ((s = r()) != null) f(s);"),
+        "{ while ({ s = r(); s } != null) { f(s) } }"
+    );
+    assert_eq!(java("do { f(); } while (a);"), "{ do { f() } while a }");
+}
+
+#[test]
+fn java_switch_exits() {
+    for (code, want) in [
+        (
+            "x = switch (o) { case Order p when p.a > 1 -> 1; default -> 2; };",
+            "x = { if ((o is Order p) && (p.a > 1)) { 1 } else { 2 } }",
+        ),
+        (
+            "switch (x) { case A -> a(); case null, default -> b(); }",
+            "if (x == A) { a() } else { b() }",
+        ),
+        (
+            "for (A a : b) { switch (x) { case A: continue; default: h(); } q(); }",
+            "for a in b { if (x == A) { continue } else { h() }; q() }",
+        ),
+        (
+            "x = switch (y) { case A: f(); case B: g(); yield 1; default: yield 0; };",
+            "x = { if (y == A) { <unknown: switch fall-through> } else { if (y == B) { g(); 1 } else { 0 } } }",
+        ),
+        (
+            "x = switch (y) { case A -> { if (z) yield 1; yield 2; } default -> 3; };",
+            "x = { if (y == A) { if z { yield 1 }; 2 } else { 3 } }",
+        ),
+        (
+            "switch (x) { case A: if (z) break; f(); break; default: g(); }",
+            "if (x == A) { <unknown: break inside of a case> } else { g() }",
+        ),
+    ] {
+        assert_eq!(java(code), format!("{{ {want} }}"), "{code}");
+    }
+}
+
+#[test]
+fn java_expressions() {
+    for (code, want) in [
+        (
+            "x = o instanceof Order p && p.f();",
+            "x = ((o is Order p) && p.f())",
+        ),
+        (
+            "x = o instanceof P(int a, var b);",
+            "x = <unknown: record pattern>",
+        ),
+        ("Repo.super.f();", "super@Repo.f()"),
+        ("super.f();", "super.f()"),
+        ("x = Outer.this.y;", "x = this@Outer.y"),
+        ("x = '\\'';", "x = \"'\""),
+        ("f(y -> y.a());", "f(fn |y| { return y.a() })"),
+        (
+            "x = \"\"\"\n      select o \\\n      from O\n      \"\"\";",
+            "x = \"select o from O\\n\"",
+        ),
+        ("x = \"\";", "x = \"\""),
+    ] {
+        assert_eq!(java(code), format!("{{ {want} }}"), "{code}");
+    }
+}
+
+#[test]
+fn nothing_of_a_type_disappears() {
+    assert_eq!(
+        whole(
+            "a.kt",
+            "class R(em: E) : Base<O>({ q -> q.from(o) }, 10), I by d {
+                init { b.and(c) }
+                constructor(a: A) : this(foo(a)) { z() }
+                var p: Int = 1
+                    set(v) { field = v }
+            }
+            val Q.active: B get() = this.x"
+        ),
+        "file a.kt
+  7: field Q.active: B get { return this.x }
+  1: class R : Base<O>, I super(|q| { q.from(o) }, 10)
+    init { b.and(c) }
+    3: fn constructor(a) { this(foo(a)); z() }
+    4: field p: Int = 1 set { field = v }
+"
+        .replace("constructor(a)", "(a)")
+    );
+    assert_eq!(
+        whole(
+            "a.kt",
+            "enum class S(val p: Int) {
+                A({ o.id }) {
+                    override fun f() = 1
+                },
+                B(2)
+            }"
+        ),
+        "file a.kt
+  1: enum S
+    2: constant A(|it| { o.id })
+      3: fn f() { return 1 }
+    5: constant B(2)
+    1: field p: Int
+"
+    );
+    assert_eq!(
+        whole(
+            "A.java",
+            "class A { { f(); } static { g(); } A(int x) { super(x); h(); } }
+            enum S { A(\"a\") { P p() { return q; } }; }
+            record R(int a) { R { check(a); } }"
+        ),
+        "file A.java
+  1: class A
+    init { f(); g() }
+    1: fn A(x) { super(x); h() }
+  2: enum S
+    2: constant A(\"a\")
+      2: fn p() { return q }
+  3: class R
+    3: fn R(a) { check(a) }
+    3: field a: int
+"
+    );
 }

@@ -55,17 +55,10 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
         .map(|n| type_params(s, n))
         .unwrap_or_default();
     let mut decl = TypeDecl {
-        name: field_text(s, node, "name"),
-        kind,
         annotations: annotations(s, node),
         supers,
         type_params,
-        fields: vec![],
-        functions: vec![],
-        constructors: vec![],
-        constants: vec![],
-        types: vec![],
-        span: s.span(node),
+        ..empty(s, node, kind)
     };
     if let Some(list) = node.child_by_field_name("parameters") {
         let params = params(s, list);
@@ -75,6 +68,8 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
                 ty: param.ty.clone(),
                 init: None,
                 getter: None,
+                setter: None,
+                receiver: None,
                 annotations: annotations(s, part),
                 is_static: false,
                 span: s.span(part),
@@ -96,6 +91,24 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
     Some(decl)
 }
 
+fn empty(s: &Source, node: Node, kind: TypeKind) -> TypeDecl {
+    TypeDecl {
+        name: field_text(s, node, "name"),
+        kind,
+        annotations: vec![],
+        supers: vec![],
+        super_args: vec![],
+        type_params: vec![],
+        fields: vec![],
+        functions: vec![],
+        constructors: vec![],
+        init: vec![],
+        constants: vec![],
+        types: vec![],
+        span: s.span(node),
+    }
+}
+
 fn members(s: &Source, body: Node, kind: TypeKind, decl: &mut TypeDecl) {
     for node in children(body) {
         match node.kind() {
@@ -107,6 +120,8 @@ fn members(s: &Source, body: Node, kind: TypeKind, decl: &mut TypeDecl) {
                         ty,
                         init,
                         getter: None,
+                        setter: None,
+                        receiver: None,
                         annotations: annotations(s, node),
                         is_static,
                         span: s.span(at),
@@ -115,7 +130,31 @@ fn members(s: &Source, body: Node, kind: TypeKind, decl: &mut TypeDecl) {
             }
             "method_declaration" => decl.functions.push(function(s, node)),
             "constructor_declaration" => decl.constructors.push(function(s, node)),
-            "enum_constant" => decl.constants.push(field_text(s, node, "name")),
+            // Only checks or changes what the primary constructor got.
+            "compact_constructor_declaration" => {
+                let body = node.child_by_field_name("body");
+                if let Some(primary) = decl.constructors.first_mut() {
+                    primary.body = body.map(|n| Body { s }.block(n));
+                }
+            }
+            "block" => decl.init.extend(Body { s }.block(node)),
+            "static_initializer" => {
+                let blocks = children(node).into_iter();
+                decl.init.extend(blocks.flat_map(|n| Body { s }.block(n)));
+            }
+            "enum_constant" => {
+                let mut own = empty(s, node, TypeKind::Class);
+                if let Some(body) = node.child_by_field_name("body") {
+                    members(s, body, TypeKind::Class, &mut own);
+                }
+                decl.constants.push(Constant {
+                    name: own.name,
+                    args: Body { s }.args(node),
+                    fields: own.fields,
+                    functions: own.functions,
+                    span: own.span,
+                });
+            }
             "enum_body_declarations" => members(s, node, kind, decl),
             _ => decl.types.extend(type_decl(s, node)),
         }
@@ -135,7 +174,7 @@ fn function(s: &Source, node: Node) -> Function {
             .map(|n| type_ref(s.text(n))),
         body: node
             .child_by_field_name("body")
-            .map(|n| Body { s, lambda: false }.block(n)),
+            .map(|n| Body { s }.block(n)),
         annotations: annotations(s, node),
         span: s.span(node.child_by_field_name("name").unwrap_or(node)),
     }
@@ -195,7 +234,7 @@ fn declarators<'t>(s: &Source, node: Node<'t>) -> Vec<Declarator<'t>> {
         .into_iter()
         .filter(|n| n.kind() == "variable_declarator")
         .map(|n| {
-            let body = Body { s, lambda: false };
+            let body = Body { s };
             let init = n.child_by_field_name("value").map(|v| body.expr(v));
             (field_text(s, n, "name"), ty.clone(), init, n)
         })
@@ -229,7 +268,7 @@ fn annotation(s: &Source, node: Node) -> Annotation {
                 };
                 Arg {
                     name,
-                    value: Body { s, lambda: false }.expr(value),
+                    value: Body { s }.expr(value),
                     spread: false,
                 }
             })
@@ -241,8 +280,6 @@ fn annotation(s: &Source, node: Node) -> Annotation {
 #[derive(Clone, Copy)]
 struct Body<'a> {
     s: &'a Source<'a>,
-    /// Inside of a lambda, where `return` leaves only the lambda.
-    lambda: bool,
 }
 
 impl Body<'_> {
@@ -283,16 +320,7 @@ impl Body<'_> {
             "local_variable_declaration" => {
                 return declarators(s, node)
                     .into_iter()
-                    .zip(
-                        children(node)
-                            .into_iter()
-                            .filter(|n| n.kind() == "variable_declarator"),
-                    )
-                    .map(|((name, ty, _, at), n)| {
-                        // Read again, since a lambda may surround it.
-                        let init = n.child_by_field_name("value").map(|v| self.expr(v));
-                        s.stmt(at, StmtKind::Let { name, ty, init })
-                    })
+                    .map(|(name, ty, init, at)| s.stmt(at, StmtKind::Let { name, ty, init }))
                     .collect();
             }
             "expression_statement" => match children(node).first() {
@@ -304,31 +332,37 @@ impl Body<'_> {
                 then: self.field_block(node, "consequence"),
                 otherwise: self.field_block(node, "alternative"),
             },
-            "enhanced_for_statement" => StmtKind::Loop {
-                each: Some((field_text(s, node, "name"), self.field(node, "value"))),
+            "enhanced_for_statement" => StmtKind::Each {
+                name: field_text(s, node, "name"),
+                values: self.field(node, "value"),
                 body: self.field_block(node, "body"),
             },
             "for_statement" => {
-                let init = node.child_by_field_name("init");
-                let mut out = init.map(|n| self.stmt(n)).unwrap_or_default();
+                let parts = |field| {
+                    let mut walk = node.walk();
+                    let parts = node.children_by_field_name(field, &mut walk);
+                    parts.filter(Node::is_named).collect::<Vec<_>>()
+                };
+                let mut out = self.stmts(parts("init"));
                 let mut body = self.field_block(node, "body");
-                if let Some(update) = node.child_by_field_name("update") {
-                    body.extend(self.expr_stmt(update));
-                }
-                out.push(s.stmt(node, StmtKind::Loop { each: None, body }));
+                body.extend(parts("update").into_iter().flat_map(|n| self.expr_stmt(n)));
+                let test = node.child_by_field_name("condition").map(|n| self.expr(n));
+                let kind = StmtKind::While {
+                    test,
+                    body,
+                    at_least_once: false,
+                };
+                out.push(s.stmt(node, kind));
                 return out;
             }
-            "while_statement" | "do_statement" => StmtKind::Loop {
-                each: None,
+            "while_statement" | "do_statement" => StmtKind::While {
+                test: Some(self.field(node, "condition")),
                 body: self.field_block(node, "body"),
+                at_least_once: node.kind() == "do_statement",
             },
             "return_statement" => StmtKind::Return {
                 value: self.first(node),
-                from: if self.lambda {
-                    Exit::Lambda
-                } else {
-                    Exit::Function
-                },
+                from: Exit::Function,
             },
             "throw_statement" => match self.first(node) {
                 Some(value) => StmtKind::Throw(value),
@@ -373,12 +407,22 @@ impl Body<'_> {
                     .unwrap_or_default();
             }
             "switch_expression" => return self.switch(node, false),
-            // The value of the switch expression around it.
-            "yield_statement" => match self.first(node) {
-                Some(value) => StmtKind::Expr(value),
-                None => StmtKind::Unknown(s.unknown(node)),
+            "yield_statement" => StmtKind::Return {
+                value: self.first(node),
+                from: Exit::Block,
             },
-            "break_statement" | "continue_statement" => StmtKind::Jump,
+            "break_statement" => StmtKind::Break(label(s, node)),
+            "continue_statement" => StmtKind::Continue(label(s, node)),
+            // `super(...)` or `this(...)`
+            "explicit_constructor_invocation" => StmtKind::Expr(s.expr(
+                node,
+                ExprKind::Call {
+                    object: None,
+                    name: field_text(s, node, "constructor"),
+                    args: self.args(node),
+                    safe: false,
+                },
+            )),
             "assert_statement" | ";" => return vec![],
             // The parts of a `for` header.
             _ if node.is_named() && !node.is_error() && self.is_expr(node) => {
@@ -440,7 +484,8 @@ impl Body<'_> {
     /// As nested `if`s. A body that falls through to the next one is unknown.
     fn switch(&self, node: Node, value: bool) -> Vec<Stmt> {
         let s = self.s;
-        let subject = self.field(node, "condition");
+        let mut out = vec![];
+        let subject = once(self.field(node, "condition"), &mut out);
         let Some(block) = node.child_by_field_name("body") else {
             return vec![s.stmt(node, StmtKind::Unknown(s.unknown(node)))];
         };
@@ -455,25 +500,49 @@ impl Body<'_> {
                 .partition(|n| n.kind() == "switch_label");
             for label in labels {
                 default |= has_token(label, "default");
+                let mut tests = vec![];
                 for test in children(label) {
-                    waiting.push(self.switch_test(&subject, test));
+                    if test.kind() == "guard" {
+                        // It belongs to the pattern before it.
+                        let pattern: Option<Expr> = tests.pop();
+                        let guard = self.field_or_first(test);
+                        tests.push(match pattern {
+                            Some(p) => s.expr(test, binary(BinaryOp::And, p, guard)),
+                            None => guard,
+                        });
+                    } else if s.text(test) == "default" {
+                        // `case null, default`
+                        default = true;
+                    } else {
+                        tests.push(self.switch_test(&subject, test));
+                    }
                 }
+                waiting.extend(tests);
             }
             let rule = group.kind() == "switch_rule";
             if body.is_empty() && !rule {
                 continue;
             }
             let mut stmts = self.stmts(body);
-            if !rule {
-                let ends = matches!(
-                    stmts.last().map(|s| &s.kind),
-                    Some(StmtKind::Jump | StmtKind::Return { .. } | StmtKind::Throw(_))
-                ) || value && !stmts.is_empty();
-                if matches!(stmts.last().map(|s| &s.kind), Some(StmtKind::Jump)) {
-                    stmts.pop();
-                } else if !ends && i + 1 < groups.len() {
-                    stmts = vec![s.stmt(*group, StmtKind::Unknown("switch fall-through".into()))];
-                }
+            let last = stmts.last().map(|s| &s.kind);
+            if matches!(last, Some(StmtKind::Break(None))) {
+                stmts.pop();
+            } else if value
+                && let Some(StmtKind::Return {
+                    value: Some(value),
+                    from: Exit::Block,
+                }) = last
+            {
+                let kind = StmtKind::Expr(value.clone());
+                let span = stmts.pop().map_or(s.span(node), |s| s.span);
+                stmts.push(Stmt { kind, span });
+            } else if !rule && !leaves(last) && i + 1 < groups.len() {
+                let kind = StmtKind::Unknown("switch fall-through".into());
+                stmts = vec![s.stmt(*group, kind)];
+            }
+            if breaks(&stmts) {
+                let kind = StmtKind::Unknown("break inside of a case".into());
+                stmts = vec![s.stmt(*group, kind)];
             }
             let tests = std::mem::take(&mut waiting);
             arms.push(((!default).then_some(tests), stmts, *group));
@@ -494,28 +563,47 @@ impl Body<'_> {
             };
             rest = vec![s.stmt(at, kind)];
         }
-        rest
+        out.extend(rest);
+        out
+    }
+
+    fn field_or_first(&self, node: Node) -> Expr {
+        self.first(node)
+            .unwrap_or_else(|| self.s.expr(node, ExprKind::Unknown(self.s.unknown(node))))
     }
 
     fn switch_test(&self, subject: &Expr, test: Node) -> Expr {
         let s = self.s;
         match test.kind() {
-            "pattern" | "guard" => {
-                let ty = children(test)
-                    .first()
-                    .filter(|n| n.kind() == "type_pattern")
-                    .and_then(|n| children(*n).first().copied());
-                let kind = match ty {
-                    Some(ty) => ExprKind::IsType {
+            "pattern" => {
+                let parts = children(test).first().copied();
+                let parts = parts.filter(|n| n.kind() == "type_pattern").map(children);
+                let kind = match parts.as_deref() {
+                    Some([.., ty, name]) => ExprKind::IsType {
                         value: Box::new(subject.clone()),
-                        ty: type_ref(s.text(ty)),
+                        ty: type_ref(s.text(*ty)),
+                        name: Some(s.text(*name).into()),
                     },
-                    None => ExprKind::Unknown(s.unknown(test)),
+                    _ => ExprKind::Unknown("record pattern".into()),
                 };
                 s.expr(test, kind)
             }
             _ => s.expr(test, binary(BinaryOp::Eq, subject.clone(), self.expr(test))),
         }
+    }
+
+    /// What stands before the last dot.
+    fn object(&self, node: Node) -> Option<Expr> {
+        let object = node.child_by_field_name("object");
+        let is_super = |n: &Node| n.kind() == "super";
+        if object.is_none_or(|n| !is_super(&n))
+            && let Some(at) = all_children(node).into_iter().find(is_super)
+        {
+            // `Repository.super.find()`
+            let of = object.map(|n| self.s.text(n).into());
+            return Some(self.s.expr(at, ExprKind::Super(of)));
+        }
+        object.map(|n| self.expr(n))
     }
 
     fn args(&self, node: Node) -> Vec<Arg> {
@@ -536,21 +624,13 @@ impl Body<'_> {
         let boxed = |field: &str| Box::new(self.field(node, field));
         let kind = match node.kind() {
             "identifier" => ExprKind::Name(s.text(node).into()),
-            "this" => ExprKind::This,
-            "super" => ExprKind::Super,
+            "this" => ExprKind::This(None),
+            "super" => ExprKind::Super(None),
             "null_literal" => ExprKind::Literal(Literal::Null),
             "true" => ExprKind::Literal(Literal::Bool(true)),
             "false" => ExprKind::Literal(Literal::Bool(false)),
             "string_literal" => string(s, node),
-            "character_literal" => {
-                let text = s.text(node).trim_matches('\'');
-                let text = if text.starts_with('\\') {
-                    unescape(text)
-                } else {
-                    text.into()
-                };
-                ExprKind::Literal(Literal::Text(text))
-            }
+            "character_literal" => character(s.text(node)),
             k if k.ends_with("integer_literal") || k.ends_with("floating_point_literal") => {
                 ExprKind::Literal(number(s.text(node)))
             }
@@ -558,20 +638,22 @@ impl Body<'_> {
                 Some(inner) => return inner,
                 None => ExprKind::Unknown(s.unknown(node)),
             },
+            // `Outer.this`
+            "field_access" if field_text(s, node, "field") == "this" => {
+                ExprKind::This(Some(field_text(s, node, "object")))
+            }
             "field_access" => ExprKind::Member {
-                object: Box::new(match node.child_by_field_name("object") {
-                    Some(n) => self.expr(n),
-                    None => s.expr(node, ExprKind::Super),
-                }),
+                object: Box::new(
+                    self.object(node)
+                        .unwrap_or(s.expr(node, ExprKind::This(None))),
+                ),
                 name: field_text(s, node, "field"),
                 safe: false,
             },
             "method_invocation" => {
                 return Expr {
                     kind: ExprKind::Call {
-                        object: node
-                            .child_by_field_name("object")
-                            .map(|n| Box::new(self.expr(n))),
+                        object: self.object(node).map(Box::new),
                         name: field_text(s, node, "name"),
                         args: self.args(node),
                         safe: false,
@@ -639,16 +721,29 @@ impl Body<'_> {
                     Some(n) => vec![s.text(n).into()],
                     None => vec![],
                 };
-                let inner = Body { s, lambda: true };
                 let body = match node.child_by_field_name("body") {
-                    Some(n) if n.kind() == "block" => inner.block(n),
-                    Some(n) => inner.expr_stmt(n),
+                    Some(n) if n.kind() == "block" => self.block(n),
+                    Some(n)
+                        if matches!(n.kind(), "assignment_expression" | "update_expression") =>
+                    {
+                        self.expr_stmt(n)
+                    }
+                    Some(n) => {
+                        let kind = StmtKind::Return {
+                            value: Some(self.expr(n)),
+                            from: Exit::Function,
+                        };
+                        vec![s.stmt(n, kind)]
+                    }
                     None => vec![],
                 };
-                ExprKind::Lambda {
+                ExprKind::Lambda(Lambda {
                     params: Some(params),
                     body,
-                }
+                    is_function: true,
+                    receiver: None,
+                    label: None,
+                })
             }
             "method_reference" => {
                 let object = children(node).first().copied();
@@ -667,10 +762,15 @@ impl Body<'_> {
             "cast_expression" => ExprKind::Cast {
                 value: boxed("value"),
                 ty: type_ref(&field_text(s, node, "type")),
+                safe: false,
             },
+            "instanceof_expression" if node.child_by_field_name("pattern").is_some() => {
+                ExprKind::Unknown("record pattern".into())
+            }
             "instanceof_expression" => ExprKind::IsType {
                 value: boxed("left"),
                 ty: type_ref(&field_text(s, node, "right")),
+                name: node.child_by_field_name("name").map(|n| s.text(n).into()),
             },
             "class_literal" => {
                 ExprKind::TypeLiteral(type_ref(s.text(node).trim_end_matches(".class")))
@@ -701,19 +801,52 @@ pub(super) fn binary(op: BinaryOp, left: Expr, right: Expr) -> ExprKind {
 }
 
 fn string(s: &Source, node: Node) -> ExprKind {
+    if let Some(part) = child(node, "string_interpolation") {
+        return ExprKind::Unknown(s.unknown(part));
+    }
     let raw = s.text(node);
-    let mut text = String::new();
-    for part in children(node) {
-        match part.kind() {
-            "escape_sequence" => text.push_str(&unescape(s.text(part))),
-            "string_interpolation" => return ExprKind::Unknown(s.unknown(part)),
-            _ => text.push_str(s.text(part)),
-        }
-    }
-    if raw.starts_with("\"\"\"") {
-        text = text_block(&text);
-    }
+    let block = raw
+        .strip_prefix("\"\"\"")
+        .and_then(|t| t.strip_suffix("\"\"\""));
+    let text = match block {
+        // An escape sequence is no indentation, so the lines come first.
+        Some(text) => unescape(&text_block(text)),
+        None => unescape(raw.trim_start_matches('"').strip_suffix('"').unwrap_or("")),
+    };
     ExprKind::Literal(Literal::Text(text))
+}
+
+fn label(s: &Source, node: Node) -> Option<String> {
+    child(node, "identifier").map(|n| s.text(n).into())
+}
+
+/// Whether nothing after this statement runs.
+fn leaves(last: Option<&StmtKind>) -> bool {
+    matches!(
+        last,
+        Some(
+            StmtKind::Break(_)
+                | StmtKind::Continue(_)
+                | StmtKind::Return { .. }
+                | StmtKind::Throw(_)
+        )
+    )
+}
+
+/// Whether a `break` leaves these statements from the middle.
+fn breaks(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Break(None) => true,
+        StmtKind::If {
+            then, otherwise, ..
+        } => breaks(then) || breaks(otherwise),
+        StmtKind::Try {
+            body,
+            handlers,
+            finally,
+        } => breaks(body) || breaks(finally) || handlers.iter().any(|h| breaks(h)),
+        _ => false,
+    })
 }
 
 /// Without the indentation that all lines share.

@@ -86,7 +86,7 @@ fn annotations(s: &Source, node: Node) -> Vec<Annotation> {
         .filter_map(|n| match n.kind() {
             "constructor_invocation" => Some(Annotation {
                 name: type_of(s, n)?.name,
-                args: Body { s, lambda: false }.args(n),
+                args: Body { s }.args(n),
             }),
             _ if is_type(n) => Some(Annotation {
                 name: type_ref(s.text(n)).name,
@@ -105,23 +105,11 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
         "object_declaration" | "companion_object" => TypeKind::Object,
         _ => return None,
     };
-    let mut name = name_of(s, node);
-    if name.is_empty() {
-        name = "Companion".into();
+    let mut decl = empty(s, node, kind);
+    if decl.name.is_empty() {
+        decl.name = "Companion".into();
     }
-    let mut decl = TypeDecl {
-        name,
-        kind,
-        annotations: annotations(s, node),
-        supers: vec![],
-        type_params: vec![],
-        fields: vec![],
-        functions: vec![],
-        constructors: vec![],
-        constants: vec![],
-        types: vec![],
-        span: s.span(node.child_by_field_name("name").unwrap_or(node)),
-    };
+    decl.annotations = annotations(s, node);
     for part in children(node) {
         match part.kind() {
             "type_parameters" => {
@@ -129,6 +117,7 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
             }
             "delegation_specifiers" => {
                 for spec in children(part).into_iter().flat_map(children) {
+                    decl.super_args.extend(Body { s }.args(spec));
                     decl.supers.extend(if is_type(spec) {
                         Some(type_ref(s.text(spec)))
                     } else {
@@ -144,7 +133,7 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
                     let param = Param {
                         name: name_of(s, n),
                         ty: type_of(s, n),
-                        default: after(n, "=").map(|v| Body { s, lambda: false }.expr(v)),
+                        default: after(n, "=").map(|v| Body { s }.expr(v)),
                         vararg: modifier(s, n, "vararg"),
                     };
                     if has_token(n, "val") || has_token(n, "var") {
@@ -153,6 +142,8 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
                             ty: param.ty.clone(),
                             init: None,
                             getter: None,
+                            setter: None,
+                            receiver: None,
                             annotations: annotations(s, n),
                             is_static: false,
                             span: s.span(n),
@@ -178,6 +169,24 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
     Some(decl)
 }
 
+fn empty(s: &Source, node: Node, kind: TypeKind) -> TypeDecl {
+    TypeDecl {
+        name: name_of(s, node),
+        kind,
+        annotations: vec![],
+        supers: vec![],
+        super_args: vec![],
+        type_params: vec![],
+        fields: vec![],
+        functions: vec![],
+        constructors: vec![],
+        init: vec![],
+        constants: vec![],
+        types: vec![],
+        span: s.span(node.child_by_field_name("name").unwrap_or(node)),
+    }
+}
+
 fn members(s: &Source, body: Node, decl: &mut TypeDecl) {
     let is_static = decl.kind == TypeKind::Object;
     for node in children(body) {
@@ -185,18 +194,36 @@ fn members(s: &Source, body: Node, decl: &mut TypeDecl) {
             "property_declaration" => decl.fields.extend(properties(s, node, is_static)),
             "function_declaration" => decl.functions.push(function(s, node)),
             "secondary_constructor" => decl.constructors.push(function(s, node)),
-            "enum_entry" => decl.constants.push(name_of(s, node)),
+            "anonymous_initializer" => {
+                let blocks = children(node).into_iter();
+                decl.init.extend(blocks.flat_map(|n| Body { s }.block(n)));
+            }
+            "enum_entry" => {
+                let mut own = empty(s, node, TypeKind::Class);
+                if let Some(body) = child(node, "class_body") {
+                    members(s, body, &mut own);
+                }
+                decl.constants.push(Constant {
+                    name: own.name,
+                    args: Body { s }.args(node),
+                    fields: own.fields,
+                    functions: own.functions,
+                    span: own.span,
+                });
+            }
             _ => decl.types.extend(type_decl(s, node)),
         }
     }
 }
 
 fn properties(s: &Source, node: Node, is_static: bool) -> Vec<Field> {
-    let body = Body { s, lambda: false };
+    let body = Body { s };
     let init = body.property_value(node);
-    let getter = child(node, "getter")
-        .and_then(|n| child(n, "function_body"))
-        .map(|n| body.function_body(n));
+    let accessor = |kind| {
+        let accessor = child(node, kind)?;
+        Some(body.function_body(child(accessor, "function_body")?))
+    };
+    let (getter, setter) = (accessor("getter"), accessor("setter"));
     children(node)
         .into_iter()
         .filter(|n| n.kind() == "variable_declaration")
@@ -205,6 +232,9 @@ fn properties(s: &Source, node: Node, is_static: bool) -> Vec<Field> {
             ty: type_of(s, n),
             init: init.clone(),
             getter: getter.clone(),
+            setter: setter.clone(),
+            // The type of the property itself is inside of its declaration.
+            receiver: type_of(s, node),
             annotations: annotations(s, node),
             is_static,
             span: s.span(n),
@@ -223,7 +253,7 @@ fn function(s: &Source, node: Node) -> Function {
             })
             .map(|n| type_ref(s.text(n)))
     };
-    let body = Body { s, lambda: false };
+    let body = Body { s };
     Function {
         name: name.map_or(String::new(), |n| name_text(s.text(n))),
         params: params(s, node),
@@ -231,7 +261,7 @@ fn function(s: &Source, node: Node) -> Function {
         returns: types(false),
         body: child(node, "function_body")
             .map(|n| body.function_body(n))
-            .or(child(node, "block").map(|n| body.block(n))),
+            .or_else(|| body.constructor_body(node)),
         annotations: annotations(s, node),
         span: s.span(name.unwrap_or(node)),
     }
@@ -255,7 +285,7 @@ fn params(s: &Source, node: Node) -> Vec<Param> {
             }
             _ => {
                 if let Some(last) = out.last_mut() {
-                    last.default = Some(Body { s, lambda: false }.expr(n));
+                    last.default = Some(Body { s }.expr(n));
                 }
             }
         }
@@ -266,8 +296,6 @@ fn params(s: &Source, node: Node) -> Vec<Param> {
 #[derive(Clone, Copy)]
 struct Body<'a> {
     s: &'a Source<'a>,
-    /// Inside of an anonymous or a local function, which `return` leaves.
-    lambda: bool,
 }
 
 impl Body<'_> {
@@ -283,14 +311,6 @@ impl Body<'_> {
         nodes.into_iter().flat_map(|n| self.stmt(n)).collect()
     }
 
-    fn exit(&self) -> Exit {
-        if self.lambda {
-            Exit::Lambda
-        } else {
-            Exit::Function
-        }
-    }
-
     /// `{ ... }` or `= value`
     fn function_body(&self, node: Node) -> Vec<Stmt> {
         match children(node).first() {
@@ -298,12 +318,35 @@ impl Body<'_> {
             Some(n) => {
                 let kind = StmtKind::Return {
                     value: Some(self.expr(*n)),
-                    from: self.exit(),
+                    from: Exit::Function,
                 };
                 vec![self.s.stmt(*n, kind)]
             }
             None => vec![],
         }
+    }
+
+    /// Starts with the call of the other constructor, if there is one.
+    fn constructor_body(&self, node: Node) -> Option<Vec<Stmt>> {
+        let other = child(node, "constructor_delegation_call").map(|n| {
+            let kind = ExprKind::Call {
+                object: None,
+                name: if has_token(n, "super") {
+                    "super"
+                } else {
+                    "this"
+                }
+                .into(),
+                args: self.args(n),
+                safe: false,
+            };
+            self.s.stmt(n, StmtKind::Expr(self.s.expr(n, kind)))
+        });
+        let block = child(node, "block").map(|n| self.block(n));
+        if other.is_none() && block.is_none() {
+            return None;
+        }
+        Some(other.into_iter().chain(block.unwrap_or_default()).collect())
     }
 
     fn property_value(&self, node: Node) -> Option<Expr> {
@@ -312,7 +355,7 @@ impl Body<'_> {
             if let ExprKind::Call { name, args, .. } = &value.kind
                 && name == "lazy"
                 && let Some(Expr {
-                    kind: ExprKind::Lambda { body, .. },
+                    kind: ExprKind::Lambda(Lambda { body, .. }),
                     span,
                 }) = args.last().map(|a| &a.value)
             {
@@ -335,27 +378,27 @@ impl Body<'_> {
             };
             return vec![s.stmt(node, kind)];
         }
-        children(target)
-            .into_iter()
-            .enumerate()
-            .map(|(i, part)| {
-                let init = init.clone().map(|value| {
-                    let kind = ExprKind::Call {
-                        object: Some(Box::new(value)),
-                        name: format!("component{}", i + 1),
-                        args: vec![],
-                        safe: false,
-                    };
-                    s.expr(node, kind)
-                });
-                let kind = StmtKind::Let {
-                    name: name_of(s, part),
-                    ty: type_of(s, part),
-                    init,
+        let mut out = vec![];
+        let init = init.map(|value| once(value, &mut out));
+        let parts = children(target).into_iter().enumerate();
+        out.extend(parts.map(|(i, part)| {
+            let init = init.clone().map(|value| {
+                let kind = ExprKind::Call {
+                    object: Some(Box::new(value)),
+                    name: format!("component{}", i + 1),
+                    args: vec![],
+                    safe: false,
                 };
-                s.stmt(node, kind)
-            })
-            .collect()
+                s.expr(node, kind)
+            });
+            let kind = StmtKind::Let {
+                name: name_of(s, part),
+                ty: type_of(s, part),
+                init,
+            };
+            s.stmt(node, kind)
+        }));
+        out
     }
 
     /// The name for one parameter or loop variable, and what takes it apart.
@@ -417,15 +460,13 @@ impl Body<'_> {
                     Some(n) => self.expr(n),
                     None => s.expr(node, ExprKind::Unknown("no values".into())),
                 };
-                StmtKind::Loop {
-                    each: Some((name, values)),
-                    body,
-                }
+                StmtKind::Each { name, values, body }
             }
             "while_statement" | "do_while_statement" => {
                 let condition = node.child_by_field_name("condition");
-                StmtKind::Loop {
-                    each: None,
+                StmtKind::While {
+                    test: condition.map(|n| self.expr(n)),
+                    at_least_once: node.kind() == "do_while_statement",
                     body: children(node)
                         .into_iter()
                         .filter(|n| Some(*n) != condition && n.kind() != "label")
@@ -440,7 +481,7 @@ impl Body<'_> {
                     .map(|n| self.expr(n)),
                 from: match node.child_by_field_name("label") {
                     Some(label) => Exit::Label(name_text(s.text(label))),
-                    None => self.exit(),
+                    None => Exit::Function,
                 },
             },
             "throw_expression" => match children(node).first() {
@@ -481,7 +522,15 @@ impl Body<'_> {
                     value: s.expr(node, binary(op, target, one)),
                 }
             }
-            "identifier" if matches!(s.text(node), "break" | "continue") => StmtKind::Jump,
+            "identifier" if s.text(node) == "break" => StmtKind::Break(None),
+            "identifier" if s.text(node) == "continue" => StmtKind::Continue(None),
+            "labeled_expression" if jump(s, node).is_some() => {
+                let target = child(node, "identifier").map(|n| name_text(s.text(n)));
+                match jump(s, node) {
+                    Some("break") => StmtKind::Break(target),
+                    _ => StmtKind::Continue(target),
+                }
+            }
             "class_declaration" | "object_declaration" => StmtKind::Unknown(s.unknown(node)),
             _ => StmtKind::Expr(self.expr(node)),
         };
@@ -489,16 +538,14 @@ impl Body<'_> {
     }
 
     fn local_function(&self, node: Node) -> Expr {
-        let inner = Body {
-            s: self.s,
-            lambda: true,
-        };
-        let kind = ExprKind::Lambda {
-            params: Some(params(self.s, node).into_iter().map(|p| p.name).collect()),
-            body: child(node, "function_body")
-                .map(|n| inner.function_body(n))
-                .unwrap_or_default(),
-        };
+        let function = function(self.s, node);
+        let kind = ExprKind::Lambda(Lambda {
+            params: Some(function.params.into_iter().map(|p| p.name).collect()),
+            body: function.body.unwrap_or_default(),
+            is_function: true,
+            receiver: function.receiver,
+            label: None,
+        });
         self.s.expr(node, kind)
     }
 
@@ -516,7 +563,7 @@ impl Body<'_> {
                     out.extend(self.let_stmts(node, target, Some(value)));
                     s.expr(target, ExprKind::Name(name_of(s, target)))
                 }
-                None => value,
+                None => once(value, &mut out),
             })
         });
         let mut rest = vec![];
@@ -560,6 +607,7 @@ impl Body<'_> {
                 let is = ExprKind::IsType {
                     value: Box::new(subject.clone()),
                     ty: type_ref(s.text(ty)),
+                    name: None,
                 };
                 if has_token(test, "!is") {
                     not(s.expr(test, is))
@@ -606,53 +654,42 @@ impl Body<'_> {
     }
 
     fn call(&self, node: Node) -> Expr {
-        let s = self.s;
-        let parts = children(node);
-        let Some(callee) = parts.first().copied() else {
-            return s.expr(node, ExprKind::Unknown(s.unknown(node)));
+        let Some(callee) = children(node).first().copied() else {
+            return self.s.expr(node, ExprKind::Unknown(self.s.unknown(node)));
         };
-        let mut args = self.args(node);
-        if let Some(lambda) =
-            child(node, "annotated_lambda").and_then(|n| child(n, "lambda_literal"))
+        // `f(1) { }` is a call of `f` with two arguments.
+        if let Some(lambda) = self.trailing_lambda(node)
+            && child(node, "value_arguments").is_none()
+            && callee.kind() == "call_expression"
+            && child(callee, "annotated_lambda").is_none()
         {
-            let value = self.expr(lambda);
-            // `f(1) { }` is a call of `f` with two arguments.
-            if child(node, "value_arguments").is_none() && callee.kind() == "call_expression" {
-                let mut call = self.call(callee);
-                if child(callee, "annotated_lambda").is_none()
-                    && let ExprKind::Call { args, .. } = &mut call.kind
-                {
-                    args.push(plain(value));
-                    return call;
-                }
+            let mut call = self.call(callee);
+            if let ExprKind::Call { args, .. } = &mut call.kind {
+                args.push(plain(lambda));
+                return call;
             }
-            args.push(plain(value));
         }
-        let (object, name, safe, at) = match callee.kind() {
-            "identifier" => (None, name_text(s.text(callee)), false, callee),
-            "navigation_expression" if !has_token(callee, "::") => {
-                let (object, name) = self.member(callee);
-                let at = children(callee).last().copied().unwrap_or(callee);
-                (Some(Box::new(object)), name, has_token(callee, "?."), at)
-            }
-            _ => (
-                Some(Box::new(self.expr(callee))),
-                "invoke".into(),
-                false,
-                callee,
-            ),
-        };
-        s.expr(
-            at,
-            ExprKind::Call {
-                object,
-                name,
-                args,
-                safe,
-            },
-        )
+        let callee_value = self.expr(callee);
+        self.call_of(node, callee_value)
     }
 
+    fn trailing_lambda(&self, node: Node) -> Option<Expr> {
+        let holder = child(node, "annotated_lambda")?;
+        let mut lambda = self.expr(child(holder, "lambda_literal")?);
+        if let ExprKind::Lambda(lambda) = &mut lambda.kind {
+            lambda.label = child(holder, "label").map(|n| label(self.s, n));
+        }
+        Some(lambda)
+    }
+
+    /// The call that `node` makes, of this function.
+    fn call_of(&self, node: Node, callee: Expr) -> Expr {
+        let mut args = self.args(node);
+        args.extend(self.trailing_lambda(node).map(plain));
+        call(callee, args)
+    }
+
+    /// The parts of `a.b` or `a::b`.
     fn member(&self, node: Node) -> (Expr, String) {
         let parts = children(node);
         let name = parts.last().map_or("", |n| self.s.text(*n));
@@ -661,6 +698,60 @@ impl Body<'_> {
             _ => self.s.expr(node, ExprKind::Unknown("no object".into())),
         };
         (object, name_text(name))
+    }
+
+    /// The grammar reads `a + b.c<D>(e)` as a call of `a + b.c`. This applies `then`
+    /// to the last operand only, which is what the language does.
+    fn last_operand(&self, node: Node, then: &dyn Fn(Expr) -> Expr) -> Expr {
+        let parts = children(node);
+        match (node.kind(), &parts[..]) {
+            ("binary_expression" | "infix_expression" | "range_expression", [.., last]) => {
+                let new = self.last_operand(*last, then);
+                let mut whole = self.expr(node);
+                match &mut whole.kind {
+                    ExprKind::Binary { right, .. } | ExprKind::Coalesce(_, right) => **right = new,
+                    ExprKind::Call { args, .. } if args.len() == 1 => args[0].value = new,
+                    _ => whole.kind = ExprKind::Unknown("operator before a call".into()),
+                }
+                whole
+            }
+            ("call_expression" | "navigation_expression", [first, ..]) if loose(*first) => self
+                .last_operand(*first, &|object| {
+                    then(if node.kind() == "call_expression" {
+                        self.call_of(node, object)
+                    } else {
+                        self.member_of(node, object)
+                    })
+                }),
+            _ => then(self.expr(node)),
+        }
+    }
+
+    fn member_of(&self, node: Node, object: Expr) -> Expr {
+        let name = children(node).last().copied().unwrap_or(node);
+        let kind = ExprKind::Member {
+            object: Box::new(object),
+            name: name_text(self.s.text(name)),
+            safe: has_token(node, "?."),
+        };
+        // A chain spans many lines, and its names tell them apart.
+        self.s.expr(name, kind)
+    }
+
+    /// `f<A>(b)` where the grammar sees `(f < A) > (b)`, which is no valid Kotlin.
+    fn generic_call(&self, node: Node) -> Option<Expr> {
+        let left = node.child_by_field_name("left")?;
+        let right = node.child_by_field_name("right")?;
+        let compares = left.kind() == "binary_expression" && operator(left) == "<";
+        if operator(node) != ">" || !compares {
+            return None;
+        }
+        let args = match right.kind() {
+            "parenthesized_expression" | "lambda_literal" => vec![plain(self.expr(right))],
+            _ => return None,
+        };
+        let callee = left.child_by_field_name("left")?;
+        Some(self.last_operand(callee, &|callee| call(callee, args.clone())))
     }
 
     fn field(&self, node: Node, field: &str) -> Expr {
@@ -682,19 +773,23 @@ impl Body<'_> {
                 "false" => ExprKind::Literal(Literal::Bool(false)),
                 name => ExprKind::Name(name_text(name)),
             },
-            "this_expression" => ExprKind::This,
-            "super_expression" => ExprKind::Super,
-            "number_literal" | "float_literal" => ExprKind::Literal(number(s.text(node))),
-            "character_literal" => {
-                let text = s.text(node).trim_matches('\'');
-                let text = if text.starts_with('\\') {
-                    unescape(text)
-                } else {
-                    text.into()
-                };
-                ExprKind::Literal(Literal::Text(text))
+            "this_expression" => {
+                ExprKind::This(child(node, "identifier").map(|n| name_text(s.text(n))))
             }
+            "super_expression" => {
+                let of = children(node).first().map(|n| type_ref(s.text(*n)).name);
+                ExprKind::Super(of)
+            }
+            "number_literal" | "float_literal" => ExprKind::Literal(number(s.text(node))),
+            "character_literal" => character(s.text(node)),
             "string_literal" | "multiline_string_literal" => self.string(node),
+            "labeled_expression" if jump(s, node).is_some() => match self.stmt(node).pop() {
+                Some(stmt) => ExprKind::Diverge(Box::new(stmt)),
+                None => unknown(),
+            },
+            "call_expression" | "navigation_expression" if loose(node) => {
+                return self.last_operand(node, &|e| e);
+            }
             "parenthesized_expression" | "annotated_expression" | "labeled_expression" => {
                 match children(node).last() {
                     Some(n) => return self.expr(*n),
@@ -722,11 +817,7 @@ impl Body<'_> {
                 {
                     return object;
                 }
-                ExprKind::Member {
-                    object: Box::new(object),
-                    name,
-                    safe: has_token(node, "?."),
-                }
+                return self.member_of(node, object);
             }
             "callable_reference" => {
                 let parts = children(node);
@@ -761,6 +852,7 @@ impl Body<'_> {
                 op => ExprKind::Unknown(format!("operator {op}")),
             },
             "binary_expression" => match operator(node) {
+                ">" if let Some(call) = self.generic_call(node) => return call,
                 "?:" => ExprKind::Coalesce(boxed("left"), boxed("right")),
                 op => match binary_op(op) {
                     Some(op) => ExprKind::Binary {
@@ -786,6 +878,7 @@ impl Body<'_> {
                     ty: node
                         .child_by_field_name("right")
                         .map_or(type_ref(""), |n| type_ref(s.text(n))),
+                    name: None,
                 };
                 if has_token(node, "!is") {
                     not(s.expr(node, is))
@@ -798,9 +891,17 @@ impl Body<'_> {
                 ty: node
                     .child_by_field_name("right")
                     .map_or(type_ref(""), |n| type_ref(s.text(n))),
+                safe: has_token(node, "as?"),
             },
             "range_expression" => match children(node)[..] {
-                [from, to] => binary(BinaryOp::Range, self.expr(from), self.expr(to)),
+                [from, to] => {
+                    let op = if has_token(node, "..<") {
+                        BinaryOp::RangeUntil
+                    } else {
+                        BinaryOp::Range
+                    };
+                    binary(op, self.expr(from), self.expr(to))
+                }
                 _ => unknown(),
             },
             // `a eq b` is `a.eq(b)`.
@@ -843,7 +944,13 @@ impl Body<'_> {
                 });
                 let stmts = children(node);
                 body.extend(self.stmts(stmts.into_iter().filter(|n| Some(*n) != list).collect()));
-                ExprKind::Lambda { params, body }
+                ExprKind::Lambda(Lambda {
+                    params,
+                    body,
+                    is_function: false,
+                    receiver: None,
+                    label: None,
+                })
             }
             "anonymous_function" => return self.local_function(node),
             "collection_literal" => {
@@ -870,66 +977,106 @@ impl Body<'_> {
 
     fn string(&self, node: Node) -> ExprKind {
         let s = self.s;
+        let raw = node.kind() == "multiline_string_literal";
         let mut parts: Vec<Expr> = vec![];
+        // As written, since the grammar cuts escape sequences into pieces.
         let mut text = String::new();
+        let decode = |text: &str| if raw { text.into() } else { unescape(text) };
         let flush = |text: &mut String, parts: &mut Vec<Expr>| {
             if !text.is_empty() {
-                let literal = Literal::Text(std::mem::take(text));
+                let literal = Literal::Text(decode(&std::mem::take(text)));
                 parts.push(s.expr(node, ExprKind::Literal(literal)));
             }
         };
         let mut dollar = false;
         for part in children(node) {
-            let raw = s.text(part);
-            match part.kind() {
-                "escape_sequence" => text.push_str(&unescape(raw)),
-                "interpolation" => {
-                    flush(&mut text, &mut parts);
-                    if let Some(n) = children(part).first() {
-                        parts.push(self.expr(*n));
-                    }
+            let piece = s.text(part);
+            if part.kind() == "string_content" && piece == "$" {
+                if std::mem::replace(&mut dollar, true) {
+                    text.push('$');
                 }
-                // The grammar splits `$name rest` into `$` and `name rest`.
-                _ if dollar => {
-                    let end = raw
-                        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-                        .unwrap_or(raw.len());
-                    let name = &raw[..end];
-                    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
-                        text.push('$');
-                        text.push_str(raw);
-                    } else {
-                        flush(&mut text, &mut parts);
-                        let kind = if name == "this" {
-                            ExprKind::This
-                        } else {
-                            ExprKind::Name(name.into())
-                        };
-                        parts.push(s.expr(part, kind));
-                        text.push_str(&raw[end..]);
-                    }
-                    dollar = false;
-                    continue;
-                }
-                _ if raw == "$" => {
-                    dollar = true;
-                    continue;
-                }
-                _ => text.push_str(raw),
+                continue;
             }
             if std::mem::take(&mut dollar) {
+                // The grammar splits `$name rest` into `$` and `name rest`.
+                let end = piece
+                    .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .unwrap_or(piece.len());
+                let name = &piece[..end];
+                let is_name = !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit());
+                if part.kind() == "string_content" && is_name {
+                    flush(&mut text, &mut parts);
+                    let kind = match name {
+                        "this" => ExprKind::This(None),
+                        _ => ExprKind::Name(name.into()),
+                    };
+                    parts.push(s.expr(part, kind));
+                    text.push_str(&piece[end..]);
+                    continue;
+                }
                 text.push('$');
+            }
+            if part.kind() == "interpolation" {
+                flush(&mut text, &mut parts);
+                parts.extend(children(part).first().map(|n| self.expr(*n)));
+            } else {
+                text.push_str(piece);
             }
         }
         if dollar {
             text.push('$');
         }
-        let single = parts.is_empty();
-        if single {
-            return ExprKind::Literal(Literal::Text(text));
+        if parts.is_empty() {
+            return ExprKind::Literal(Literal::Text(decode(&text)));
         }
         flush(&mut text, &mut parts);
         ExprKind::Template(parts)
+    }
+}
+
+/// `outer@` without its sign.
+fn label(s: &Source, node: Node) -> String {
+    name_text(s.text(node).trim_end_matches('@'))
+}
+
+/// What `break@outer` and `continue@outer` start with.
+fn jump<'t>(s: &Source<'t>, node: Node) -> Option<&'t str> {
+    let word = s.text(child(node, "label")?).trim_end_matches('@');
+    matches!(word, "break" | "continue").then_some(word)
+}
+
+/// Whether an operator without parentheses ended up as the object of a call.
+fn loose(node: Node) -> bool {
+    match node.kind() {
+        "binary_expression" | "infix_expression" | "range_expression" => true,
+        "call_expression" | "navigation_expression" => {
+            children(node).first().is_some_and(|n| loose(*n))
+        }
+        _ => false,
+    }
+}
+
+fn call(callee: Expr, args: Vec<Arg>) -> Expr {
+    let (object, name, safe) = match callee.kind {
+        ExprKind::Name(name) => (None, name, false),
+        ExprKind::Member { object, name, safe } => (Some(object), name, safe),
+        kind => {
+            let object = Expr {
+                kind,
+                span: callee.span,
+            };
+            (Some(Box::new(object)), "invoke".into(), false)
+        }
+    };
+    let kind = ExprKind::Call {
+        object,
+        name,
+        args,
+        safe,
+    };
+    Expr {
+        kind,
+        span: callee.span,
     }
 }
 
