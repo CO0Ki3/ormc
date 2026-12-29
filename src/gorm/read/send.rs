@@ -413,26 +413,54 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 self.associations(chain, value, false, span);
             }
         }
-        let error = self.db_error(span);
         for value in &values {
-            if let Value::Object(o) = value
-                && let Some(key) = self
-                    .model(o.ty)
-                    .key
-                    .map(|i| self.model(o.ty).fields[i].clone())
-                && key.path.len() == 1
-            {
-                let known = o.fields.borrow().contains_key(MADE);
-                let old = self.member(value, &key.name);
-                let zero = self.go_is_zero(&old, None);
-                // The database gives it one.
-                if known && zero == Guard::ALWAYS {
-                    let mut fields = o.fields.borrow_mut();
-                    fields.remove(&key.name);
-                    fields.insert(LOADED.into(), error.clone());
-                }
-            }
+            self.fill_key(value, span);
         }
+    }
+
+    /// The database gives a new row its key, unless the statement fails.
+    fn fill_key(&mut self, value: &V<'p>, span: Span) {
+        let o = match self.settle(value.clone()) {
+            Value::Object(o) => o,
+            Value::Choice(items) => {
+                let path = self.path.clone();
+                for (guard, item) in items {
+                    self.path = path.clone().and(guard);
+                    self.fill_key(&item, span);
+                }
+                self.path = path;
+                return;
+            }
+            _ => return,
+        };
+        let model = self.model(o.ty);
+        let Some(at) = model.key.filter(|i| model.filled.contains(i)) else {
+            return;
+        };
+        let path = &model.fields[at].path;
+        let (Some(last), true) = (path.last(), o.fields.borrow().contains_key(MADE)) else {
+            return;
+        };
+        let object = Value::Object(o.clone());
+        let (_, there) = self.column_value(&object, o.ty, path, false);
+        if there == Guard::ALWAYS {
+            return;
+        }
+        let failed = self.go_is_nil(&self.db_error(span)).negate();
+        let old = self.member(&object, last);
+        // Another line gives it another one.
+        let new = self.go_set(
+            format!("{}.{last} of line {}", o.text, span.line),
+            Some("uint"),
+        );
+        let new = Value::Choice(vec![(there.or(failed), old), (Guard::ALWAYS, new)]);
+        if path.len() == 1 || self.go_holder(&o, last).is_some() {
+            return self.go_set_field(object, last, new);
+        }
+        // `gorm.Model` has no source.
+        let old = self.member(&object, last);
+        let new = <Gorm as Library>::join(self, self.path.clone(), new, old);
+        o.fields.borrow_mut().insert(last.clone(), new);
     }
 
     /// Whether `Select` and `Omit` leave an association out.

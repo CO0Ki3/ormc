@@ -301,8 +301,12 @@ impl<'p> GoLibrary<'p> for Gorm<'p> {
         }
     }
 
-    fn external(_me: &Me<'p>, ty: &str, _text: &str) -> Option<V<'p>> {
-        (ty == "gorm.io/gorm.DB").then_some(Value::Part(Part::Db(FRESH)))
+    fn external(me: &Me<'p>, ty: &str, text: &str) -> Option<V<'p>> {
+        Some(match ty {
+            "gorm.io/gorm.DB" => Value::Part(Part::Db(FRESH)),
+            "gorm.io/gorm.Model.ID" => symbol_of(me, text, "uint"),
+            _ => return None,
+        })
     }
 
     fn guess(_me: &Me<'p>, name: &str) -> Option<V<'p>> {

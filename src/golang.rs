@@ -1737,7 +1737,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         }
     }
 
-    fn go_set_field(&mut self, object: V<'p, L>, name: &str, value: V<'p, L>) {
+    pub fn go_set_field(&mut self, object: V<'p, L>, name: &str, value: V<'p, L>) {
         match object {
             Value::Object(o) => {
                 let holder = self.go_holder(&o, name).unwrap_or(o);
@@ -1763,7 +1763,11 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
     }
 
     /// The embedded structure that a field really belongs to.
-    fn go_holder(&mut self, o: &Object<'p, L::Part>, name: &str) -> Option<Object<'p, L::Part>> {
+    pub fn go_holder(
+        &mut self,
+        o: &Object<'p, L::Part>,
+        name: &str,
+    ) -> Option<Object<'p, L::Part>> {
         if o.ty.decl.fields.iter().any(|f| f.name == name) {
             return None;
         }
@@ -1815,17 +1819,16 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                 ty: field.ty.clone()?,
                 file: o.ty.file,
             };
-            return Some(self.go_typed(&ty, &text));
+            // `order.Base.ID` and `order.ID` are the same field, so it needs one name.
+            let supers = &mut o.ty.decl.supers.iter();
+            let embedded = supers.any(|s| last(&s.name) == name && !s.nullable);
+            return Some(match embedded {
+                true => self.go_typed(&ty, &o.text),
+                false => self.go_typed(&ty, &text),
+            });
         }
         if let Some(holder) = self.go_holder(o, name) {
-            return self.go_field(&holder, name).map(|value| match value {
-                // It reads as if it was a field of the outer one.
-                Value::Symbol(s) if s.text == format!("{}.{name}", holder.text) => {
-                    let ty = self.library.go().known.borrow().get(&s.text).cloned();
-                    self.go_symbol(text, ty, s.nullable)
-                }
-                value => value,
-            });
+            return self.go_field(&holder, name);
         }
         if let Some((callee, path)) = self.library.go().method(&self.names, o.ty, name) {
             let this = self.go_inner(Value::Object(o.clone()), &path);
