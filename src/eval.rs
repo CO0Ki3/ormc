@@ -408,9 +408,14 @@ pub trait Library<'p>: Sized {
         unknown(format!("{name} changes in a loop"))
     }
 
-    /// Variables that a loop gives a value in another way than by an assignment.
-    fn filled(_body: &'p [Stmt]) -> Vec<&'p str> {
-        vec![]
+    /// Makes uncertain what a loop changes in another way than by an assignment to a name.
+    /// Only asked if the loops are `CAREFUL`.
+    fn vary_parts(
+        _me: &mut Interpreter<'p, Self>,
+        _body: &'p [Stmt],
+        _scope: &Rc<Scope<'p, Self::Part>>,
+        _span: Span,
+    ) {
     }
 
     /// What a variable is worth after such a loop, now that it is known what the loop
@@ -674,6 +679,9 @@ impl<'p, P> Scope<'p, P> {
         std::iter::successors(Some(self.clone()), |s| s.outer.clone())
     }
 }
+
+/// A variable, with the scope that has it.
+type Variable<'p, P> = (Rc<Scope<'p, P>>, Value<'p, P>);
 
 const DEPTH: usize = 40;
 const STEPS: usize = 20_000;
@@ -1601,17 +1609,25 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let mut names = BTreeSet::new();
         test.iter().for_each(|e| assigned_by(e, &mut names));
         assigned(body, &mut names);
-        names.extend(L::filled(body));
         for name in names {
-            for s in scope.chain() {
-                let old = s.vars.borrow().get(name).cloned();
-                if let Some(old) = old {
-                    let new = L::varies(self, name, &old, span);
-                    s.vars.borrow_mut().insert(name.into(), new);
-                    break;
-                }
-            }
+            self.vary_name(name, scope, span);
         }
+        L::vary_parts(self, body, scope, span);
+    }
+
+    pub fn vary_name(&mut self, name: &str, scope: &Rc<Scope<'p, L::Part>>, span: Span) {
+        if let Some((s, old)) = Self::variable(name, scope) {
+            let new = L::varies(self, name, &old, span);
+            s.vars.borrow_mut().insert(name.into(), new);
+        }
+    }
+
+    /// The scope that has a variable, and what is in it.
+    pub fn variable(name: &str, scope: &Rc<Scope<'p, L::Part>>) -> Option<Variable<'p, L::Part>> {
+        scope.chain().find_map(|s| {
+            let value = s.vars.borrow().get(name).cloned()?;
+            Some((s, value))
+        })
     }
 
     /// When the code has left each scope up to the function.

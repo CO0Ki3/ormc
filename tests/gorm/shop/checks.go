@@ -1414,3 +1414,57 @@ func (p *Checks) BreakInKnown() {
 		p.db.Exec("UPDATE known SET " + name + " = 1")
 	}
 }
+
+// What a loop puts into a map or a structure is there in the next round.
+func (p *Checks) SeenBefore() {
+	seen := map[string]bool{}
+	for _, word := range strings.Fields("a b a") {
+		if seen[word] {
+			p.db.Exec("UPDATE again SET n = 1")
+			continue
+		}
+		seen[word] = true
+		p.db.Exec("UPDATE once SET n = 1")
+	}
+}
+
+type progress struct{ started bool }
+
+func (p *Checks) StartedBefore() {
+	state := progress{}
+	for range strings.Fields("a b") {
+		if !state.started {
+			p.db.Exec("UPDATE start SET n = 1")
+			state.started = true
+		} else {
+			p.db.Exec("UPDATE next SET n = 1")
+		}
+	}
+}
+
+func (p *Checks) MapInMap(kinds []string) {
+	known := make(map[string]map[string]bool)
+	add := func(kind string) {
+		if known[kind] == nil {
+			known[kind] = make(map[string]bool)
+		}
+		known[kind]["x"] = true
+	}
+	for _, kind := range kinds {
+		add(kind)
+	}
+	if len(known["a"]) > 0 {
+		p.db.Exec("UPDATE known SET n = 1")
+	}
+}
+
+func (p *Checks) NilMap() {
+	var all map[string]int
+	if all == nil {
+		p.db.Exec("UPDATE nothing SET n = 1")
+	}
+	all = map[string]int{}
+	if all != nil {
+		p.db.Exec("UPDATE something SET n = 1")
+	}
+}

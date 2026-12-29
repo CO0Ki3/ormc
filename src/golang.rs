@@ -135,6 +135,10 @@ pub struct Map<'p, P> {
     pub of: Option<GoType<'p>>,
     /// A structure in it that is like all the others.
     pub like: Option<Value<'p, P>>,
+    /// They are not all alike.
+    pub mixed: bool,
+    /// Nobody has made it, so it is nil for as long as nothing is in it.
+    pub nil: bool,
 }
 
 /// A structure that the code makes has this field, so nothing is unknown about it.
@@ -814,7 +818,7 @@ fn changed_in(body: &[Stmt]) -> HashSet<String> {
 }
 
 /// The variables that calls such as `db.First(&order, id)` fill.
-pub fn filled(body: &[Stmt]) -> Vec<&str> {
+fn filled(body: &[Stmt]) -> Vec<&str> {
     let mut out = vec![];
     walk(body, &mut |e| {
         if let ExprKind::Call { name, args, .. } = &e.kind
@@ -1105,8 +1109,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     Literal::Bool(_) => "bool",
                     _ => "int",
                 };
-                let file = self.names.types.first()?.file;
-                Some(basic(name, file))
+                Some(self.go_basic(name))
             }
             Value::Part(part) => match L::unwrap(part)? {
                 Part::Cell(id) => Some(self.library.go().cells[*id].ty.clone()),
@@ -1155,10 +1158,14 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         value
     }
 
+    /// A type that every file has.
+    pub fn go_basic(&self, name: &str) -> GoType<'p> {
+        basic(name, &self.library.go().program.files[0])
+    }
+
     /// A value that is certainly there and not empty.
     pub fn go_set(&self, text: String, ty: Option<&str>) -> V<'p, L> {
-        let file = self.names.types.first().map(|t| t.file);
-        let ty = ty.zip(file).map(|(name, file)| basic(name, file));
+        let ty = ty.map(|name| self.go_basic(name));
         let value = self.go_symbol(text, ty, false);
         if let Value::Symbol(s) = &value {
             self.library.go().set.borrow_mut().insert(s.text.clone());
@@ -1178,7 +1185,13 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             Kind::Bool => Value::Literal(Literal::Bool(false)),
             Kind::Int | Kind::Uint | Kind::Float => Value::Literal(number("0")),
             Kind::Pointer(_) | Kind::List(..) => self.go_cell(ty, false),
-            Kind::Map(of) => self.go_map(vec![], None, Some(of)),
+            Kind::Map(of) => {
+                let map = self.go_map(vec![], None, Some(of));
+                if let Some(last) = self.library.maps().last_mut() {
+                    last.nil = true;
+                }
+                map
+            }
             Kind::Struct(of) if depth < 4 => self.go_make(of, &vec![], depth),
             Kind::External(name) if name == "strings.Builder" || name == "bytes.Buffer" => {
                 let go = self.library.go_mut();
@@ -1228,6 +1241,8 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             name: String::new(),
             of,
             like: None,
+            mixed: false,
+            nil: false,
         });
         let id = maps.len() - 1;
         self.part(Part::Map(id))
@@ -1347,6 +1362,14 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                         (false, _) => Guard::ALWAYS,
                         (true, Kind::Pointer(_)) => Guard::NEVER,
                         (true, _) => atom(cell.name.clone()),
+                    }
+                }
+                Some(Part::Map(id)) => {
+                    let map = self.library.map(*id);
+                    match (map.nil && map.entries.is_empty(), &map.open) {
+                        (false, _) => Guard::NEVER,
+                        (true, None) => Guard::ALWAYS,
+                        (true, Some(_)) => atom(map.name.clone()),
                     }
                 }
                 _ => Guard::NEVER,
@@ -2207,7 +2230,13 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
 
     /// All that is in a map, if nothing else can be in it and its keys are known.
     fn go_known_keys(&self, map: usize) -> Option<Entries<'p, L::Part>> {
+        let outside = self.library.go().loops.last();
+        let outside = outside.is_some_and(|(_, maps, _)| map < *maps);
         let map = self.library.map(map);
+        // A function can fill it in a round before.
+        if outside && map.entries.is_empty() {
+            return None;
+        }
         let known = |(_, key, _): &(Guard, V<'p, L>, V<'p, L>)| matches!(key, Value::Literal(_));
         let known = map.open.is_none() && map.entries.len() <= 8 && map.entries.iter().all(known);
         known.then(|| map.entries.clone())
@@ -2582,6 +2611,54 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             return self.go_declare(name, list, None, Span::NOWHERE);
         }
         self.go_typed(&ty, name)
+    }
+
+    /// What `db.First(&order)`, `seen[key] = true` and `order.Total = 1` change in a loop.
+    pub fn go_vary_parts(&mut self, body: &'p [Stmt], scope: &Rc<Scope<'p, L::Part>>, span: Span) {
+        for name in filled(body) {
+            self.vary_name(name, scope, span);
+        }
+        let mut targets = vec![];
+        walk_stmts(body, &mut |stmt| {
+            if let StmtKind::Assign { target, .. } = &stmt.kind {
+                targets.push(target);
+            }
+        });
+        for target in targets {
+            // Only what is older than the loop.
+            let older = |me: &mut Self, e: &Expr| match &e.kind {
+                ExprKind::Name(name) => Self::variable(name, scope).map(|(_, value)| value),
+                ExprKind::Member { object, name, .. } => match &object.kind {
+                    ExprKind::Name(of) => {
+                        let (_, of) = Self::variable(of, scope)?;
+                        Some(me.member(&of, name))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            match &target.kind {
+                ExprKind::Index { object, .. } => {
+                    if let Some(Value::Part(part)) = older(self, object)
+                        && let Some(Part::Map(id)) = L::unwrap(&part)
+                    {
+                        let open = &mut self.library.maps()[*id].open;
+                        open.get_or_insert_with(|| "keys that a loop adds".into());
+                    }
+                }
+                ExprKind::Member { object, name, .. } => {
+                    if let Some(of @ Value::Object(_)) = older(self, object) {
+                        let old = self.member(&of, name);
+                        let text = format!("{}.{name}", self.text(&of));
+                        let new = L::varies(self, &text, &old, span);
+                        let path = std::mem::replace(&mut self.path, Guard::ALWAYS);
+                        self.go_set_field(of, name, new);
+                        self.path = path;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn new_list(&mut self) -> usize {
@@ -3320,7 +3397,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         match &value {
             Value::Null => match kind {
                 Kind::Pointer(_) | Kind::List(..) => self.go_cell(ty, false),
-                Kind::Map(of) => self.go_map(vec![], None, Some(of)),
+                Kind::Map(_) => self.go_zero(&ty, 0),
                 _ => value,
             },
             Value::List(id) => {
@@ -3456,7 +3533,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         if let Value::Literal(Literal::Text(text)) = of {
             return Value::Literal(number(&text.len().to_string()));
         }
-        let ty = basic("uint", self.names.types[0].file);
+        let ty = self.go_basic("uint");
         let there = self.go_symbol(format!("len({})", self.text(of)), Some(ty), false);
         // The question for an empty one is a question about what is in it.
         if let Value::List(_) | Value::Part(_) = of {
@@ -3567,8 +3644,8 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             let loaded = matches!(&value, Value::Object(o)
                 if o.fields.borrow().contains_key(LOADED));
             let map = &mut self.library.maps()[id];
-            let first = map.entries.is_empty() && map.open.is_none();
-            map.like = (first && loaded).then_some(value);
+            map.mixed |= !loaded || !map.entries.is_empty();
+            map.like = (!map.mixed).then_some(value);
             self.library.maps()[id].open = Some("keys that a loop adds".into());
             return;
         }
@@ -3600,7 +3677,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             let few = |v: &V<'p, L>| !matches!(v, Value::Choice(items) if items.len() > 6);
             if !args.iter().all(few) || args[at + 1..].iter().any(|a| matches!(a, Value::Choice(_)))
             {
-                let ty = basic("string", self.names.types.first()?.file);
+                let ty = self.go_basic("string");
                 return Some(self.go_symbol(format!("{package}.{name}(...)"), Some(ty), false));
             }
             let args = args.to_vec();
@@ -3615,7 +3692,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         let texts: Vec<_> = args.iter().map(|v| self.text(v)).collect();
         let text = format!("{package}.{name}({})", texts.join(", "));
         let string = |me: &Self| {
-            let ty = basic("string", me.names.types[0].file);
+            let ty = me.go_basic("string");
             me.go_symbol(text.clone(), Some(ty), false)
         };
         Some(match (package, name, args) {

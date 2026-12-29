@@ -808,6 +808,8 @@ SELECT * FROM `vendors` WHERE (`vendors`.`market_id` = ? AND `vendors`.`name` = 
 SELECT * FROM `vendors` WHERE `vendors`.`level` IN (?,?) AND `vendors`.`deleted_at` IS NULL
 SELECT * FROM `vendors` WHERE `vendors`.`market_id` IS NULL AND `vendors`.`deleted_at` IS NULL
 SELECT * FROM `vendors` WHERE `vendors`.`name` = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.MapInMap
+UPDATE known SET n = 1
 -- Checks.MapOfPlain
 SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
 UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
@@ -828,6 +830,9 @@ SAVEPOINT sp
 UPDATE one SET n = 1
 UPDATE outside SET n = 1
 UPDATE two SET n = 1
+-- Checks.NilMap
+UPDATE nothing SET n = 1
+UPDATE something SET n = 1
 -- Checks.NoAssignFresh
 SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
 -- Checks.NoAssignShared
@@ -930,6 +935,9 @@ SELECT * FROM `goods` LIMIT ?
 SELECT * FROM `goods` LIMIT ? OFFSET ?
 SELECT * FROM `goods` WHERE age > ? LIMIT ?
 SELECT * FROM `goods` WHERE age > ? LIMIT ? OFFSET ?
+-- Checks.SeenBefore
+UPDATE again SET n = 1
+UPDATE once SET n = 1
 -- Checks.Session
 SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL
 SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id
@@ -961,6 +969,9 @@ SELECT DISTINCT `name` FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL ORDER
 SELECT `name` FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
 SELECT `vendors`.`id`,`vendors`.`created_at`,`vendors`.`updated_at`,`vendors`.`deleted_at`,`vendors`.`active`,`vendors`.`market_id` FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL
 SELECT `vendors`.`id`,`vendors`.`name` FROM `vendors` WHERE level = 1 AND `vendors`.`deleted_at` IS NULL
+-- Checks.StartedBefore
+UPDATE next SET n = 1
+UPDATE start SET n = 1
 -- Checks.Switch
 SELECT * FROM `goods` ORDER BY age, kind
 SELECT * FROM `goods` ORDER BY age, kind DESC

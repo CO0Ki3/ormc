@@ -727,8 +727,8 @@ impl<'p> Library<'p> for Gorm<'p> {
         me.go_join(guard, new, old, &|a, b| Self::is_same(a, b))
     }
 
-    fn filled(body: &'p [Stmt]) -> Vec<&'p str> {
-        golang::filled(body)
+    fn vary_parts(me: &mut Me<'p>, body: &'p [Stmt], scope: &Rc<Scope<'p, Part<'p>>>, span: Span) {
+        me.go_vary_parts(body, scope, span);
     }
 
     fn varies(me: &mut Me<'p>, name: &str, old: &V<'p>, span: Span) -> V<'p> {
@@ -842,8 +842,7 @@ fn text<'p>(text: &str) -> V<'p> {
 }
 
 fn symbol_of<'p>(me: &Me<'p>, text: &str, ty: &str) -> V<'p> {
-    let ty = me.names.types.first().map(|t| golang::basic(ty, t.file));
-    me.go_symbol(text.into(), ty, false)
+    me.go_symbol(text.into(), Some(me.go_basic(ty)), false)
 }
 
 /// A statement of which only the place is known.
