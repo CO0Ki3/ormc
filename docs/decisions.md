@@ -197,5 +197,13 @@ common hole of all. `orders.rs` goes back from the parameter to the calls of the
 - **Each order is a case with a name**, such as `the order asked for == placedAt desc`.
   With more than eight of them it is one hole again.
 
-It settled the order of 394 of the 1,190 queries that had this hole. Nothing that was
+- **A value that is made from itself stays open**, as in `sort = sort.descending()`.
+
+It settled the order of 357 of the 1,190 queries that had this hole. Nothing that was
 understood before was lost, and 87% of all queries are understood.
+
+A second reader compared 30 of them with their callers, and all were right. Looking for
+code that could fool it, they found some that did, and one query it was wrong about: with
+Spring Data REST on the class path, requests reach the repository without any code. So
+build files are read as well now. In 19 of the repositories they name it, which made 37
+orders open again.
