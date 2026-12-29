@@ -874,6 +874,29 @@ fn an_object_that_is_only_made_if_there_is_none_is_one_case() {
     }
 }
 
+/// What a field gets counts for the object that was found and for the new one.
+#[test]
+fn a_change_of_one_of_two_objects_counts_for_both() {
+    let one = "Cart cart = carts.findByName(n).orElse(null);
+        if (cart == null) { cart = new Cart(); carts.save(cart); }";
+    for code in [
+        one,
+        "Cart cart = carts.findByName(n).orElseGet(() -> carts.save(new Cart()));",
+    ] {
+        let method = format!("void m(String n) {{ {code} cart.name = \"new\"; }}");
+        let all = lines(&method);
+        let has = |l: &String| l.starts_with("note: it changes name of cart");
+        assert!(all.iter().any(has), "{code} {all:?}");
+    }
+    // The condition that follows knows it as well.
+    let code = format!(
+        "void m(String n, Long id) {{ {one} cart.name = \"new\";
+         if (cart.name == null) carts.deleteById(id); }}"
+    );
+    let all = lines(&code);
+    assert!(!all.iter().any(|l| l.contains("delete from")), "{all:?}");
+}
+
 #[test]
 fn a_field_without_a_value_has_the_one_of_its_type() {
     let model = "package shop;
