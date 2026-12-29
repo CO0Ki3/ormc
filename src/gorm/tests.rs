@@ -278,6 +278,68 @@ func Setup() { Debug = true }
     }
 }
 
+/// What is written into a text in another way than with its own methods.
+#[test]
+fn a_text_knows_all_that_is_written_into_it() {
+    let shop = r#"
+package shop
+
+import (
+    "bytes"
+    "fmt"
+    "io"
+    "strings"
+    "text/template"
+    "gorm.io/gorm"
+)
+
+var db *gorm.DB
+
+func Print(all bool) {
+    var sql strings.Builder
+    fmt.Fprint(&sql, "select 1")
+    if !all {
+        fmt.Fprintf(&sql, " where id = %d", 5)
+    }
+    io.WriteString(&sql, " limit 1")
+    db.Exec(sql.String())
+}
+func Reset(again bool) {
+    var sql bytes.Buffer
+    sql.WriteString("select 1")
+    if again {
+        sql.Reset()
+        sql.WriteString("select 2")
+    }
+    db.Exec(sql.String())
+}
+func Template(t *template.Template) {
+    var sql strings.Builder
+    t.Execute(&sql, nil)
+    db.Exec(sql.String())
+}
+func Loop(ids []int) {
+    var sql strings.Builder
+    sql.WriteString("select 1")
+    for _, id := range ids {
+        fmt.Fprintf(&sql, " or %d", id)
+    }
+    db.Exec(sql.String())
+}
+func Empty() { db.Exec("") }
+"#;
+    let sent = sent_by(shop, "package common");
+    let of = |name: &str| -> Vec<&str> { sent[name].iter().map(|sql| &**sql).collect() };
+    assert_eq!(
+        of("Print"),
+        ["select 1 limit 1", "select 1 where id = 5 limit 1"]
+    );
+    assert_eq!(of("Reset"), ["select 1", "select 2"]);
+    for name in ["Template", "Loop", "Empty"] {
+        assert!(of(name)[0].contains("unknown"), "{name}: {sent:?}");
+    }
+}
+
 /// The order of a map in Rust is another one each time.
 #[test]
 fn the_order_is_always_the_same() {

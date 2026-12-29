@@ -3363,6 +3363,12 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         }
         // What is behind a pointer may change.
         for (_, arg) in &rest {
+            if let Value::Part(part) = arg
+                && let Some(Part::Builder(id)) = L::unwrap(part)
+            {
+                // `template.Execute(&text, data)`
+                self.go_write(*id, vec![Piece::Open(format!("what {text} writes"))]);
+            }
             if let Value::Object(o) = arg {
                 let name = text.rsplit('.').next().unwrap_or(text);
                 let reads = READS.iter().any(|word| name.contains(word));
@@ -3386,21 +3392,39 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         self.opaque(text, None, rest, span)
     }
 
+    /// Adds to a `strings.Builder` or `bytes.Buffer`.
+    fn go_write(&mut self, id: usize, pieces: Vec<Piece>) {
+        let go = self.library.go();
+        let outside = go.loops.last().is_some_and(|(_, _, b)| id < *b);
+        let pieces = match outside {
+            true => vec![Piece::Open("what a loop adds".into())],
+            false => pieces,
+        };
+        let path = self.path.clone();
+        self.library.go_mut().builders[id].push((path, pieces));
+    }
+
     fn go_build(&mut self, id: usize, name: &str, args: Args<'p, L::Part>) -> V<'p, L> {
         match name {
-            "WriteString" | "WriteByte" | "WriteRune" => {
+            "WriteString" | "WriteByte" | "WriteRune" | "Write" => {
                 let pieces = args
                     .first()
                     .map(|(_, v)| self.go_pieces(v))
                     .unwrap_or_default();
+                self.go_write(id, pieces);
+                Value::Unit
+            }
+            "Reset" => {
                 let go = self.library.go();
-                let outside = go.loops.last().is_some_and(|(_, _, b)| id < *b);
-                let pieces = match outside {
-                    true => vec![Piece::Open("what a loop adds".into())],
-                    false => pieces,
-                };
-                let path = self.path.clone();
-                self.library.go_mut().builders[id].push((path, pieces));
+                match go.loops.last().is_some_and(|(_, _, b)| id < *b) {
+                    true => self.go_write(id, vec![]),
+                    false => {
+                        let kept = self.path.clone().negate();
+                        for (path, _) in &mut self.library.go_mut().builders[id] {
+                            *path = path.clone().and(kept.clone());
+                        }
+                    }
+                }
                 Value::Unit
             }
             "String" => {
@@ -3408,8 +3432,42 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                 let pieces = self.go_pieces(&object);
                 self.go_texts(pieces)
             }
-            _ => symbol(format!("a text.{name}()")),
+            "Len" | "Cap" | "Grow" | "Available" | "Bytes" => symbol(format!("a text.{name}()")),
+            _ => {
+                self.go_write(
+                    id,
+                    vec![Piece::Open(format!("what {name}() does to a text"))],
+                );
+                symbol(format!("a text.{name}()"))
+            }
         }
+    }
+
+    /// `fmt.Fprintf(&text, "id = %d", id)`: what it writes, if the text is known.
+    fn go_print(&mut self, name: &str, args: &[V<'p, L>]) -> Option<V<'p, L>> {
+        let (first, rest) = args.split_first()?;
+        let Value::Part(part) = first else {
+            return None;
+        };
+        let Some(Part::Builder(id)) = L::unwrap(part) else {
+            return None;
+        };
+        let id = *id;
+        let pieces = match (name, rest) {
+            ("Fprintf", _) => {
+                let text = self.go_format(rest);
+                self.go_pieces(&text)
+            }
+            ("Fprint" | "WriteString", [one]) => self.go_pieces(one),
+            ("Fprintln", [one]) => {
+                let mut pieces = self.go_pieces(one);
+                pieces.push(Piece::Fixed("\n".into()));
+                pieces
+            }
+            _ => return None,
+        };
+        self.go_write(id, pieces);
+        Some(Value::Unit)
     }
 
     fn go_package_call(
@@ -3748,6 +3806,9 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             me.go_symbol(text.clone(), Some(ty), false)
         };
         Some(match (package, name, args) {
+            ("fmt", "Fprintf" | "Fprint" | "Fprintln", _) | ("io", "WriteString", _) => {
+                return self.go_print(name, args);
+            }
             ("fmt", "Sprintf", _) => self.go_format(args),
             ("fmt", "Sprint", [one]) => {
                 let pieces = self.go_pieces(one);

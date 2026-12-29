@@ -410,6 +410,9 @@ impl State {
     fn write_raw(&self, out: &mut Writer) {
         if let Some(cond) = &self.raw {
             out.condition(cond, &self.table, None);
+            if out.sql.trim().is_empty() {
+                out.hole("a statement without text");
+            }
         }
     }
 
