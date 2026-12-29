@@ -6,8 +6,11 @@ import static shop.loads.QBranch.branch;
 import static shop.loads.QBuyer.buyer;
 import static shop.loads.QCard.card;
 import static shop.loads.QCatalog.catalog;
+import static shop.loads.QCatalogOrder.catalogOrder;
 import static shop.loads.QCoded.coded;
+import static shop.loads.QComplaint.complaint;
 import static shop.loads.QDisplay.display;
+import static shop.loads.QEscalation.escalation;
 import static shop.loads.QInvoice.invoice;
 import static shop.loads.QLabel.label;
 import static shop.loads.QLetter.letter;
@@ -1044,5 +1047,45 @@ public class KindsOfQueryDsl {
 
     public List<Display> valuesContains() {
         return queries.selectFrom(display).where(display.notes.contains("x")).fetch();
+    }
+
+    public List<Purchase> twoWays() {
+        return queries.selectFrom(purchase).where(purchase.buyer.name.eq("x")).orderBy(purchase.giftFor.name.asc()).fetch();
+    }
+
+    public List<Purchase> twoWaysAndFetch() {
+        return queries.selectFrom(purchase).leftJoin(purchase.sentTo).fetchJoin().where(purchase.buyer.name.eq("x")).orderBy(purchase.giftFor.name.asc()).fetch();
+    }
+
+    public List<Purchase> furtherOrder() {
+        return queries.selectFrom(purchase).orderBy(purchase.buyer.city.name.asc()).fetch();
+    }
+
+    public List<Purchase> furtherOrderAndWhere() {
+        return queries.selectFrom(purchase).where(purchase.buyer.name.eq("x")).orderBy(purchase.buyer.city.name.asc()).fetch();
+    }
+
+    public List<Purchase> furtherWhereAndOrder() {
+        return queries.selectFrom(purchase).where(purchase.buyer.city.name.eq("x")).orderBy(purchase.buyer.name.asc()).fetch();
+    }
+
+    public List<Purchase> furtherId() {
+        return queries.selectFrom(purchase).where(purchase.buyer.city.id.eq(1L)).orderBy(purchase.buyer.city.id.asc()).fetch();
+    }
+
+    public List<Page> ownerBetween() {
+        return queries.select(page).from(catalogOrder).join(catalogOrder.catalog, catalog).join(catalog.pages, page).fetch();
+    }
+
+    public List<com.querydsl.core.Tuple> ownerBetweenAndRoot() {
+        return queries.select(catalogOrder, page).from(catalogOrder).join(catalogOrder.catalog, catalog).join(catalog.pages, page).fetch();
+    }
+
+    public List<Escalation> unusedBeforeUsed() {
+        return queries.selectFrom(escalation).join(escalation.complaint, complaint).join(complaint.refund, refund).join(refund.purchase, purchase).fetch();
+    }
+
+    public List<Refund> unusedChain() {
+        return queries.selectFrom(refund).join(refund.purchase, purchase).leftJoin(purchase.buyer, buyer).fetch();
     }
 }

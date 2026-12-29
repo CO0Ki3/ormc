@@ -62,6 +62,18 @@ public interface OtherSideKind extends JpaRepository<Member, Long> {
     @Query("select m.card, count(m) from Member m group by m.card")
     List<Object> groupByIt();
 
+    @Query("select m.card, count(m) from Member m where m.card.number = 'x' group by m.card order by count(m) desc, m.card.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(m) from Member m group by m.card order by m.card.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select a, count(m) from Member m join m.card a group by a order by a.id")
+    List<Object> groupByJoined();
+
+    @Query("select m.card from Member m where m.card.id > 1 order by m.card.id")
+    List<Object> selectAndOrderById();
+
     @Query("select m from Member m left join m.card a where m.card is null")
     List<Member> joinedIsNull();
 

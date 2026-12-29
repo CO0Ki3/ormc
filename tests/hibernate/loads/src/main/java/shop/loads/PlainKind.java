@@ -62,6 +62,18 @@ public interface PlainKind extends JpaRepository<Purchase, Long> {
     @Query("select p.giftFor, count(p) from Purchase p group by p.giftFor")
     List<Object> groupByIt();
 
+    @Query("select p.giftFor, count(p) from Purchase p where p.giftFor.name = 'x' group by p.giftFor order by count(p) desc, p.giftFor.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(p) from Purchase p group by p.giftFor order by p.giftFor.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select a, count(p) from Purchase p join p.giftFor a group by a order by a.id")
+    List<Object> groupByJoined();
+
+    @Query("select p.giftFor from Purchase p where p.giftFor.id > 1 order by p.giftFor.id")
+    List<Object> selectAndOrderById();
+
     @Query("select p from Purchase p left join p.giftFor a where p.giftFor is null")
     List<Purchase> joinedIsNull();
 

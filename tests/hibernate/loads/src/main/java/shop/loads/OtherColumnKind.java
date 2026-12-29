@@ -62,6 +62,18 @@ public interface OtherColumnKind extends JpaRepository<Scan, Long> {
     @Query("select s.coded, count(s) from Scan s group by s.coded")
     List<Object> groupByIt();
 
+    @Query("select s.coded, count(s) from Scan s where s.coded.name = 'x' group by s.coded order by count(s) desc, s.coded.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(s) from Scan s group by s.coded order by s.coded.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select a, count(s) from Scan s join s.coded a group by a order by a.id")
+    List<Object> groupByJoined();
+
+    @Query("select s.coded from Scan s where s.coded.id > 1 order by s.coded.id")
+    List<Object> selectAndOrderById();
+
     @Query("select s from Scan s left join s.coded a where s.coded is null")
     List<Scan> joinedIsNull();
 

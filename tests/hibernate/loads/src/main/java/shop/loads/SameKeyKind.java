@@ -62,6 +62,18 @@ public interface SameKeyKind extends JpaRepository<Invoice, Long> {
     @Query("select i.letter, count(i) from Invoice i group by i.letter")
     List<Object> groupByIt();
 
+    @Query("select i.letter, count(i) from Invoice i where i.letter.text = 'x' group by i.letter order by count(i) desc, i.letter.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(i) from Invoice i group by i.letter order by i.letter.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select a, count(i) from Invoice i join i.letter a group by a order by a.id")
+    List<Object> groupByJoined();
+
+    @Query("select i.letter from Invoice i where i.letter.id > 1 order by i.letter.id")
+    List<Object> selectAndOrderById();
+
     @Query("select i from Invoice i left join i.letter a where i.letter is null")
     List<Invoice> joinedIsNull();
 

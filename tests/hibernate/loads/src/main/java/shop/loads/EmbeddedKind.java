@@ -61,6 +61,18 @@ public interface EmbeddedKind extends JpaRepository<Branch, Long> {
     @Query("select b.contact.via, count(b) from Branch b group by b.contact.via")
     List<Object> groupByIt();
 
+    @Query("select b.contact.via, count(b) from Branch b where b.contact.via.name = 'x' group by b.contact.via order by count(b) desc, b.contact.via.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(b) from Branch b group by b.contact.via order by b.contact.via.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select a, count(b) from Branch b join b.contact.via a group by a order by a.id")
+    List<Object> groupByJoined();
+
+    @Query("select b.contact.via from Branch b where b.contact.via.id > 1 order by b.contact.via.id")
+    List<Object> selectAndOrderById();
+
     @Query("select b from Branch b left join b.contact.via a where b.contact.via is null")
     List<Branch> joinedIsNull();
 

@@ -62,6 +62,18 @@ public interface RestrictedKind extends JpaRepository<Ad, Long> {
     @Query("select a.offer, count(a) from Ad a group by a.offer")
     List<Object> groupByIt();
 
+    @Query("select a.offer, count(a) from Ad a where a.offer.text = 'x' group by a.offer order by count(a) desc, a.offer.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(a) from Ad a group by a.offer order by a.offer.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select z, count(a) from Ad a join a.offer z group by z order by z.id")
+    List<Object> groupByJoined();
+
+    @Query("select a.offer from Ad a where a.offer.id > 1 order by a.offer.id")
+    List<Object> selectAndOrderById();
+
     @Query("select a from Ad a left join a.offer z where a.offer is null")
     List<Ad> joinedIsNull();
 

@@ -62,6 +62,18 @@ public interface RequiredOtherSideKind extends JpaRepository<Safe, Long> {
     @Query("select s.safeKey, count(s) from Safe s group by s.safeKey")
     List<Object> groupByIt();
 
+    @Query("select s.safeKey, count(s) from Safe s where s.safeKey.shape = 'x' group by s.safeKey order by count(s) desc, s.safeKey.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(s) from Safe s group by s.safeKey order by s.safeKey.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select a, count(s) from Safe s join s.safeKey a group by a order by a.id")
+    List<Object> groupByJoined();
+
+    @Query("select s.safeKey from Safe s where s.safeKey.id > 1 order by s.safeKey.id")
+    List<Object> selectAndOrderById();
+
     @Query("select s from Safe s left join s.safeKey a where s.safeKey is null")
     List<Safe> joinedIsNull();
 

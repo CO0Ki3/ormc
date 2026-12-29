@@ -62,6 +62,18 @@ public interface RequiredKeyKind extends JpaRepository<Refund, Long> {
     @Query("select r.region, count(r) from Refund r group by r.region")
     List<Object> groupByIt();
 
+    @Query("select r.region, count(r) from Refund r where r.region.name = 'x' group by r.region order by count(r) desc, r.region.id desc")
+    List<Object> groupByItAndOrderById();
+
+    @Query("select count(r) from Refund r group by r.region order by r.region.id")
+    List<Object> groupByIdOnly();
+
+    @Query("select a, count(r) from Refund r join r.region a group by a order by a.id")
+    List<Object> groupByJoined();
+
+    @Query("select r.region from Refund r where r.region.id > 1 order by r.region.id")
+    List<Object> selectAndOrderById();
+
     @Query("select r from Refund r left join r.region a where r.region is null")
     List<Refund> joinedIsNull();
 

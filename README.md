@@ -50,14 +50,18 @@ Hibernate:
 - [tests/hibernate](tests/hibernate) calls 396 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
-- 143 more queries run on tables with rows, since only then Hibernate loads what a query
-  leaves out. ormc predicts 139 of them and what follows, for both databases and with batches
+- 163 more queries run on tables with rows, since only then Hibernate loads what a query
+  leaves out. ormc predicts 159 of them and what follows, for both databases and with batches
   on or off. It reports the other four as not understood.
+- A table of 1,205 queries has 15 kinds of associations in every clause, with JPQL,
+  QueryDSL, criteria and names of methods. ormc predicts all of them.
 - In 522 public repositories it finds about 26,000 queries and understands 86% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.
 - Understood does not have to mean right. Of 120 such queries drawn at random and
-  compared with their source, 10 were wrong. Those are fixed, others will be there.
+  compared with their source, 10 were wrong. Those are fixed, others will be there. A
+  separate check of 28 random queries with what they load found 25 right, before the
+  mistakes were fixed.
 
 SQLAlchemy:
 
@@ -95,6 +99,9 @@ src/main/java/shop/OrderRepository.java:12 OrderRepository.findByStatus
   then for each distinct orders.buyer_id that is not null and not loaded yet
   select c1_0.id,... from customers c1_0 where c1_0.id=?
 ```
+
+If a page fetches a list with its rows, Hibernate sends no limit. It takes all rows and cuts
+the page in memory, which ormc says in a note.
 
 Some associations are loaded at once although they are `LAZY`: the side of a `@OneToOne`
 with `mappedBy`, and any that leads to a final class. The classes of Kotlin are final

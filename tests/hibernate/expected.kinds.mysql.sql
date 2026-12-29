@@ -103,8 +103,14 @@ select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from pu
 select p1_0.id,p1_0.buyer_id,gf1_0.id,gf1_0.city_id,gf1_0.name,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id where p1_0.id>? limit ?
 -- PlainKind.groupById
 select p1_0.gift_for_id,count(p1_0.id) from purchase p1_0 group by p1_0.gift_for_id
+-- PlainKind.groupByIdOnly
+select count(p1_0.id) from purchase p1_0 group by p1_0.gift_for_id order by p1_0.gift_for_id
 -- PlainKind.groupByIt
 select gf1_0.id,gf1_0.city_id,gf1_0.name,count(p1_0.id) from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id group by gf1_0.id
+-- PlainKind.groupByItAndOrderById
+select gf1_0.id,gf1_0.city_id,gf1_0.name,count(p1_0.id) from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id where gf1_0.name='x' group by gf1_0.id order by count(p1_0.id) desc,p1_0.gift_for_id desc
+-- PlainKind.groupByJoined
+select gf1_0.id,gf1_0.city_id,gf1_0.name,count(p1_0.id) from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id group by gf1_0.id order by gf1_0.id
 -- PlainKind.groupByProperty
 select gf1_0.name,count(p1_0.id) from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id group by gf1_0.name
 -- PlainKind.isNotNull
@@ -144,6 +150,8 @@ select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from pu
 select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id order by gf1_0.name
 -- PlainKind.select
 select gf1_0.id,gf1_0.city_id,gf1_0.name from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id
+-- PlainKind.selectAndOrderById
+select gf1_0.id,gf1_0.city_id,gf1_0.name from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id where p1_0.gift_for_id>1 order by p1_0.gift_for_id
 -- PlainKind.selectBoth
 select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total,gf1_0.id,gf1_0.city_id,gf1_0.name from purchase p1_0 join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id
 -- PlainKind.selectId
@@ -258,8 +266,14 @@ select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id from refund r1_
 select r1_0.id,r1_0.purchase_id,p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total,r1_0.made_in,r1_0.replacement_id from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id where r1_0.id>? limit ?
 -- RequiredKind.groupById
 select r1_0.purchase_id,count(r1_0.id) from refund r1_0 group by r1_0.purchase_id
+-- RequiredKind.groupByIdOnly
+select count(r1_0.id) from refund r1_0 group by r1_0.purchase_id order by r1_0.purchase_id
 -- RequiredKind.groupByIt
 select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total,count(r1_0.id) from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id group by p1_0.id
+-- RequiredKind.groupByItAndOrderById
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total,count(r1_0.id) from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id where p1_0.total=1 group by p1_0.id order by count(r1_0.id) desc,r1_0.purchase_id desc
+-- RequiredKind.groupByJoined
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total,count(r1_0.id) from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id group by p1_0.id order by p1_0.id
 -- RequiredKind.groupByProperty
 select p1_0.total,count(r1_0.id) from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id group by p1_0.total
 -- RequiredKind.isNotNull
@@ -299,6 +313,8 @@ select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id from refund r1_
 select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id order by p1_0.total
 -- RequiredKind.select
 select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id
+-- RequiredKind.selectAndOrderById
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id where r1_0.purchase_id>1 order by r1_0.purchase_id
 -- RequiredKind.selectBoth
 select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id,p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id
 -- RequiredKind.selectId
@@ -426,8 +442,14 @@ select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id from refund r1_
 select r1_0.id,r1_0.purchase_id,r1_0.made_in,r2_0.id,r2_0.name,r1_0.replacement_id from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in where r1_0.id>? limit ?
 -- RequiredKeyKind.groupById
 select r1_0.made_in,count(r1_0.id) from refund r1_0 group by r1_0.made_in
+-- RequiredKeyKind.groupByIdOnly
+select count(r1_0.id) from refund r1_0 group by r1_0.made_in order by r1_0.made_in
 -- RequiredKeyKind.groupByIt
 select r2_0.id,r2_0.name,count(r1_0.id) from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in group by r2_0.id
+-- RequiredKeyKind.groupByItAndOrderById
+select r2_0.id,r2_0.name,count(r1_0.id) from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in where r2_0.name='x' group by r2_0.id order by count(r1_0.id) desc,r1_0.made_in desc
+-- RequiredKeyKind.groupByJoined
+select r2_0.id,r2_0.name,count(r1_0.id) from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in group by r2_0.id order by r2_0.id
 -- RequiredKeyKind.groupByProperty
 select r2_0.name,count(r1_0.id) from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in group by r2_0.name
 -- RequiredKeyKind.isNotNull
@@ -467,6 +489,8 @@ select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id from refund r1_
 select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in order by r2_0.name
 -- RequiredKeyKind.select
 select r2_0.id,r2_0.name from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in
+-- RequiredKeyKind.selectAndOrderById
+select r2_0.id,r2_0.name from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in where r1_0.made_in>1 order by r1_0.made_in
 -- RequiredKeyKind.selectBoth
 select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id,r2_0.id,r2_0.name from refund r1_0 join region r2_0 on r2_0.id=r1_0.made_in
 -- RequiredKeyKind.selectId
@@ -599,8 +623,14 @@ select s1_0.id,s1_0.coded,s1_0.later from scan s1_0 left join coded c1_0 on c1_0
 select s1_0.id,c1_0.id,c1_0.code,c1_0.name,s1_0.later from scan s1_0 left join coded c1_0 on c1_0.code=s1_0.coded where s1_0.id>? limit ?
 -- OtherColumnKind.groupById
 select c1_0.id,count(s1_0.id) from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded group by c1_0.id
+-- OtherColumnKind.groupByIdOnly
+select count(s1_0.id) from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded group by s1_0.coded order by c1_0.id
 -- OtherColumnKind.groupByIt
 select c1_0.id,c1_0.code,c1_0.name,count(s1_0.id) from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded group by c1_0.id
+-- OtherColumnKind.groupByItAndOrderById
+select c1_0.id,c1_0.code,c1_0.name,count(s1_0.id) from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded where c1_0.name='x' group by c1_0.id order by count(s1_0.id) desc,c1_0.id desc
+-- OtherColumnKind.groupByJoined
+select c1_0.id,c1_0.code,c1_0.name,count(s1_0.id) from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded group by c1_0.id order by c1_0.id
 -- OtherColumnKind.groupByProperty
 select c1_0.name,count(s1_0.id) from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded group by c1_0.name
 -- OtherColumnKind.isNotNull
@@ -642,6 +672,8 @@ select s1_0.id,s1_0.coded,s1_0.later from scan s1_0 order by s1_0.coded
 select s1_0.id,s1_0.coded,s1_0.later from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded order by c1_0.name
 -- OtherColumnKind.select
 select c1_0.id,c1_0.code,c1_0.name from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded
+-- OtherColumnKind.selectAndOrderById
+select c1_0.id,c1_0.code,c1_0.name from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded where c1_0.id>1 order by c1_0.id
 -- OtherColumnKind.selectBoth
 select s1_0.id,s1_0.coded,s1_0.later,c1_0.id,c1_0.code,c1_0.name from scan s1_0 join coded c1_0 on c1_0.code=s1_0.coded
 -- OtherColumnKind.selectId
@@ -765,8 +797,14 @@ select count(b1_0.id) from branch b1_0 left join maker v1_0 on v1_0.id=b1_0.via_
 select count(b1_0.id) from branch b1_0 left join maker v1_0 on v1_0.id=b1_0.via_id where v1_0.name=?
 -- EmbeddedKind.groupById
 select b1_0.via_id,count(b1_0.id) from branch b1_0 group by b1_0.via_id
+-- EmbeddedKind.groupByIdOnly
+select count(b1_0.id) from branch b1_0 group by b1_0.via_id order by b1_0.via_id
 -- EmbeddedKind.groupByIt
 select v1_0.id,v1_0.name,count(b1_0.id) from branch b1_0 join maker v1_0 on v1_0.id=b1_0.via_id group by v1_0.id
+-- EmbeddedKind.groupByItAndOrderById
+select v1_0.id,v1_0.name,count(b1_0.id) from branch b1_0 join maker v1_0 on v1_0.id=b1_0.via_id where v1_0.name='x' group by v1_0.id order by count(b1_0.id) desc,b1_0.via_id desc
+-- EmbeddedKind.groupByJoined
+select v1_0.id,v1_0.name,count(b1_0.id) from branch b1_0 join maker v1_0 on v1_0.id=b1_0.via_id group by v1_0.id order by v1_0.id
 -- EmbeddedKind.groupByProperty
 select v1_0.name,count(b1_0.id) from branch b1_0 join maker v1_0 on v1_0.id=b1_0.via_id group by v1_0.name
 -- EmbeddedKind.isNotNull
@@ -806,6 +844,8 @@ select b1_0.id,b1_0.phone,b1_0.via_id from branch b1_0 order by b1_0.via_id
 select b1_0.id,b1_0.phone,b1_0.via_id from branch b1_0 join maker v2_0 on v2_0.id=b1_0.via_id order by v2_0.name
 -- EmbeddedKind.select
 select v1_0.id,v1_0.name from branch b1_0 join maker v1_0 on v1_0.id=b1_0.via_id
+-- EmbeddedKind.selectAndOrderById
+select v1_0.id,v1_0.name from branch b1_0 join maker v1_0 on v1_0.id=b1_0.via_id where b1_0.via_id>1 order by b1_0.via_id
 -- EmbeddedKind.selectBoth
 select b1_0.id,b1_0.phone,b1_0.via_id,v2_0.id,v2_0.name from branch b1_0 join maker v2_0 on v2_0.id=b1_0.via_id
 -- EmbeddedKind.selectId
@@ -933,8 +973,14 @@ select m1_0.id,m1_0.name from member m1_0 left join card c1_0 on m1_0.id=c1_0.me
 select m1_0.id,c1_0.id,c1_0.member_id,c1_0.number,m1_0.name from member m1_0 left join card c1_0 on m1_0.id=c1_0.member_id where m1_0.id>? limit ?
 -- OtherSideKind.groupById
 select c1_0.id,count(m1_0.id) from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id group by c1_0.id
+-- OtherSideKind.groupByIdOnly
+select count(m1_0.id) from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id group by c1_0.id order by c1_0.id
 -- OtherSideKind.groupByIt
 select c1_0.id,m1_0.id,m1_0.name,c1_0.number,count(m1_0.id) from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id group by c1_0.id
+-- OtherSideKind.groupByItAndOrderById
+select c1_0.id,m1_0.id,m1_0.name,c1_0.number,count(m1_0.id) from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id where c1_0.number='x' group by c1_0.id order by count(m1_0.id) desc,c1_0.id desc
+-- OtherSideKind.groupByJoined
+select c1_0.id,m1_0.id,m1_0.name,c1_0.number,count(m1_0.id) from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id group by c1_0.id order by c1_0.id
 -- OtherSideKind.groupByProperty
 select c1_0.number,count(m1_0.id) from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id group by c1_0.number
 -- OtherSideKind.isNotNull
@@ -974,6 +1020,8 @@ select m1_0.id,m1_0.name from member m1_0 join card c1_0 on m1_0.id=c1_0.member_
 select m1_0.id,m1_0.name from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id order by c1_0.number
 -- OtherSideKind.select
 select c1_0.id,m1_0.id,m1_0.name,c1_0.number from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id
+-- OtherSideKind.selectAndOrderById
+select c1_0.id,m1_0.id,m1_0.name,c1_0.number from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id where c1_0.id>1 order by c1_0.id
 -- OtherSideKind.selectBoth
 select m1_0.id,m1_0.name,c1_0.id,c1_0.number from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id
 -- OtherSideKind.selectId
@@ -1101,8 +1149,14 @@ select s1_0.id,s1_0.name from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.saf
 select s1_0.id,s1_0.name,sk1_0.id,sk1_0.safe_id,sk1_0.shape from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id where s1_0.id>? limit ?
 -- RequiredOtherSideKind.groupById
 select sk1_0.id,count(s1_0.id) from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id group by sk1_0.id
+-- RequiredOtherSideKind.groupByIdOnly
+select count(s1_0.id) from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id group by sk1_0.id order by sk1_0.id
 -- RequiredOtherSideKind.groupByIt
 select sk1_0.id,s1_0.id,s1_0.name,sk1_0.shape,count(s1_0.id) from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id group by sk1_0.id
+-- RequiredOtherSideKind.groupByItAndOrderById
+select sk1_0.id,s1_0.id,s1_0.name,sk1_0.shape,count(s1_0.id) from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id where sk1_0.shape='x' group by sk1_0.id order by count(s1_0.id) desc,sk1_0.id desc
+-- RequiredOtherSideKind.groupByJoined
+select sk1_0.id,s1_0.id,s1_0.name,sk1_0.shape,count(s1_0.id) from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id group by sk1_0.id order by sk1_0.id
 -- RequiredOtherSideKind.groupByProperty
 select sk1_0.shape,count(s1_0.id) from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id group by sk1_0.shape
 -- RequiredOtherSideKind.isNotNull
@@ -1142,6 +1196,8 @@ select s1_0.id,s1_0.name from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.saf
 select s1_0.id,s1_0.name from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id order by sk1_0.shape
 -- RequiredOtherSideKind.select
 select sk1_0.id,s1_0.id,s1_0.name,sk1_0.shape from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id
+-- RequiredOtherSideKind.selectAndOrderById
+select sk1_0.id,s1_0.id,s1_0.name,sk1_0.shape from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id where sk1_0.id>1 order by sk1_0.id
 -- RequiredOtherSideKind.selectBoth
 select s1_0.id,s1_0.name,sk1_0.id,sk1_0.shape from safe s1_0 join safe_key sk1_0 on s1_0.id=sk1_0.safe_id
 -- RequiredOtherSideKind.selectId
@@ -1269,8 +1325,14 @@ select i1_0.id,i1_0.number from invoice i1_0 left join letter l1_0 on l1_0.id=i1
 select i1_0.id,l1_0.id,l1_0.text,i1_0.number from invoice i1_0 left join letter l1_0 on l1_0.id=i1_0.id where i1_0.id>? limit ?
 -- SameKeyKind.groupById
 select l1_0.id,count(i1_0.id) from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id group by l1_0.id
+-- SameKeyKind.groupByIdOnly
+select count(i1_0.id) from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id group by l1_0.id order by l1_0.id
 -- SameKeyKind.groupByIt
 select l1_0.id,i1_0.id,i1_0.number,l1_0.text,count(i1_0.id) from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id group by l1_0.id
+-- SameKeyKind.groupByItAndOrderById
+select l1_0.id,i1_0.id,i1_0.number,l1_0.text,count(i1_0.id) from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id where l1_0.text='x' group by l1_0.id order by count(i1_0.id) desc,l1_0.id desc
+-- SameKeyKind.groupByJoined
+select l1_0.id,i1_0.id,i1_0.number,l1_0.text,count(i1_0.id) from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id group by l1_0.id order by l1_0.id
 -- SameKeyKind.groupByProperty
 select l1_0.text,count(i1_0.id) from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id group by l1_0.text
 -- SameKeyKind.isNotNull
@@ -1310,6 +1372,8 @@ select i1_0.id,i1_0.number from invoice i1_0 join letter l2_0 on l2_0.id=i1_0.id
 select i1_0.id,i1_0.number from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id order by l1_0.text
 -- SameKeyKind.select
 select l1_0.id,i1_0.id,i1_0.number,l1_0.text from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id
+-- SameKeyKind.selectAndOrderById
+select l1_0.id,i1_0.id,i1_0.number,l1_0.text from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id where l1_0.id>1 order by l1_0.id
 -- SameKeyKind.selectBoth
 select i1_0.id,i1_0.number,l1_0.id,l1_0.text from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id
 -- SameKeyKind.selectId
@@ -1437,8 +1501,14 @@ select count(a1_0.id) from ad a1_0 left join offer o1_0 on o1_0.id=a1_0.offer_id
 select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) where a1_0.id>? limit ?
 -- RestrictedKind.groupById
 select a1_0.offer_id,count(a1_0.id) from ad a1_0 group by a1_0.offer_id
+-- RestrictedKind.groupByIdOnly
+select count(a1_0.id) from ad a1_0 group by a1_0.offer_id order by a1_0.offer_id
 -- RestrictedKind.groupByIt
 select o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text,count(a1_0.id) from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) group by o1_0.id
+-- RestrictedKind.groupByItAndOrderById
+select o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text,count(a1_0.id) from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) where o1_0.text='x' group by o1_0.id order by count(a1_0.id) desc,a1_0.offer_id desc
+-- RestrictedKind.groupByJoined
+select o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text,count(a1_0.id) from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) group by o1_0.id order by o1_0.id
 -- RestrictedKind.groupByProperty
 select o1_0.text,count(a1_0.id) from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) group by o1_0.text
 -- RestrictedKind.isNotNull
@@ -1478,6 +1548,8 @@ select a1_0.id,a1_0.offer_id from ad a1_0 order by a1_0.offer_id
 select a1_0.id,a1_0.offer_id from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) order by o1_0.text
 -- RestrictedKind.select
 select o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0)
+-- RestrictedKind.selectAndOrderById
+select o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) where a1_0.offer_id>1 order by a1_0.offer_id
 -- RestrictedKind.selectBoth
 select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0)
 -- RestrictedKind.selectId
@@ -1907,6 +1979,14 @@ select b1_0.id,b1_0.phone,b1_0.via_id from branch b1_0 left join maker v1_0 on v
 select b1_0.id,b1_0.phone,b1_0.via_id from branch b1_0 where b1_0.via_id=? order by b1_0.via_id
 -- KindsOfQueryDsl.embeddedWhereItAndOrder
 select b1_0.id,b1_0.phone,b1_0.via_id from branch b1_0 join maker v2_0 on v2_0.id=b1_0.via_id where b1_0.via_id is not null order by v2_0.name
+-- KindsOfQueryDsl.furtherId
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer b1_0 on b1_0.id=p1_0.buyer_id where b1_0.city_id=? order by b1_0.city_id
+-- KindsOfQueryDsl.furtherOrder
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join city c1_0 on c1_0.id=b1_0.city_id order by c1_0.name
+-- KindsOfQueryDsl.furtherOrderAndWhere
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join city c1_0 on c1_0.id=b1_0.city_id where b1_0.name=? order by c1_0.name
+-- KindsOfQueryDsl.furtherWhereAndOrder
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id join city c1_0 on c1_0.id=b1_0.city_id where c1_0.name=? order by b1_0.name
 -- KindsOfQueryDsl.linkAny
 select d1_0.id,d1_0.name from display d1_0 where exists(select 1 from display_label l1_0 join label l1_1 on l1_1.id=l1_0.labels_id where l1_1.text=? and d1_0.id=l1_0.display_id)
 -- KindsOfQueryDsl.linkAnyId
@@ -2043,6 +2123,10 @@ select m1_0.id,m1_0.name from member m1_0 left join card c1_0 on m1_0.id=c1_0.me
 select m1_0.id,m1_0.name from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id where c1_0.id=? order by c1_0.id
 -- KindsOfQueryDsl.otherSideWhereItAndOrder
 select m1_0.id,m1_0.name from member m1_0 join card c1_0 on m1_0.id=c1_0.member_id where c1_0.id is not null order by c1_0.number
+-- KindsOfQueryDsl.ownerBetween
+select p1_0.id,c1_0.id,c1_0.maker_id,c1_0.name,p1_0.printer_id,p1_0.title from catalog_order co1_0 join catalog c1_0 on c1_0.id=co1_0.catalog_id join page p1_0 on c1_0.id=p1_0.catalog_id
+-- KindsOfQueryDsl.ownerBetweenAndRoot
+select co1_0.id,co1_0.catalog_id,p1_0.id,c1_0.id,c1_0.maker_id,c1_0.name,p1_0.printer_id,p1_0.title from catalog_order co1_0 join catalog c1_0 on c1_0.id=co1_0.catalog_id join page p1_0 on c1_0.id=p1_0.catalog_id
 -- KindsOfQueryDsl.plainAliasAndOrder
 select p1_0.id,p1_0.buyer_id,gf1_0.id,gf1_0.city_id,gf1_0.name,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id where gf1_0.id=? order by gf1_0.name
 -- KindsOfQueryDsl.plainCount
@@ -2351,6 +2435,14 @@ select i1_0.id,i1_0.number from invoice i1_0 left join letter l1_0 on l1_0.id=i1
 select i1_0.id,i1_0.number from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id where l1_0.id=? order by l1_0.id
 -- KindsOfQueryDsl.sameKeyWhereItAndOrder
 select i1_0.id,i1_0.number from invoice i1_0 join letter l1_0 on l1_0.id=i1_0.id where l1_0.id is not null order by l1_0.text
+-- KindsOfQueryDsl.twoWays
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id join buyer b1_0 on b1_0.id=p1_0.buyer_id where b1_0.name=? order by gf1_0.name
+-- KindsOfQueryDsl.twoWaysAndFetch
+select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,st1_0.id,st1_0.country_id,st1_0.name,p1_0.total from purchase p1_0 left join city st1_0 on st1_0.id=p1_0.sent_to_id left join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id join buyer b1_0 on b1_0.id=p1_0.buyer_id where b1_0.name=? order by gf1_0.name
+-- KindsOfQueryDsl.unusedBeforeUsed
+select e1_0.id,e1_0.complaint_id from escalation e1_0 join complaint c1_0 on c1_0.id=e1_0.complaint_id join refund r1_0 on r1_0.id=c1_0.refund_id
+-- KindsOfQueryDsl.unusedChain
+select r1_0.id,r1_0.purchase_id,r1_0.made_in,r1_0.replacement_id from refund r1_0 join purchase p1_0 on p1_0.id=r1_0.purchase_id
 -- KindsOfQueryDsl.valuesAny
 select d1_0.id,d1_0.name from display d1_0 where exists(select 1 from display d2_0 join display_notes n1_0 on d2_0.id=n1_0.display_id where d2_0.id=d1_0.id and n1_0.notes=?)
 -- KindsOfQueryDsl.valuesContains

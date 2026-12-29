@@ -238,7 +238,8 @@ rows for 143 queries, and a recording of its own.
   have passwords in them, so only the answer is kept, and never their text.
 - **An entity graph turns the rest off.** What `@EntityGraph` does not name is loaded later
   even if it is `EAGER`, unless the graph has the type `LOAD`.
-- **`mappedBy` has no batches.** One row after the other is asked for, whatever the setting.
+- **`mappedBy` has no batches** for a one-to-one, and one row after the other is asked for,
+  unless its key is the id of the other entity as well.
 
 In the 522 repositories 2,443 of 27,195 queries got something that follows them. For about
 475 of them there is only something because the classes of Kotlin are final. 154 queries that
@@ -255,6 +256,34 @@ before had no required association, no order of a collection and no graph next t
 Fixing them changed 1,128 statements in 582 queries, two thirds of them for the key of a
 required association that Hibernate selects as well. Ten were compared with their source, and
 all were right.
+
+## A table instead of examples
+
+Mistakes in what Hibernate sends came to light one at a time, each time somebody asked it
+something new. So `tests/hibernate` has a table now: 15 kinds of associations, from one that
+is always there to one whose key refers to another column, in select, fetch, where, order by,
+is null, group by, count and pages. A script wrote the 1,205 queries, and Hibernate takes
+every one of them. Of the first 583, ormc had 128 wrong without a word and 95 as a hole. Now
+all are the same, for both databases.
+
+- **Who writes the query decides as well.** JPQL goes along a join of the same association
+  that is there already. A path of the criteria API does not go along a left join of the code,
+  and neither do the queries that Spring makes from names. QueryDSL makes a left join of its
+  own for an order, unless the path is in the query by then.
+- **A page of a fetched list is cut in memory.** The statement has no limit, so it is known in
+  full and no hole. But it is what a reviewer wants to see, so there is a note.
+- **An inner join can be missing too.** If the mapping says that there always is one and the
+  query does not use it, Hibernate leaves it out.
+
+It changed 1,161 statements in 543 queries of the 522 repositories. 535 of them only had the
+wrong kind of join, and 127 had a limit that is never sent. Twelve were compared with their
+source, and all were right. 71 queries cut a page in memory. Without the tests, 86.3% of the
+queries are understood, after 86.0%.
+
+An independent reader compared 28 random queries with what they load, and 25 were right. The
+reader also wrote about 110 entities to look for more, and found an element that brings its
+owner along, numbers of aliases, and queries that were not reported at all because the file
+imports `jakarta.persistence.*`. All of that is fixed or gives a hole.
 
 ## SQLAlchemy
 
