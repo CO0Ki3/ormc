@@ -3262,14 +3262,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     let element = L::element_of(self, text);
                     let element = element.unwrap_or_else(|| symbol(format!("a value of {text}")));
                     let result = self.apply(arg, vec![element.clone(), element]);
-                    let result = self.settle(result);
-                    let is_object = |v: &Value<'p, L::Part>| matches!(v, Value::Object(_));
-                    let is_made = match &result {
-                        Value::Choice(items) => items.iter().all(|(_, v)| is_object(v)),
-                        one => is_object(one),
-                    };
-                    if is_made {
-                        made = Some(result.clone());
+                    if L::CONSTRUCTORS {
+                        let result = self.settle(result.clone());
+                        let is_object = |v: &Value<'p, L::Part>| matches!(v, Value::Object(_));
+                        let is_made = match &result {
+                            Value::Choice(items) => items.iter().all(|(_, v)| is_object(v)),
+                            one => is_object(one),
+                        };
+                        if is_made {
+                            made = Some(result);
+                        }
                     }
                     if self.is_part(&result) {
                         part = Some(format!("{text} decides what happens to it"));

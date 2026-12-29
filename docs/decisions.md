@@ -308,7 +308,7 @@ they send. It follows from the mapping and from the object.
 - **Equal ones are shown once.** There is no declaration, and what a call sends depends on the
   code around it. But most calls of a method send the same, and hundreds of `findById` would
   hide the queries. So they stand together behind the queries, with their places. In one project
-  this is half of the lines.
+  the report has a third less lines.
 - **The object is followed, not the call.** `new Cart()` is new, what a query gave has a row,
   and in one transaction it is in the session. The code also says what the object holds: a cart
   without items needs no insert for them. This is only believed if all code that had the
@@ -338,7 +338,7 @@ they send. It follows from the mapping and from the object.
   in all of them if there is no condition. 885 of 1,120 calls were right at once. Most of the
   others had a few common reasons that no single example had shown.
 
-In the 522 repositories it takes 12% more time than without the calls. No place in main code has
+In the 522 repositories it takes 14% more time than without the calls. No place in main code has
 lost its query. An independent reader compared 30 random calls and found 24 right. The six others
 were an id of two columns, a missing insert, a subclass, an alias, a condition in a helper and a
 primitive id. The reader also wrote a service with 44 functions, and it is in the recording now.
