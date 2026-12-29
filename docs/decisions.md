@@ -392,8 +392,8 @@ statements without a word. So the rule became stricter:
   the associations that were loaded, a new one has a key after `Create`, and one from
   outside can have anything.
 
-With that it finds 85,575 queries and understands 74,883 of them (87.5%), or 81.5% if
-every repository counts the same. 8,673 of them are in one repository that did not finish
+With that it finds 85,593 queries and understands 74,902 of them (87.5%), or 81.5% if
+every repository counts the same. 8,680 of them are in one repository that did not finish
 before. The script finds nothing for 1.7% of the functions. The most common reasons left
 are functions with too many conditions, which are in few and large repositories, text that
 is only known when the code runs, and types and tables that depend on the caller.
