@@ -198,6 +198,10 @@ common hole of all. `orders.rs` goes back from the parameter to the calls of the
   With more than eight of them it is one hole again.
 
 - **A value that is made from itself stays open**, as in `sort = sort.descending()`.
+- **A request has a default.** A method that answers requests gets the order of the
+  request, which stays a hole, or without one the order in `@PageableDefault` or
+  `@SortDefault`, which is known. The hole says what can be asked for, since Spring only
+  allows properties of the entity. It counts as not understood all the same.
 
 It settled the order of 357 of the 1,190 queries that had this hole. Nothing that was
 understood before was lost, and 87% of all queries are understood.
