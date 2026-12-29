@@ -565,6 +565,17 @@ impl<'a> Body<'a> {
         if self.class.is_none() {
             global_names(self.s, block, &mut changed);
         }
+        if self.class.is_some() {
+            // The last value is the one that a class keeps, if nothing decides about it.
+            let mut plain: HashMap<String, usize> = HashMap::new();
+            for name in children(block)
+                .into_iter()
+                .filter_map(|n| assigned(self.s, n))
+            {
+                *plain.entry(name).or_default() += 1;
+            }
+            changed.retain(|name, (times, _)| plain.get(name) != Some(times));
+        }
         for node in children(block) {
             self.member(node, &changed, &mut out);
         }
@@ -581,7 +592,7 @@ impl<'a> Body<'a> {
                 known.contains(*name) && !self.places.keeps(name) && !has(&out, name)
             })
             .collect();
-        rest.sort_by_key(|(_, (_, span))| *span);
+        rest.sort_by_key(|(name, (_, span))| (*span, *name));
         for (name, (_, span)) in rest {
             let kind = ExprKind::Unknown("has its value from other statements".into());
             let init = Some(Expr { kind, span: *span });
@@ -611,8 +622,11 @@ impl<'a> Body<'a> {
                         let ty = assignment.child_by_field_name("type");
                         let ty = ty.map(|n| python_type(s.text(n)));
                         let init = value.map(|n| self.value(n));
-                        let name = s.text(target).into();
-                        out.fields.push(field(name, ty, init, s.span(target)));
+                        let new = field(s.text(target).into(), ty, init, s.span(target));
+                        match out.fields.iter_mut().find(|f| f.name == new.name) {
+                            Some(old) => *old = new,
+                            None => out.fields.push(new),
+                        }
                         return;
                     }
                 }
@@ -2095,6 +2109,19 @@ fn count(s: &Source, node: Node, out: &mut HashMap<String, (usize, Span)>) {
         };
         out.entry(name).or_insert((0, s.span(node))).0 += times;
     }
+}
+
+/// The name in `name = value`, where the value is no assignment as well.
+fn assigned(s: &Source, node: Node) -> Option<String> {
+    let single = children(node).first().copied();
+    let assignment = single.filter(|n| {
+        node.kind() == "expression_statement"
+            && n.kind() == "assignment"
+            && n.child_by_field_name("right")
+                .is_some_and(|v| v.kind() != "assignment")
+    })?;
+    let target = assignment.child_by_field_name("left")?;
+    (target.kind() == "identifier").then(|| s.text(target).into())
 }
 
 /// The names of the module that its functions change.
