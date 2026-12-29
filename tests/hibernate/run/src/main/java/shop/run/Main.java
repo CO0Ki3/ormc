@@ -5,6 +5,8 @@ import jakarta.persistence.EntityManager;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Type;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -14,13 +16,18 @@ import java.util.logging.LogManager;
 import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import shop.BankPayment;
 import shop.CardPayment;
 import shop.ColdParcel;
 import shop.Customer;
+import shop.CustomerRepository;
 import shop.GiftParcel;
 import shop.KotlinSearch;
 import shop.Order;
+import shop.OrderRepository;
 import shop.OrderLine;
 import shop.OrderStatus;
 import shop.Parcel;
@@ -34,6 +41,8 @@ import shop.Tag;
 /** Calls every query with every combination of arguments, and prints the SQL that Hibernate sends. */
 public class Main {
     private static final List<String> SENT = new ArrayList<>();
+    private static Customer CUSTOMER;
+    private static Order ORDER;
 
     public static void main(String[] args) throws Exception {
         LogManager.getLogManager().reset();
@@ -61,23 +70,33 @@ public class Main {
             return sql;
         });
         try (var factory = configuration.buildSessionFactory(); var manager = factory.createEntityManager()) {
+            CUSTOMER = manager.getReference(Customer.class, 1L);
+            ORDER = manager.getReference(Order.class, 1L);
             var queries = new JPAQueryFactory(manager);
             for (Object target : List.of(new Shapes(queries), new Search(queries), new KotlinSearch(queries))) {
-                Method[] methods = target.getClass().getDeclaredMethods();
-                Arrays.sort(methods, Comparator.comparing(Method::getName));
-                for (Method method : methods) {
-                    if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
-                        call(target, method, manager);
-                    }
-                }
+                calls(target, target.getClass(), manager);
+            }
+            var repositories = new JpaRepositoryFactory(manager);
+            for (Class<?> type : List.of(CustomerRepository.class, OrderRepository.class)) {
+                calls(repositories.getRepository(type), type, manager);
             }
         }
     }
 
-    private static void call(Object target, Method method, EntityManager manager) throws Exception {
+    private static void calls(Object target, Class<?> type, EntityManager manager) throws Exception {
+        Method[] methods = type.getDeclaredMethods();
+        Arrays.sort(methods, Comparator.comparing(Method::getName));
+        for (Method method : methods) {
+            if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
+                call(target, type, method, manager);
+            }
+        }
+    }
+
+    private static void call(Object target, Class<?> owner, Method method, EntityManager manager) throws Exception {
         var all = new TreeSet<String>();
         String problem = null;
-        for (List<Object> arguments : combinations(method.getParameterTypes())) {
+        for (List<Object> arguments : combinations(method.getGenericParameterTypes())) {
             SENT.clear();
             manager.getTransaction().begin();
             try {
@@ -91,13 +110,13 @@ public class Main {
         if (all.isEmpty()) {
             throw new IllegalStateException(method + " sent nothing: " + problem);
         }
-        System.out.println("-- " + target.getClass().getSimpleName() + "." + method.getName());
+        System.out.println("-- " + owner.getSimpleName() + "." + method.getName());
         all.forEach(System.out::println);
     }
 
-    private static List<List<Object>> combinations(Class<?>[] types) {
+    private static List<List<Object>> combinations(Type[] types) {
         List<List<Object>> all = List.of(List.of());
-        for (Class<?> type : types) {
+        for (Type type : types) {
             List<List<Object>> longer = new ArrayList<>();
             for (List<Object> start : all) {
                 for (Object value : values(type)) {
@@ -111,14 +130,23 @@ public class Main {
         return all;
     }
 
-    private static List<Object> values(Class<?> type) {
+    private static List<Object> values(Type type) {
+        String name = type.getTypeName();
+        if (name.contains("<") && name.contains("OrderStatus")) return List.of(List.of(OrderStatus.PAID, OrderStatus.PLACED));
+        if (name.endsWith("List<java.lang.Long>")) return List.of(List.of(1L, 2L));
+        if (name.endsWith("List<java.lang.String>")) return List.of(List.of("a", "b"));
+        if (name.endsWith("List<shop.Customer>")) return List.of(List.of(CUSTOMER, CUSTOMER));
+        if (type == Customer.class) return List.of(CUSTOMER);
+        if (type == Order.class) return List.of(ORDER);
+        if (type == LocalDateTime.class) return List.of(LocalDateTime.of(2026, 1, 1, 0, 0));
+        // Not the first page, since an empty one has nothing to count.
+        if (type == Pageable.class) return List.of(PageRequest.of(1, 10));
         if (type == boolean.class) return List.of(true, false);
         if (type == long.class) return List.of(1L);
         if (type == int.class) return List.of(1);
         if (type == String.class) return Arrays.asList(null, "", "a");
         if (type == Long.class) return Arrays.asList(null, 1L);
         if (type == Integer.class) return Arrays.asList(null, 1);
-        if (type == List.class) return List.of(List.of(OrderStatus.PAID, OrderStatus.PLACED));
         if (type == OrderStatus.class) {
             var values = new ArrayList<Object>(Arrays.asList(OrderStatus.values()));
             values.add(null);
