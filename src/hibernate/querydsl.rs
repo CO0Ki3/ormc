@@ -29,6 +29,8 @@ pub struct QueryDsl<'p> {
     pub specs: Vec<V<'p>>,
     /// Objects in an `Optional`, and those that a builder of Lombok makes.
     pub kept: Vec<V<'p>>,
+    /// The entities of the lists that come from the database, by their texts.
+    pub rows: HashMap<String, String>,
     /// The names of the repositories, and the functions that run in a transaction.
     pub repositories: HashSet<String>,
     pub transactional: HashSet<*const Function>,
@@ -373,6 +375,7 @@ impl<'p> QueryDsl<'p> {
             repositories: super::calls::repositories(&names, &model),
             transactional: super::calls::transactional(&names),
             kept: vec![],
+            rows: HashMap::new(),
             model,
             criteria: vec![],
             roots: vec![],
@@ -438,6 +441,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         self.typed.clear();
         self.specs.clear();
         self.kept.clear();
+        self.rows.clear();
         self.loops.clear();
     }
 
@@ -881,6 +885,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             Value::Type(ty) if ty == "Specification" => self.spec_static(name, &args),
             Value::Type(ty) => self.static_call(&ty, name, args, span),
             Value::Unknown(why) => {
+                // What it does with every element, it does to an unknown number of them.
+                if args.iter().any(|(_, v)| matches!(v, Value::Function(_))) {
+                    self.enter_loop();
+                    self.opaque(name, None, args, span);
+                    self.leave_loop();
+                }
                 // Other libraries have few methods of these names.
                 let sends = [
                     "fetch",
@@ -898,6 +908,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 self.paginate(&args, span)
             }
             object => {
+                if let Value::Object(o) = &object
+                    && super::calls::is_optional(name)
+                    && self.has_state(o)
+                    && self.names.method(o.ty, name, args.len()).is_none()
+                {
+                    let id = self.keep(object);
+                    return self.optional_call(id, name, args, span);
+                }
                 let sent = self.executor_call(&object, name, &args, span);
                 match sent.or_else(|| self.repository_call(&object, name, &args, span)) {
                     Some(value) => value,
@@ -1076,7 +1094,11 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 None => vec![],
             },
             "fetch" | "fetchOne" | "execute" | "stream" | "iterate" | "createQuery" => {
-                return self.sent_as(self.library.queries[id].clone(), span);
+                let rows = self.sent_as(self.library.queries[id].clone(), span);
+                return match name {
+                    "fetchOne" => self.one_of(rows),
+                    _ => rows,
+                };
             }
             "fetchFirst" => {
                 let mut query = self.library.queries[id].clone();
@@ -1085,7 +1107,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     kind: ClauseKind::Limit(number("1")),
                     span,
                 });
-                return self.sent_as(query, span);
+                let rows = self.sent_as(query, span);
+                return self.one_of(rows);
             }
             "fetchCount" => return self.sent_as(counting(&self.library.queries[id], span), span),
             "fetchResults" => {
@@ -1143,6 +1166,18 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     }
 
     fn sent_as(&mut self, query: Query, span: Span) -> V<'p> {
+        let selected = query.clauses.iter().rev().find_map(|c| match &c.kind {
+            ClauseKind::Select(items) => Some(items.clone()),
+            _ => None,
+        });
+        let entity = match selected.as_deref() {
+            Some([one]) => self.entity_of(one),
+            _ => None,
+        };
+        if let Some(entity) = entity {
+            let text = format!("the result of line {}", span.line);
+            self.library.rows.insert(text, entity);
+        }
         for one in statements(&self.library.model.clone(), query) {
             self.send(one, span);
         }

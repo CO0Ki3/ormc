@@ -1123,11 +1123,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         let beside = own && L::BESIDE < usize::MAX;
         let (budget, before) = (L::BESIDE.min(left()), left());
-        let mut changed = vec![];
+        let changed: Vec<_> = match beside || aside {
+            true => vars.values().chain(&this).cloned().collect(),
+            false => vec![],
+        };
         if beside {
             self.limit = self.limit.min(self.steps + L::BESIDE);
             allow(budget);
-            changed.extend(vars.values().chain(&this).cloned());
         }
         self.muted += own as usize;
         let value = self.run(callee, None, this, vars);
@@ -1137,7 +1139,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             gave_up |= exhausted();
             allow(before - (budget - left()));
             if gave_up {
-                self.forget(changed);
+                self.forget(changed.clone());
+            }
+        }
+        if gave_up {
+            for value in &changed {
+                if let Value::Object(object) = self.settle(value.clone()) {
+                    L::leaves(self, &object);
+                }
             }
         }
         self.limit = limit;

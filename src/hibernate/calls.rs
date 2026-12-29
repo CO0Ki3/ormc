@@ -268,6 +268,43 @@ pub fn uses_repository(file: &File, repositories: &HashSet<String>) -> bool {
     file.types.iter().any(|t| has(t, repositories))
 }
 
+/// Methods of an `Optional`, which no entity has.
+pub fn is_optional(name: &str) -> bool {
+    [
+        "orElseThrow",
+        "orElse",
+        "orElseGet",
+        "ifPresent",
+        "ifPresentOrElse",
+        "isPresent",
+    ]
+    .contains(&name)
+}
+
+/// What a method that a repository declares gives back.
+enum Returned {
+    One,
+    Optional,
+    Several,
+}
+
+fn returned(function: &Function, entity: &str) -> Option<Returned> {
+    let ty = function.returns.as_ref()?;
+    let is_it = |ty: &crate::program::TypeRef| last(&ty.name) == entity;
+    let holds = ty.args.first().is_some_and(is_it);
+    match last(&ty.name) {
+        _ if is_it(ty) => Some(Returned::One),
+        "Optional" if holds => Some(Returned::Optional),
+        "List" | "Set" | "Collection" | "Stream" | "Page" | "Slice" | "Iterable"
+        | "MutableList"
+            if holds =>
+        {
+            Some(Returned::Several)
+        }
+        _ => None,
+    }
+}
+
 /// A text that reads well as the name of an object.
 fn is_short(text: &str) -> bool {
     let fits = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
@@ -396,7 +433,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
         let Value::Object(object) = object else {
             // The code gives the id, so an object without one is a mistake.
-            return match entity.has_free_id() {
+            let is_stored = entity.has_free_id() || self.is_row(&self.text(object));
+            return match is_stored {
                 true => Guard::NEVER,
                 false => unknown,
             };
@@ -533,8 +571,33 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         value
     }
 
+    pub fn has_state(&self, object: &Object<'p, Part>) -> bool {
+        object.fields.borrow().contains_key(STATE)
+    }
+
+    /// The only row, if these are the rows of an entity.
+    pub fn one_of(&mut self, rows: V<'p>) -> V<'p> {
+        let text = self.text(&rows);
+        match self.library.rows.get(&text).cloned() {
+            Some(entity) => self.found(&entity, text, true),
+            None => rows,
+        }
+    }
+
+    /// Whether something is one of the rows that a query gave.
+    fn is_row(&self, text: &str) -> bool {
+        let text = ["a value of ", "each of "]
+            .iter()
+            .find_map(|p| text.strip_prefix(p))
+            .unwrap_or(text);
+        // What a function makes of a row is something else.
+        let is_same = |rest: &str| !rest.contains("map") && !rest.contains("Map");
+        let mut rows = self.library.rows.keys();
+        rows.any(|rows| text.strip_prefix(&**rows).is_some_and(is_same))
+    }
+
     /// Something in an `Optional`, or in a builder of Lombok.
-    fn keep(&mut self, value: V<'p>) -> usize {
+    pub fn keep(&mut self, value: V<'p>) -> usize {
         self.library.kept.push(value);
         self.library.kept.len() - 1
     }
@@ -702,14 +765,24 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         if !self.library.repositories.contains(&repository.ty.decl.name) {
             return None;
         }
-        // What is declared is reported where that is.
-        if self.names.method(repository.ty, name, args.len()).is_some() {
-            return None;
-        }
-        let (entity, file) = repository_entity(&self.names, repository.ty)?;
-        let entity = self.library.model.find(file, &entity)?.clone();
+        let (class, file) = repository_entity(&self.names, repository.ty)?;
+        let entity = self.library.model.find(file, &class)?.clone();
         let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
         let text = format!("{}.{name}({})", repository.text, texts.join(", "));
+        // What is declared is reported where that is.
+        if let Some(callee) = self.names.method(repository.ty, name, args.len()) {
+            if callee.function.body.is_some() {
+                return None;
+            }
+            return Some(match returned(callee.function, &class)? {
+                Returned::One => self.found(&entity, text, true),
+                Returned::Optional => {
+                    let found = self.found(&entity, text, false);
+                    Value::Part(Part::Optional(self.keep(found)))
+                }
+                Returned::Several => self.several(&entity, text),
+            });
+        }
         let first = args.first().map(|(_, v)| v.clone());
         let span = self.place(span);
         match (name, first, args.len()) {
@@ -793,7 +866,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 let id = self.id_name(&entity);
                 let query = format!("select x from {{}} x where x.{id} in :ids");
                 self.send_text(&query, &entity, None, span)?;
-                Some(symbol(text))
+                Some(self.several(&entity, text))
             }
             ("deleteAllInBatch", None, _) => {
                 self.send_text("delete from {} x", &entity, None, span)?;
@@ -814,15 +887,23 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             }
             ("findAll", None, _) => {
                 self.send_text("select x from {} x", &entity, None, span)?;
-                Some(symbol(text))
+                Some(self.several(&entity, text))
             }
             ("findAll", Some(value), 1) => {
                 self.find_all(&entity, &value, span)?;
-                Some(symbol(text))
+                Some(self.several(&entity, text))
             }
             ("flush", ..) => Some(Value::Unit),
             _ => None,
         }
+    }
+
+    /// A list of rows. Its elements are not known one by one.
+    fn several(&mut self, entity: &str, text: String) -> V<'p> {
+        let rows = symbol(text);
+        let text = self.text(&rows);
+        self.library.rows.insert(text, entity.into());
+        rows
     }
 
     /// Calls of an entity manager that need no query.
