@@ -33,6 +33,7 @@ pub struct Load {
 pub fn find(program: &Program) -> Vec<Sent> {
     let mut sent = crate::hibernate::find(program);
     sent.extend(crate::sqlalchemy::find(program));
+    sent.extend(crate::gorm::find(program));
     sent
 }
 

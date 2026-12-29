@@ -1,6 +1,8 @@
 mod dump;
 mod eval;
 mod frontend;
+mod golang;
+mod gorm;
 mod guard;
 mod hibernate;
 mod jvm;
@@ -22,9 +24,10 @@ const USAGE: &str = "usage: ormc [--database mysql|postgresql] PATH...
        ormc steps PATH...
 
 Prints the SQL that the queries in the given files and folders send: those of
-QueryDSL, Spring Data and JPA in Java and Kotlin, and those of SQLAlchemy in
-Python. The entities have to be among the files. `ormc ir` prints what ormc
-reads from them, and `ormc steps` every step from the code to the SQL.";
+QueryDSL, Spring Data and JPA in Java and Kotlin, those of SQLAlchemy in Python,
+and those of GORM in Go. The entities have to be among the files. `ormc ir`
+prints what ormc reads from them, and `ormc steps` every step from the code to the
+SQL.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -111,7 +114,10 @@ fn find(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let name = entry.file_name();
         let hidden = name.to_string_lossy().starts_with('.');
         // Libraries that are installed next to the project.
-        let foreign = name == "site-packages" || name == "node_modules";
+        let foreign = name == "site-packages"
+            || name == "node_modules"
+            // A folder of the project can have this name too, but not with this list.
+            || name == "vendor" && entry.path().join("modules.txt").is_file();
         // Links could lead around in circles.
         if !hidden && !foreign && !entry.file_type()?.is_symlink() {
             find(&entry.path(), files)?;

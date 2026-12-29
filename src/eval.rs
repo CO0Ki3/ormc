@@ -647,6 +647,11 @@ pub struct Scope<'p, P> {
 }
 
 impl<'p, P> Scope<'p, P> {
+    /// Where the code stands.
+    pub fn file(&self) -> &'p File {
+        self.file
+    }
+
     fn chain(self: &Rc<Self>) -> impl Iterator<Item = Rc<Scope<'p, P>>> {
         std::iter::successors(Some(self.clone()), |s| s.outer.clone())
     }
@@ -2794,6 +2799,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     pub fn is_running(&self, function: &Function) -> bool {
         self.running.iter().any(|f| std::ptr::eq(*f, function))
+    }
+
+    /// Whether nothing that is sent now counts, since it is reported somewhere else.
+    pub fn is_muted(&self) -> bool {
+        self.muted > 0
     }
 
     /// The query goes to the database, under the current condition.
