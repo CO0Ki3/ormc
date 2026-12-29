@@ -6,8 +6,9 @@ Most ORMs leave no SQL in the source. It shows up in a log once the code runs,
 so a review or a CI job without a database never sees it. ormc is a compiler
 from ORM code to SQL: it needs the source files, and no build, database or test.
 
-**Status:** just started, nothing to use yet. The first input is QueryDSL (JPA)
-in Java and Kotlin. Go, Python and JavaScript ORMs are meant to follow.
+**Status:** just started. It reads Java and Kotlin, but writes no SQL yet:
+`ormc ir src/` prints what it read. The first ORM is QueryDSL (JPA). Go, Python
+and JavaScript ORMs are meant to follow.
 
 ## How it works
 

@@ -1,0 +1,238 @@
+use super::*;
+
+/// The body of the first function, as text.
+fn body(path: &str, text: &str) -> String {
+    let file = parse(path, text, FileId(0)).unwrap();
+    assert_eq!(file.errors, [], "{text}");
+    let functions = file.types.iter().flat_map(|t| &t.functions);
+    let function = file.functions.iter().chain(functions).next().unwrap();
+    let text = function.to_string();
+    text[text.find('{').unwrap()..].to_string()
+}
+
+fn java(code: &str) -> String {
+    body("A.java", &format!("class A {{ void f() {{ {code} }} }}"))
+}
+
+fn kotlin(code: &str) -> String {
+    body("a.kt", &format!("fun f() {{\n{code}\n}}"))
+}
+
+#[test]
+fn both_languages_give_the_same_ir() {
+    for (j, k) in [
+        (
+            "q.from(o).where(o.id.eq(id)).fetch();",
+            "q.from(o).where(o.id.eq(id)).fetch()",
+        ),
+        ("var a = 1_000L;", "val a = 1_000L"),
+        (
+            "if (a && !b) { c(); } else d();",
+            "if (a && !b) { c() } else d()",
+        ),
+        (
+            "for (Order o : orders) { p(o); }",
+            "for (o in orders) { p(o) }",
+        ),
+        ("a = x == null ? 1 : 2;", "a = if (x == null) 1 else 2"),
+        ("i++; j += 2;", "i++\nj += 2"),
+        ("throw e;", "throw e"),
+        ("a.f(\"x\\n\");", "a.f(\"x\\n\")"),
+        ("x = (Order) y;", "x = y as Order"),
+        ("f(Order.class);", "f(Order::class.java)"),
+        (
+            "switch (s) { case A, B -> f(); default -> g(); }",
+            "when (s) { A, B -> f()\n else -> g() }",
+        ),
+        (
+            "try { f(); } catch (E e) { g(); } finally { h(); }",
+            "try { f() } catch (e: E) { g() } finally { h() }",
+        ),
+    ] {
+        assert_eq!(java(j), kotlin(k));
+    }
+}
+
+#[test]
+fn a_call_has_the_line_of_its_name() {
+    let file = parse("a.kt", "fun f() = q\n  .from(o)\n  .fetch()", FileId(0)).unwrap();
+    let StmtKind::Return { value, .. } = &file.functions[0].body.as_ref().unwrap()[0].kind else {
+        panic!()
+    };
+    let fetch = value.as_ref().unwrap();
+    let ExprKind::Call { object, .. } = &fetch.kind else {
+        panic!()
+    };
+    assert_eq!(
+        (fetch.span.line, object.as_ref().unwrap().span.line),
+        (3, 2)
+    );
+}
+
+#[test]
+fn java_switch() {
+    assert_eq!(
+        java("switch (s) { case A: case B: f(); break; default: g(); }"),
+        "{ if ((s == A) || (s == B)) { f() } else { g() } }"
+    );
+    assert_eq!(
+        java("switch (s) { default: g(); break; case A: f(); }"),
+        "{ if (s == A) { f() } else { g() } }"
+    );
+    assert_eq!(
+        java("x = switch (s) { case A -> 1; default -> { yield 2; } };"),
+        "{ x = { if (s == A) { 1 } else { 2 } } }"
+    );
+    assert_eq!(
+        java("switch (s) { case A: f(); case B: g(); }"),
+        "{ if (s == A) { <unknown: switch fall-through> } else { if (s == B) { g() } } }"
+    );
+}
+
+#[test]
+fn return_knows_what_it_leaves() {
+    assert_eq!(java("f(x -> { return 1; });"), "{ f(|x| { return@ 1 }) }");
+    assert_eq!(kotlin("x.let { return 1 }"), "{ x.let(|it| { return 1 }) }");
+    assert_eq!(
+        kotlin("x.let { return@let 1 }"),
+        "{ x.let(|it| { return@let 1 }) }"
+    );
+    assert_eq!(
+        kotlin("val g = fun(a: Int): Int { return a }"),
+        "{ let g = |a| { return@ a } }"
+    );
+    assert_eq!(kotlin("fun g(a: Int) = a"), "{ let g = |a| { return@ a } }");
+    assert_eq!(
+        kotlin("val a = b ?: return null"),
+        "{ let a = (b ?? return null) }"
+    );
+}
+
+#[test]
+fn kotlin_calls() {
+    assert_eq!(kotlin("a?.b?.c { it }"), "{ a?.b?.c(|it| { it }) }");
+    assert_eq!(kotlin("a(1) { x -> x }"), "{ a(1, |x| { x }) }");
+    assert_eq!(kotlin("a!!.b(*c, d = 1)"), "{ a.b(...c, d: 1) }");
+    assert_eq!(kotlin("a eq b and c"), "{ a.eq(b).and(c) }");
+    assert_eq!(
+        kotlin("m.map { (k, v) -> k }"),
+        "{ m.map(|(0)| { let k = (0).component1(); let v = (0).component2(); k }) }"
+    );
+    assert_eq!(kotlin("a.map(Order::id)"), "{ a.map(Order::id) }");
+}
+
+#[test]
+fn kotlin_strings() {
+    assert_eq!(kotlin("x = \"a$b c\""), "{ x = text(\"a\", b, \" c\") }");
+    assert_eq!(kotlin("x = \"%$b%\""), "{ x = text(\"%\", b, \"%\") }");
+    assert_eq!(kotlin("x = \"${a.b}\""), "{ x = text(a.b) }");
+    assert_eq!(kotlin("x = \"5$ $1\""), "{ x = \"5$ $1\" }");
+}
+
+#[test]
+fn java_strings() {
+    assert_eq!(java(r#"x = "a\u0041\\\"";"#), r#"{ x = "aA\\\"" }"#);
+    assert_eq!(
+        java("x = \"\"\"\n    select\n      1\n    \"\"\";"),
+        r#"{ x = "select\n  1\n" }"#
+    );
+}
+
+#[test]
+fn what_is_not_understood_stays_visible() {
+    assert_eq!(java("x = a & b;"), "{ x = <unknown: operator &> }");
+    assert_eq!(
+        java("x = new A() { };"),
+        "{ x = <unknown: anonymous class> }"
+    );
+    assert_eq!(java("class B { }"), "{ <unknown: class declaration> }");
+    assert_eq!(
+        kotlin("x = object : A() { }"),
+        "{ x = <unknown: object literal> }"
+    );
+}
+
+#[test]
+fn syntax_errors_are_reported() {
+    let file = parse("A.java", "class A {\n  void f() { a.b(; }\n}", FileId(0)).unwrap();
+    assert_eq!(file.errors[0].line, 2);
+}
+
+#[test]
+fn declarations() {
+    let text = "package a.b;
+        import static x.Y.z; import x.*;
+        @Entity @Table(name = \"t\", indexes = {@Index(columnList = \"c\")})
+        public class A<T> extends B<T> implements C, D {
+            @Id private Long id; static int n = 1;
+            enum E { ONE, TWO; int f() { return 1; } }
+            record R(@Column(name = \"c\") String s, int... n) {}
+        }";
+    let file = parse("A.java", text, FileId(0)).unwrap();
+    assert_eq!(file.package, "a.b");
+    let imports: Vec<_> = file
+        .imports
+        .iter()
+        .map(|i| (&*i.path, i.wildcard))
+        .collect();
+    assert_eq!(imports, [("x.Y.z", false), ("x", true)]);
+    let a = &file.types[0];
+    assert_eq!(a.type_params, ["T"]);
+    let supers: Vec<_> = a.supers.iter().map(TypeRef::to_string).collect();
+    assert_eq!(supers, ["B<T>", "C", "D"]);
+    assert_eq!(a.annotations[1].args[0].name.as_deref(), Some("name"));
+    assert!(!a.fields[0].is_static && a.fields[1].is_static);
+    assert_eq!(a.fields[0].annotations[0].name, "Id");
+    assert_eq!(a.types[0].constants, ["ONE", "TWO"]);
+    assert_eq!(a.types[0].functions[0].name, "f");
+    assert_eq!(a.types[1].fields[0].annotations[0].name, "Column");
+    assert!(a.types[1].constructors[0].params[1].vararg);
+}
+
+#[test]
+fn kotlin_declarations() {
+    let text = "package a.b
+        import x.Y as Z
+        @Entity
+        class A(@Id val id: Long? = null, plain: Int) : B(plain), C {
+            @field:Column(name = \"c\") var c: String? = null
+            val short: String get() = c
+            val slow by lazy { 1 }
+            companion object { const val N = 1 }
+        }
+        enum class E(val v: Int) { ONE(1), TWO(2) }
+        fun String?.ext(vararg a: Int, b: Int = 2): X? = null";
+    let file = parse("a.kt", text, FileId(0)).unwrap();
+    assert_eq!(file.errors, []);
+    assert_eq!(file.imports[0].alias.as_deref(), Some("Z"));
+    let a = &file.types[0];
+    let fields: Vec<_> = a.fields.iter().map(|f| &*f.name).collect();
+    assert_eq!(fields, ["id", "c", "short", "slow"]);
+    assert_eq!(a.fields[0].annotations[0].name, "Id");
+    assert_eq!(a.fields[1].annotations[0].name, "Column");
+    assert!(a.fields[2].getter.is_some());
+    assert_eq!(a.fields[3].init.as_ref().unwrap().to_string(), "{ 1 }");
+    assert_eq!(a.types[0].name, "Companion");
+    assert!(a.types[0].fields[0].is_static);
+    assert_eq!(file.types[1].constants, ["ONE", "TWO"]);
+    let ext = &file.functions[0];
+    assert_eq!(ext.receiver.as_ref().unwrap().to_string(), "String?");
+    assert_eq!(ext.returns.as_ref().unwrap().to_string(), "X?");
+    assert!(ext.params[0].vararg && ext.params[1].default.is_some());
+}
+
+#[test]
+fn types() {
+    for (text, want) in [
+        ("java.util.List<Order>", "java.util.List<Order>"),
+        ("Map<String, List<? extends A>>", "Map<String, List<A>>"),
+        ("String[]", "Array<String>"),
+        ("List<Order?>?", "List<Order?>?"),
+        ("(Order) -> Unit", "Function"),
+        ("List<(A) -> B>", "List<Function>"),
+        ("@NotNull String", "String"),
+        ("(Order)?", "Order?"),
+    ] {
+        assert_eq!(type_ref(text).to_string(), want);
+    }
+}

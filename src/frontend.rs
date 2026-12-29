@@ -1,0 +1,266 @@
+//! Turns source files into the program IR.
+
+mod java;
+mod kotlin;
+
+use crate::program::*;
+use tree_sitter::{Node, Parser};
+
+/// `None` if the extension belongs to no known language.
+pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
+    let (language, read): (_, fn(&Source, Node) -> File) = if path.ends_with(".java") {
+        (tree_sitter_java::LANGUAGE.into(), java::file)
+    } else if path.ends_with(".kt") {
+        (tree_sitter_kotlin_ng::LANGUAGE.into(), kotlin::file)
+    } else {
+        return None;
+    };
+    let mut parser = Parser::new();
+    parser
+        .set_language(&language)
+        .expect("the grammar fits the library");
+    let tree = parser.parse(text, None).expect("no limit was set");
+    let source = Source { path, text, id };
+    let mut file = read(&source, tree.root_node());
+    source.errors(tree.root_node(), &mut file.errors);
+    Some(file)
+}
+
+struct Source<'a> {
+    path: &'a str,
+    text: &'a str,
+    id: FileId,
+}
+
+impl<'a> Source<'a> {
+    fn text(&self, node: Node) -> &'a str {
+        &self.text[node.byte_range()]
+    }
+
+    fn span(&self, node: Node) -> Span {
+        Span {
+            file: self.id,
+            line: node.start_position().row as u32 + 1,
+        }
+    }
+
+    fn expr(&self, node: Node, kind: ExprKind) -> Expr {
+        let span = self.span(node);
+        Expr { kind, span }
+    }
+
+    fn stmt(&self, node: Node, kind: StmtKind) -> Stmt {
+        let span = self.span(node);
+        Stmt { kind, span }
+    }
+
+    fn unknown(&self, node: Node) -> String {
+        if node.is_error() || node.is_missing() {
+            "syntax error".into()
+        } else {
+            node.kind().replace('_', " ")
+        }
+    }
+
+    fn errors(&self, node: Node, out: &mut Vec<Span>) {
+        if node.is_error() || node.is_missing() {
+            out.push(self.span(node));
+        } else if node.has_error() {
+            for child in all_children(node) {
+                self.errors(child, out);
+            }
+        }
+    }
+}
+
+fn all_children(node: Node) -> Vec<Node> {
+    node.children(&mut node.walk()).collect()
+}
+
+/// Named children without comments.
+fn children(node: Node) -> Vec<Node> {
+    node.named_children(&mut node.walk())
+        .filter(|n| !n.is_extra() || n.is_error())
+        .collect()
+}
+
+fn child<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
+    children(node).into_iter().find(|n| n.kind() == kind)
+}
+
+fn has_token(node: Node, token: &str) -> bool {
+    all_children(node).iter().any(|n| n.kind() == token)
+}
+
+/// A name nested in dots, without spaces and comments between its parts.
+fn dotted(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+fn binary_op(token: &str) -> Option<BinaryOp> {
+    Some(match token {
+        "&&" => BinaryOp::And,
+        "||" => BinaryOp::Or,
+        "==" | "===" => BinaryOp::Eq,
+        "!=" | "!==" => BinaryOp::Ne,
+        "<" => BinaryOp::Lt,
+        "<=" => BinaryOp::Le,
+        ">" => BinaryOp::Gt,
+        ">=" => BinaryOp::Ge,
+        "+" => BinaryOp::Add,
+        "-" => BinaryOp::Sub,
+        "*" => BinaryOp::Mul,
+        "/" => BinaryOp::Div,
+        "%" => BinaryOp::Rem,
+        _ => return None,
+    })
+}
+
+/// The number without separators and type suffix.
+fn number(text: &str) -> Literal {
+    let text = text.replace('_', "");
+    let hex = text.starts_with("0x") || text.starts_with("0X");
+    let suffixes: &[char] = if hex {
+        &['L', 'l', 'u', 'U']
+    } else {
+        &['L', 'l', 'u', 'U', 'f', 'F', 'd', 'D']
+    };
+    Literal::Number(text.trim_end_matches(suffixes).into())
+}
+
+fn unescape(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next();
+    match chars.next() {
+        Some('n') => "\n".into(),
+        Some('t') => "\t".into(),
+        Some('r') => "\r".into(),
+        Some('b') => "\u{8}".into(),
+        Some('f') => "\u{c}".into(),
+        Some('s') => " ".into(),
+        Some('\n') => String::new(),
+        Some('u') => {
+            let digits = chars.as_str().trim_start_matches('u');
+            u32::from_str_radix(digits, 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map_or_else(|| text.into(), String::from)
+        }
+        Some(c @ '0'..='7') => {
+            let digits = format!("{c}{}", chars.as_str());
+            u32::from_str_radix(&digits, 8)
+                .ok()
+                .and_then(char::from_u32)
+                .map_or_else(|| text.into(), String::from)
+        }
+        Some(c) => c.into(),
+        None => String::new(),
+    }
+}
+
+/// Reads a type from its text, which looks almost the same in Java and Kotlin.
+fn type_ref(text: &str) -> TypeRef {
+    let mut text = text.trim();
+    // Annotations and the bounds of wildcards say nothing about the type itself.
+    loop {
+        let before = text;
+        for word in ["? extends ", "? super ", "out ", "in ", "suspend "] {
+            text = text.strip_prefix(word).unwrap_or(text).trim_start();
+        }
+        if let Some(rest) = text.strip_prefix('@') {
+            let end = rest
+                .find(|c: char| !(c.is_alphanumeric() || c == '.' || c == '_'))
+                .unwrap_or(rest.len());
+            text = rest[end..].trim_start();
+            if text.starts_with('(') {
+                text = text[closing(text)..].trim_start();
+            }
+        }
+        if text == before {
+            break;
+        }
+    }
+    if let Some(element) = text.strip_suffix("[]").or_else(|| text.strip_suffix("...")) {
+        return TypeRef {
+            name: "Array".into(),
+            args: vec![type_ref(element)],
+            nullable: false,
+        };
+    }
+    if text.starts_with('(') {
+        let end = closing(text);
+        let rest = text[end..].trim();
+        if rest.is_empty() || rest == "?" {
+            let mut inner = type_ref(&text[1..end - 1]);
+            inner.nullable |= rest == "?";
+            return inner;
+        }
+    }
+    if text.contains("->") && !text.contains('<') || text.starts_with('(') {
+        return TypeRef {
+            name: "Function".into(),
+            args: vec![],
+            nullable: false,
+        };
+    }
+    let nullable = text.len() > 1 && text.ends_with('?');
+    let text = text.trim_end_matches(['?', '!']).trim_end();
+    let (name, args) = match text.find('<') {
+        Some(open) => {
+            let end = text.rfind('>').unwrap_or(text.len());
+            (
+                &text[..open],
+                split_args(&text[open + 1..end.max(open + 1)]),
+            )
+        }
+        None => (text, vec![]),
+    };
+    TypeRef {
+        name: dotted(name),
+        args,
+        nullable,
+    }
+}
+
+/// The position after the parenthesis that closes the first character.
+fn closing(text: &str) -> usize {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+fn split_args(text: &str) -> Vec<TypeRef> {
+    let (mut depth, mut start, mut args) = (0, 0, vec![]);
+    let mut previous = ' ';
+    for (i, c) in text.char_indices() {
+        match c {
+            '<' | '(' => depth += 1,
+            ')' => depth -= 1,
+            '>' if previous != '-' => depth -= 1,
+            ',' if depth == 0 => {
+                args.push(type_ref(&text[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        previous = c;
+    }
+    if !text[start..].trim().is_empty() {
+        args.push(type_ref(&text[start..]));
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests;

@@ -57,6 +57,9 @@ pub struct TypeDecl {
     pub type_params: Vec<String>,
     pub fields: Vec<Field>,
     pub functions: Vec<Function>,
+    /// The primary one comes first.
+    pub constructors: Vec<Function>,
+    /// Of an enum.
     pub constants: Vec<String>,
     pub types: Vec<TypeDecl>,
     pub span: Span,
@@ -81,6 +84,8 @@ pub struct Field {
     pub name: String,
     pub ty: Option<TypeRef>,
     pub init: Option<Expr>,
+    /// Computes the value on every access.
+    pub getter: Option<Vec<Stmt>>,
     pub annotations: Vec<Annotation>,
     pub is_static: bool,
     pub span: Span,
@@ -135,16 +140,29 @@ pub enum StmtKind {
         each: Option<(String, Expr)>,
         body: Vec<Stmt>,
     },
-    Return(Option<Expr>),
+    Return {
+        value: Option<Expr>,
+        from: Exit,
+    },
     Throw(Expr),
     Try {
         body: Vec<Stmt>,
         handlers: Vec<Vec<Stmt>>,
         finally: Vec<Stmt>,
     },
-    /// `break` or `continue`.
+    /// `break` or `continue`. It may also leave a `switch`, which is an `If` here.
     Jump,
     Unknown(String),
+}
+
+/// What a `return` leaves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Exit {
+    Function,
+    /// The innermost lambda.
+    Lambda,
+    /// The lambda given to a function of this name, or labelled with it.
+    Label(String),
 }
 
 #[derive(Clone, Debug)]
