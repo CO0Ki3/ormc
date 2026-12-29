@@ -717,6 +717,10 @@ SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
 -- Checks.FindNotFound
 INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
 SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL
+-- Checks.FirstIsNotFound
+INSERT INTO "visits" ("page","updated_at") VALUES ($1,$2) RETURNING "id"
+SELECT * FROM "visits" WHERE page = $1 ORDER BY "visits"."id" LIMIT $2
+UPDATE "visits" SET "page"=$1,"updated_at"=$2 WHERE "id" = $3
 -- Checks.FirstOrCreate
 INSERT INTO "memos" ("text","created_at","updated_at","deleted_at","id") VALUES ($1,$2,$3,$4,$5) RETURNING "id"
 SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $1

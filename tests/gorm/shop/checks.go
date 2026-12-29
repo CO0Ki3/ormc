@@ -1566,3 +1566,16 @@ type Visit struct {
 func (p *Checks) NumberStoresItself(page string) error {
 	return p.db.Model(&Visit{}).Where("id = ?", 1).Update("page", page).Error
 }
+
+func (p *Checks) FirstIsNotFound(page string) error {
+	v := Visit{}
+	err := p.db.Where("page = ?", page).First(&v).Error
+	if err == gorm.ErrRecordNotFound {
+		v.Page = page
+		return p.db.Create(&v).Error
+	}
+	if gorm.ErrRecordNotFound != err {
+		return p.db.Model(&v).Update("page", "").Error
+	}
+	return nil
+}

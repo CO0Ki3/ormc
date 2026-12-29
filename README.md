@@ -81,9 +81,9 @@ SQLAlchemy:
 
 GORM:
 
-- [tests/gorm](tests/gorm) calls 330 functions with all combinations of arguments on a
+- [tests/gorm](tests/gorm) calls 331 functions with all combinations of arguments on a
   real GORM 1.31.2, also with queries that find nothing and statements that fail. For
-  both databases ormc predicts the same statements for 323 of them, and for 8 of these
+  both databases ormc predicts the same statements for 324 of them, and for 8 of these
   also some for rows that the test never finds. It reports the other 7 as not understood.
 - In 248 public repositories it finds about 85,600 queries and understands 87% of them in
   full, or 81% if every repository counts the same. Three large repositories have 26% of

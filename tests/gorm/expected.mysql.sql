@@ -717,6 +717,10 @@ SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
 -- Checks.FindNotFound
 INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
 SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.FirstIsNotFound
+INSERT INTO `visits` (`page`,`updated_at`) VALUES (?,?)
+SELECT * FROM `visits` WHERE page = ? ORDER BY `visits`.`id` LIMIT ?
+UPDATE `visits` SET `page`=?,`updated_at`=? WHERE `id` = ?
 -- Checks.FirstOrCreate
 INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`,`id`) VALUES (?,?,?,?,?)
 SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?

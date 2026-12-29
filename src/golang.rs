@@ -2343,6 +2343,12 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             pieces.extend(self.go_pieces(right));
             return Some(self.go_texts(pieces));
         }
+        if let (BinaryOp::Eq | BinaryOp::Ne, Some(is)) = (op, self.go_named_error(left, right)) {
+            return Some(Value::Bool(match op {
+                BinaryOp::Eq => is,
+                _ => is.negate(),
+            }));
+        }
         self.go_compare(op, left, right).map(Value::Bool)
     }
 
@@ -2382,6 +2388,21 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         };
         let ty = self.go_type(left).or(self.go_type(right));
         self.go_symbol(format!("{} {sign} {}", side(left), side(right)), ty, false)
+    }
+
+    /// Whether an error is `gorm.ErrRecordNotFound`. Then it is one, like with `errors.Is`.
+    fn go_named_error(&self, left: &V<'p, L>, right: &V<'p, L>) -> Option<Guard> {
+        let named = |v: &V<'p, L>| match v {
+            Value::Symbol(s) => s.text.rsplit('.').next().unwrap_or("").starts_with("Err"),
+            _ => false,
+        };
+        let error = |v: &V<'p, L>| matches!(v, Value::Symbol(s) if s.text.starts_with(ERROR));
+        let (one, name) = match (left, right) {
+            _ if error(left) && named(right) => (left, right),
+            _ if error(right) && named(left) => (right, left),
+            _ => return None,
+        };
+        Some(self.equal(one, name).and(self.go_is_nil(one).negate()))
     }
 
     fn go_plain(&self, op: BinaryOp, left: &V<'p, L>, right: &V<'p, L>) -> V<'p, L> {
