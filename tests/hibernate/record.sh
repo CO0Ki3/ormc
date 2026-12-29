@@ -16,4 +16,6 @@ for database in MySQL PostgreSQL; do
     other shop.loads.Kinds $database > "expected.kinds.$end"
     # What is sent without a query, for each kind of entity and each state of the object.
     other shop.saves.Main $database > "expected.saves.$end"
+    # A service with the transactions of Spring.
+    other shop.flows.Main $database > "expected.flows.$end"
 done

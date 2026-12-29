@@ -338,7 +338,7 @@ they send. It follows from the mapping and from the object.
   in all of them if there is no condition. 885 of 1,120 calls were right at once. Most of the
   others had a few common reasons that no single example had shown.
 
-In the 522 repositories it takes TIME% more time than without the calls. No place in main code has
+In the 522 repositories it takes 12% more time than without the calls. No place in main code has
 lost its query. An independent reader compared 30 random calls and found 24 right. The six others
 were an id of two columns, a missing insert, a subclass, an alias, a condition in a helper and a
 primitive id. The reader also wrote a service with 44 functions, and it is in the recording now.

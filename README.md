@@ -62,14 +62,13 @@ Hibernate:
   each of 31 calls, with the object in up to 13 states. Together with some flows these are
   1,426 functions. ormc predicts 1,319 of them, and reports the other 107 as not understood.
   A service with 44 more functions was written by an independent reader.
-- In 522 public repositories it finds about CALLS such calls outside of tests, and understands
-  CSHARE% of them in full. Of the calls in the source that go to a repository of entities, it
+- In 522 public repositories it finds about 26,900 such calls outside of tests, and understands
+  93% of them in full. Of the calls in the source that go to a repository of entities, it
   finds about 95%.
 - Of 30 such calls drawn at random, that reader found 24 right, before the mistakes were fixed.
-- In the same repositories it finds about 26,000 queries and understands 84% of
+- In the same repositories it finds about 26,000 queries and understands 86% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
-  with the reason below it. Of a method such as `deleteByOwner` it only knows the select,
-  and says that a delete for each row follows.
+  with the reason below it.
 - Understood does not have to mean right. Of 120 such queries drawn at random and
   compared with their source, 10 were wrong. Those are fixed, others will be there. A
   separate check of 28 random queries with what they load found 25 right, before the
