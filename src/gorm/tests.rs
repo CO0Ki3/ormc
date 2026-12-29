@@ -371,3 +371,37 @@ func Main() {
         assert_eq!((order(), sql()), first);
     }
 }
+
+/// A database that can be `nil` is no code that changes the mug. The id of a new one is 0.
+#[test]
+fn a_new_object_stays_new() {
+    let shop = format!(
+        "{START}{}",
+        r#"
+type Mug struct {
+    gorm.Model
+    Name string
+}
+func open() *gorm.DB {
+    db, err := gorm.Open(nil, &gorm.Config{})
+    if err != nil {
+        return nil
+    }
+    return db
+}
+func First() {
+    db := open()
+    mug := Mug{Name: "a"}
+    db.FirstOrCreate(&mug, Mug{Name: mug.Name})
+}
+"#
+    );
+    let sent = sent_by(&shop, "package common");
+    let all: BTreeSet<&str> = sent["First"].iter().map(|sql| &**sql).collect();
+    assert!(
+        all.iter()
+            .all(|sql| !sql.contains("`id` = ?") && !sql.contains("`id`)")),
+        "{all:?}"
+    );
+    assert_eq!(all.len(), 2, "{all:?}");
+}

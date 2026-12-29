@@ -62,7 +62,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         return Value::Unit;
                     }
                 }
-                o.fields.borrow_mut().remove(MADE);
+                if L::FIELDS {
+                    o.fields.borrow_mut().remove(MADE);
+                }
                 L::leaves(self, o);
                 self.symbol_call(object, name, args, span)
             }

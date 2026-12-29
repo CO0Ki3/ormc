@@ -768,8 +768,9 @@ impl<'p, P> Scope<'p, P> {
 /// A variable, with the scope that has it.
 type Variable<'p, P> = (Rc<Scope<'p, P>>, Value<'p, P>);
 
-/// A field of this name says that the code has made the object, and that nobody else had it.
-pub const MADE: &str = "(made)";
+/// A field of this name says that the code has made the object, and that nobody else had it. Go
+/// has a mark of its own for that, which is another one.
+pub const MADE: &str = "(made here)";
 /// The condition under which the code has made an object.
 const MADE_IF: &str = "(made if)";
 const DEPTH: usize = 40;
@@ -1249,7 +1250,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         if gave_up {
             for value in &changed {
                 if let Value::Object(object) = self.settle(value.clone()) {
-                    object.fields.borrow_mut().remove(MADE);
+                    if L::FIELDS {
+                        object.fields.borrow_mut().remove(MADE);
+                    }
                     L::leaves(self, &object);
                 }
             }
@@ -3346,7 +3349,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     }
                 }
                 Value::Object(object) => {
-                    object.fields.borrow_mut().remove(MADE);
+                    if L::FIELDS {
+                        object.fields.borrow_mut().remove(MADE);
+                    }
                     L::leaves(self, &object);
                 }
                 value if self.is_part(&value) => part = Some(format!("the result of {text}")),
