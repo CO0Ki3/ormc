@@ -294,7 +294,11 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         let kind = match name {
             "Model" => StepKind::Model(match first {
                 Value::Null => None,
-                value => Some(self.rows(&value, false)),
+                value => {
+                    let rows = self.rows(&value, false);
+                    self.library.chains[chain].model = Some(value);
+                    Some(rows)
+                }
             }),
             "Table" => StepKind::Table(self.go_pieces(&first), self.given(&rest())),
             "Distinct" => {

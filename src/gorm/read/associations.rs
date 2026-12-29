@@ -4,11 +4,9 @@ use super::*;
 
 impl<'p> Interpreter<'p, Gorm<'p>> {
     /// Reads what belongs to the rows that a query found.
-    pub(super) fn preload(&mut self, chain: usize, rows: &Rows, _span: Span) {
+    /// Gives back which associations the rows have then.
+    pub(super) fn preload(&mut self, chain: usize, rows: &Rows, _span: Span) -> Vec<String> {
         let preloads = self.library.chains[chain].preloads.clone();
-        if preloads.is_empty() {
-            return;
-        }
         let base = self.base(chain, Some(rows));
         let unscoped = |s: &Step| matches!(s.kind, StepKind::Unscoped);
         let unscoped = self.library.chains[chain].steps.iter().any(unscoped);
@@ -30,6 +28,9 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                     let why = "the name of an association to load";
                     self.send_unknown(why, preload.span);
                     self.path = path;
+                    // It could be any.
+                    let base = base.map(|ty| Models::relations(&self.model(ty)));
+                    done.extend(base.into_iter().flatten());
                     continue;
                 }
             };
@@ -55,6 +56,113 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 }
             }
             self.path = path;
+        }
+        done
+    }
+
+    /// A query has filled this, with these associations and no others.
+    pub(super) fn mark_loaded(&mut self, value: &V<'p>, names: &[String]) {
+        match self.go_deref(value.clone()) {
+            Value::Object(o) => self.mark_row(&o, names, 0),
+            Value::Part(Part::Go(golang::Part::Cell(id))) => {
+                let cell = self.library.go.cells[id].clone();
+                if let Kind::List(of, _) = self.go_kind(&cell.ty) {
+                    self.mark_list(id, &of, &format!("{}[i]", cell.name), names, 0);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn mark_list(
+        &mut self,
+        cell: usize,
+        of: &GoType<'p>,
+        text: &str,
+        names: &[String],
+        depth: usize,
+    ) {
+        let to = match self.go_kind(of) {
+            Kind::Pointer(to) => self.go_kind(&to),
+            kind => kind,
+        };
+        if let Kind::Struct(of) = to {
+            let row = self.loaded_row(of, text, false, names, depth);
+            self.library.alike.insert(cell, row);
+            self.library.go.cells[cell].alike = true;
+        }
+    }
+
+    fn loaded_row(
+        &mut self,
+        of: Type<'p>,
+        text: &str,
+        nullable: bool,
+        names: &[String],
+        depth: usize,
+    ) -> Object<'p, Part<'p>> {
+        let fields = HashMap::from([(LOADED.to_string(), Value::Null)]);
+        let row = Object {
+            ty: of,
+            text: text.into(),
+            nullable,
+            fields: Rc::new(RefCell::new(fields)),
+        };
+        self.mark_row(&row, names, depth);
+        row
+    }
+
+    fn mark_row(&mut self, row: &Object<'p, Part<'p>>, names: &[String], depth: usize) {
+        if depth > 3 {
+            return;
+        }
+        let model = self.model(row.ty);
+        for name in Models::relations(&model) {
+            let field = model.fields.iter().find(|f| f.name == name);
+            let Some(path) = field.map(|f| f.path.clone()) else {
+                continue;
+            };
+            let object = Value::Object(row.clone());
+            let holder = path[..path.len() - 1].iter();
+            let holder = holder.fold(object.clone(), |object, name| self.member(&object, name));
+            let Value::Object(holder) = self.settle(holder) else {
+                continue;
+            };
+            let declared = holder.ty.decl.fields.iter().find(|f| f.name == name);
+            let Some(ty) = declared.and_then(|f| f.ty.clone()) else {
+                continue;
+            };
+            let ty = GoType {
+                ty,
+                file: holder.ty.file,
+            };
+            let inner: Vec<String> = names
+                .iter()
+                .filter_map(|n| n.strip_prefix(&format!("{name}.")).map(String::from))
+                .collect();
+            let text = format!("{}.{name}", row.text);
+            let there = names.contains(&name) || !inner.is_empty();
+            let value = match self.go_kind(&ty) {
+                _ if !there => self.go_zero(&ty, 0),
+                Kind::List(of, _) => {
+                    let list = self.go_typed_list(ty.clone(), &text);
+                    if let Value::Part(Part::Go(golang::Part::Cell(id))) = &list {
+                        self.mark_list(*id, &of, &format!("{text}[i]"), &inner, depth + 1);
+                    }
+                    list
+                }
+                Kind::Pointer(to) => match self.go_kind(&to) {
+                    Kind::Struct(of) => {
+                        Value::Object(self.loaded_row(of, &text, true, &inner, depth + 1))
+                    }
+                    _ => continue,
+                },
+                Kind::Struct(of) => {
+                    Value::Object(self.loaded_row(of, &text, false, &inner, depth + 1))
+                }
+                _ => continue,
+            };
+            holder.fields.borrow_mut().insert(name.clone(), value);
         }
     }
 
@@ -309,11 +417,39 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 let single = matches!(relation.way, Way::HasOne | Way::BelongsTo);
                 let clear = name != "Append" || single;
                 self.change_association(of, &args, clear, span);
+                self.keep_association(of, &args, name);
             }
             "Delete" => self.delete_association(of, &args, span),
             _ => self.send_unknown(&format!("{name}() of an association"), span),
         }
         error
+    }
+
+    /// The structure has them from here on, and saves them again with itself.
+    fn keep_association(&mut self, of: &Association<'p>, args: &Args<'p, Part<'p>>, call: &str) {
+        let name = &of.relation.name;
+        let old = self.member(&of.object, name);
+        let mut items = vec![];
+        for value in std::iter::once(&old)
+            .filter(|_| call == "Append")
+            .chain(args.iter().map(|(_, v)| v))
+        {
+            match value {
+                Value::List(id) => items.extend(self.lists[*id].iter().map(|(_, v)| v.clone())),
+                Value::Object(_) => items.push(value.clone()),
+                value if self.go_is_empty_list(value) || matches!(value, Value::Null) => {}
+                // It has something already, or nobody knows what it gets.
+                _ => return,
+            }
+        }
+        let new = match (of.relation.way, items.pop()) {
+            (Way::HasOne | Way::BelongsTo, Some(one)) => one,
+            (_, last) => {
+                items.extend(last);
+                self.list(items)
+            }
+        };
+        self.go_set_field(of.object.clone(), name, new);
     }
 
     /// `Append`, `Replace` and `Clear`
@@ -350,15 +486,15 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 _ => self.list(values.clone()),
             };
             if relation.way == Way::BelongsTo {
-                self.library.depth += 1;
+                self.library.saving.push(of.ty.id);
                 self.save_association(relation, &inner, span);
-                self.library.depth -= 1;
+                self.library.saving.pop();
             }
             self.touch(of, span);
             if relation.way != Way::BelongsTo {
-                self.library.depth += 1;
+                self.library.saving.push(of.ty.id);
                 self.save_association(relation, &inner, span);
-                self.library.depth -= 1;
+                self.library.saving.pop();
             }
         }
         if !clear {

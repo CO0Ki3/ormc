@@ -206,6 +206,11 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                     out.name = cell.name;
                     return out;
                 }
+                if let Some(one) = self.library.alike.get(id).filter(|_| cell.alike) {
+                    let mut out = self.rows(&Value::Object(one.clone()), all);
+                    (out.name, out.list, out.many) = (cell.name, true, true);
+                    return out;
+                }
                 let list = matches!(self.go_kind(&cell.ty), Kind::List(..));
                 let mut out = self.rows_of(&cell.ty, out, all);
                 if list && !cell.filled {

@@ -122,6 +122,8 @@ pub struct Cell<'p> {
     pub filled: bool,
     /// The list with what a loop puts into it, if that is all there is.
     pub seen: Option<usize>,
+    /// The library knows what each element is like.
+    pub alike: bool,
 }
 
 pub struct Map<'p, P> {
@@ -213,6 +215,11 @@ pub trait GoLibrary<'p>: Library<'p> {
 
     /// What an unknown function gets for a parameter of this name.
     fn guess(me: &Interpreter<'p, Self>, name: &str) -> Option<Value<'p, Self::Part>>;
+
+    /// An element of a list whose elements are `alike`.
+    fn element(_me: &mut Interpreter<'p, Self>, _cell: usize, _text: &str) -> Option<V<'p, Self>> {
+        None
+    }
 }
 
 type V<'p, L> = Value<'p, <L as Library<'p>>::Part>;
@@ -1149,9 +1156,16 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             name: String::new(),
             filled,
             seen: None,
+            alike: false,
         });
         let id = go.cells.len() - 1;
         self.part(Part::Cell(id))
+    }
+
+    /// A list with some elements.
+    pub fn go_typed_list(&mut self, ty: GoType<'p>, name: &str) -> V<'p, L> {
+        let list = self.go_cell(ty, true);
+        self.go_declare(name, list, Span::NOWHERE)
     }
 
     pub fn go_map(
@@ -1707,7 +1721,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             Value::Part(part) => match L::unwrap(part).cloned() {
                 Some(Part::Cell(id)) => {
                     let cell = &mut self.library.go_mut().cells[id];
-                    (cell.filled, cell.seen) = (true, None);
+                    (cell.filled, cell.seen, cell.alike) = (true, None, false);
                 }
                 Some(Part::Map(id)) => {
                     self.library.maps()[id].open = Some("what a query puts into it".into());
@@ -1717,6 +1731,9 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     let ty = self.go_type(&old);
                     let text = self.go_text(&Part::Pointer(target, scope.clone()));
                     let new = match ty {
+                        Some(ty) if matches!(self.go_kind(&ty), Kind::List(..)) => {
+                            self.go_typed_list(ty, &text)
+                        }
                         Some(ty) => self.go_typed(&ty, &text),
                         None => symbol(text),
                     };
@@ -2053,7 +2070,8 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     match self.go_kind(&cell.ty) {
                         Kind::List(of, _) => {
                             let text = format!("{}[{}]", cell.name, self.text(index));
-                            Some(self.go_typed(&of, &text))
+                            let alike = L::element(self, id, &text).filter(|_| cell.alike);
+                            Some(alike.unwrap_or_else(|| self.go_typed(&of, &text)))
                         }
                         _ => None,
                     }
@@ -2141,6 +2159,12 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             return Some(self.list(vec![key, element]));
         }
         let text = format!("{}[i]", self.text(values));
+        if let Value::Part(part) = values
+            && let Some(Part::Cell(id)) = L::unwrap(part)
+            && self.library.go().cells[*id].alike
+        {
+            return L::element(self, *id, &text);
+        }
         match self.go_kind(&self.go_type(values)?) {
             Kind::List(of, _) | Kind::Map(of) => Some(self.go_typed(&of, &text)),
             _ => None,
@@ -3411,7 +3435,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     }
                     if outside || cell.filled {
                         let cell = &mut me.library.go_mut().cells[id];
-                        (cell.filled, cell.seen) = (true, None);
+                        (cell.filled, cell.seen, cell.alike) = (true, None, false);
                         return list;
                     }
                     let out = me.guarded_list(new.collect());

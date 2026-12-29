@@ -172,12 +172,13 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 }
                 let rows = self.rows(&first, false);
                 let chain = self.execute(chain, Run::Query(Some(rows.clone())), span);
-                self.preload(chain, &rows, span);
+                let names = self.preload(chain, &rows, span);
                 let error = match name {
                     "Find" | "FirstOrInit" => None,
                     _ => Some(&error),
                 };
                 self.go_fill(&first, error);
+                self.mark_loaded(&first, &names);
                 done(chain)
             }
             "Scan" | "Row" | "Rows" => {
@@ -337,7 +338,12 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             Some(why) => Values::Hole(why),
             None => Values::Rows(rows),
         };
+        // The associations of the row are saved as well, whatever is updated.
+        let row = self.library.chains[chain].model.clone();
+        let row = row.unwrap_or_else(|| value.clone());
+        self.associations(chain, &row, true, span);
         self.execute(chain, Run::Update { values, plain }, span);
+        self.associations(chain, &row, false, span);
     }
 
     /// A method of the model that runs before the statement can change what is written.
@@ -470,7 +476,8 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             let has = |names: &[Name], name: &str| names.iter().any(|n| n.1 == fixed(name));
             match &step.kind {
                 StepKind::Select(names) => {
-                    selected = Some(has(names, name) || has(names, ASSOCIATIONS));
+                    let all = has(names, ASSOCIATIONS) || has(names, "*");
+                    selected = Some(has(names, name) || all);
                 }
                 StepKind::Omit(names) => omitted = has(names, name) || has(names, ASSOCIATIONS),
                 _ => {}
@@ -484,11 +491,35 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         let Value::Object(o) = value else {
             return;
         };
-        let made = o.fields.borrow().contains_key(MADE);
-        // What comes from outside can have anything in it. The first level is enough.
-        if self.library.depth > 3 || self.library.depth > 0 && !made {
+        let ty = o.ty;
+        let model = self.model(ty);
+        let fields = o.fields.borrow();
+        let known = fields.contains_key(MADE) || fields.contains_key(LOADED);
+        drop(fields);
+        let depth = self.library.saving.len();
+        if depth > 3 || depth > 0 && !known {
+            // What comes from outside can have anything in it. The structures around it
+            // are most often the same ones again.
+            let go = &self.library.go;
+            let more = Models::relations(&model).into_iter().any(|name| {
+                let found = self.library.models.relation(go, &self.names, ty, &name);
+                found.is_some_and(|(_, to)| !self.library.saving.contains(&to.id))
+            });
+            if more && before {
+                let why = format!("what the associations of {} save", ty.decl.name);
+                self.send_unknown(&why, span);
+            }
             return;
         }
+        self.library.saving.push(ty.id);
+        self.save_associations(chain, value, before, span);
+        self.library.saving.pop();
+    }
+
+    fn save_associations(&mut self, chain: usize, value: &V<'p>, before: bool, span: Span) {
+        let Value::Object(o) = value else {
+            return;
+        };
         let ty = o.ty;
         let model = self.model(ty);
         for name in Models::relations(&model) {
@@ -508,9 +539,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             }
             let path = self.path.clone();
             self.path = path.clone().and(there);
-            self.library.depth += 1;
             self.save_association(&relation, &inner, span);
-            self.library.depth -= 1;
             self.path = path;
         }
     }

@@ -20,7 +20,8 @@ use crate::guard::{Atom, Guard, Test};
 use crate::names::{Callee, Type};
 use crate::program::*;
 use crate::report::{Dialect, Statement};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 pub struct Gorm<'p> {
@@ -30,8 +31,10 @@ pub struct Gorm<'p> {
     chains: Vec<Chain<'p>>,
     /// How many there were before each loop.
     loops: Vec<usize>,
-    /// Structures that are being saved together with others.
-    depth: usize,
+    /// The types of the structures that are being saved, one because of the other.
+    saving: Vec<usize>,
+    /// What each row in a list is like that a query has filled.
+    alike: HashMap<usize, Object<'p, Part<'p>>>,
     /// How many structures without a name there were.
     made: usize,
 }
@@ -40,6 +43,8 @@ pub struct Gorm<'p> {
 #[derive(Clone, Default)]
 struct Chain<'p> {
     steps: Vec<Step>,
+    /// The structure that `Model` got.
+    model: Option<V<'p>>,
     preloads: Vec<Preload<'p>>,
     scopes: Vec<(Guard, V<'p>)>,
     /// The arguments of `Attrs` and `Assign`.
@@ -267,7 +272,8 @@ impl<'p> Gorm<'p> {
             models: Models::new(program),
             chains: vec![],
             loops: vec![],
-            depth: 0,
+            saving: vec![],
+            alike: HashMap::new(),
             made: 0,
         }
     }
@@ -307,6 +313,16 @@ impl<'p> GoLibrary<'p> for Gorm<'p> {
             "gorm.io/gorm.Model.ID" => symbol_of(me, text, "uint"),
             _ => return None,
         })
+    }
+
+    fn element(me: &mut Me<'p>, cell: usize, text: &str) -> Option<V<'p>> {
+        let one = me.library.alike.get(&cell)?;
+        // Each is another one.
+        Some(Value::Object(Object {
+            text: text.into(),
+            fields: Rc::new(RefCell::new(one.fields.borrow().clone())),
+            ..one.clone()
+        }))
     }
 
     fn guess(_me: &Me<'p>, name: &str) -> Option<V<'p>> {
@@ -394,7 +410,8 @@ impl<'p> Library<'p> for Gorm<'p> {
         self.maps.clear();
         self.chains.clear();
         self.loops.clear();
-        self.depth = 0;
+        self.saving.clear();
+        self.alike.clear();
     }
 
     fn enter_loop(&mut self) {
