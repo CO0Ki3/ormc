@@ -924,7 +924,8 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             self.execute(update, run, span);
         }
         self.path = path;
-        self.go_fill(&dest, None);
+        let error = self.db_error(span);
+        self.go_fill(&dest, Some(&error));
         self.mark_loaded(&dest, &[]);
         Value::Part(Part::Db(Db {
             ran: Some(span.line),

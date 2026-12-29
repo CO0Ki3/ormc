@@ -2,6 +2,7 @@ package shop
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"slices"
@@ -1485,4 +1486,83 @@ type Rack struct {
 // The rack is zero in all its parts, so it is not saved.
 func (p *Checks) ZeroInside(name string) error {
 	return p.db.Create(&Shelf{Name: name}).Error
+}
+
+// Words says itself how it is stored.
+type Words map[string]string
+
+func (w Words) Value() (driver.Value, error) { return fmt.Sprint(len(w)), nil }
+
+func (w *Words) Scan(any) error { return nil }
+
+type Sign struct {
+	ID    uint
+	Words Words
+}
+
+func (p *Checks) StoresItself() error {
+	return p.db.Create(&Sign{Words: Words{"a": "b"}}).Error
+}
+
+type holder struct{ db **gorm.DB }
+
+func (p *Checks) DoublePointer(id uint, text string) error {
+	h := holder{db: &p.db}
+	var memo Memo
+	if err := (*h.db).First(&memo, id).Error; err != nil {
+		return err
+	}
+	return (*h.db).Model(&memo).Update("text", text).Error
+}
+
+// A text that is only sometimes there decides what comes next.
+func (p *Checks) TextDecides(by string, desc bool) {
+	order := ""
+	if by == "age" {
+		order = "age"
+	} else if by == "kind" {
+		order = "kind"
+	}
+	where := ""
+	if desc {
+		where += "age > 1"
+	}
+	if where != "" {
+		where = " WHERE " + where
+	}
+	query := p.db.Model(&Good{})
+	if order != "" {
+		query = query.Order(order + " DESC")
+	} else {
+		query = query.Order("id")
+	}
+	query.Find(&[]Good{})
+	p.db.Raw("SELECT 1 FROM goods" + where).Scan(new(int))
+}
+
+// Both have a key after that, and the market saves nothing of its own again.
+func (p *Checks) CreatedTogether(name string) error {
+	market := Market{Title: "a"}
+	if err := p.db.FirstOrCreate(&market, Market{Title: "a"}).Error; err != nil {
+		return err
+	}
+	vendor := Vendor{Name: name, Market: &market}
+	return p.db.Where(Vendor{MarketID: &market.ID}).FirstOrCreate(&vendor).Error
+}
+
+// Seconds is still a number.
+type Seconds int64
+
+func (s Seconds) Value() (driver.Value, error) { return int64(s), nil }
+
+func (s *Seconds) Scan(any) error { return nil }
+
+type Visit struct {
+	ID        uint
+	Page      string
+	UpdatedAt Seconds
+}
+
+func (p *Checks) NumberStoresItself(page string) error {
+	return p.db.Model(&Visit{}).Where("id = ?", 1).Update("page", page).Error
 }

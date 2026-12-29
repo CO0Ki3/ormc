@@ -662,6 +662,12 @@ UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL 
 INSERT INTO "crates" ("code","amount") VALUES ($1,$2) RETURNING "id"
 INSERT INTO "crates" ("code","amount","id") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "code"="excluded"."code","amount"="excluded"."amount" RETURNING "id"
 UPDATE "crates" SET "code"=$1,"amount"=$2 WHERE "id" = $3
+-- Checks.CreatedTogether
+INSERT INTO "markets" ("title","region_id") VALUES ($1,$2) RETURNING "id"
+INSERT INTO "markets" ("title","region_id","id") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING "id"
+INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
+SELECT * FROM "markets" WHERE "markets"."title" = $1 ORDER BY "markets"."id" LIMIT $2
+SELECT * FROM "vendors" WHERE "vendors"."market_id" = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
 -- Checks.DeleteFunc
 DELETE FROM "goods" WHERE "goods"."id" = $1
 SELECT * FROM "goods"
@@ -683,6 +689,9 @@ DELETE FROM "clerks" WHERE "clerks"."id" = $1
 -- Checks.DoubleFirst
 SELECT * FROM "clerks" ORDER BY "clerks"."id" LIMIT $1
 SELECT * FROM "clerks" WHERE "clerks"."id" = $1 ORDER BY "clerks"."id" LIMIT $2
+-- Checks.DoublePointer
+SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
 -- Checks.DoubleSave
 INSERT INTO "clerks" ("name") VALUES ($1) RETURNING "id"
 INSERT INTO "clerks" ("name","id") VALUES ($1,$2) ON CONFLICT ("id") DO UPDATE SET "name"="excluded"."name" RETURNING "id"
@@ -838,6 +847,8 @@ SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
 -- Checks.NoAssignShared
 SELECT * FROM "memos" WHERE id > $1 AND "memos"."deleted_at" IS NULL
 SELECT * FROM "memos" WHERE id > $1 AND text = $2 AND "memos"."deleted_at" IS NULL
+-- Checks.NumberStoresItself
+UPDATE "visits" SET "page"=$1,"updated_at"=$2 WHERE id = $3
 -- Checks.OneBranch
 SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL
 SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL
@@ -972,6 +983,8 @@ SELECT DISTINCT "name" FROM "vendors" WHERE "vendors"."deleted_at" IS NULL ORDER
 -- Checks.StartedBefore
 UPDATE next SET n = 1
 UPDATE start SET n = 1
+-- Checks.StoresItself
+INSERT INTO "signs" ("words") VALUES ($1) RETURNING "id"
 -- Checks.Switch
 SELECT * FROM "goods" ORDER BY age, kind
 SELECT * FROM "goods" ORDER BY age, kind DESC
@@ -979,6 +992,12 @@ SELECT * FROM "goods" ORDER BY id
 SELECT * FROM "goods" ORDER BY id DESC
 SELECT * FROM "goods" ORDER BY id, kind
 SELECT * FROM "goods" ORDER BY id, kind DESC
+-- Checks.TextDecides
+SELECT * FROM "goods" ORDER BY age DESC
+SELECT * FROM "goods" ORDER BY id
+SELECT * FROM "goods" ORDER BY kind DESC
+SELECT 1 FROM goods
+SELECT 1 FROM goods WHERE age > 1
 -- Checks.Tx
 INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
 UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE id = $3 AND "memos"."deleted_at" IS NULL

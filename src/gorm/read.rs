@@ -755,6 +755,11 @@ impl<'p> Library<'p> for Gorm<'p> {
         None
     }
 
+    fn call_value(me: &mut Me<'p>, function: &V<'p>, args: &Args<'p, Part<'p>>) -> Option<V<'p>> {
+        let known = matches!(function, Value::Part(_) | Value::Symbol(_));
+        known.then(|| me.go_invoke(function.clone(), args.clone(), Span::NOWHERE))
+    }
+
     fn path(me: &mut Me<'p>, path: &str, file: &'p File) -> Option<V<'p>> {
         let mut names = path.split('.');
         let first = me.go_module_value(names.next()?, file);

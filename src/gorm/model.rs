@@ -454,6 +454,9 @@ impl<'p> Models<'p> {
         let serialized = settings.contains_key("SERIALIZER") || settings.contains_key("JSON");
         let typed = settings.contains_key("TYPE");
         let mut many = false;
+        // A type with a name can say how it is stored.
+        let named = field.ty.as_ref().filter(|ty| ty.name != "Array");
+        let named = named.and_then(|ty| go.find(names, file, &ty.name));
         let data = match kind {
             _ if serialized => Data::Other,
             Kind::Int | Kind::Uint => Data::Whole,
@@ -462,14 +465,11 @@ impl<'p> Models<'p> {
             // `type DeletedAt uint`
             Kind::External(path) if path == SOFT_DELETE => Data::Whole,
             Kind::External(_) | Kind::Open(_) => Data::Other,
+            _ if named.is_some_and(|ty| has_value(go, names, ty)) => Data::Other,
             Kind::Struct(of) if has_value(go, names, *of) => Data::Other,
             Kind::List(of, _) => {
                 let inner = pointed(go, names, of);
-                // A type with a name can say how it is stored.
-                let named = field.ty.as_ref().filter(|ty| ty.name != "Array");
-                let named = named.and_then(|ty| go.find(names, file, &ty.name));
                 match inner {
-                    _ if named.is_some_and(|ty| has_value(go, names, ty)) => Data::Other,
                     Kind::Struct(_) | Kind::External(_) => {
                         many = true;
                         Data::Relation

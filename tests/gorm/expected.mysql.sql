@@ -662,6 +662,12 @@ UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AN
 INSERT INTO `crates` (`code`,`amount`) VALUES (?,?)
 INSERT INTO `crates` (`code`,`amount`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `code`=VALUES(`code`),`amount`=VALUES(`amount`)
 UPDATE `crates` SET `code`=?,`amount`=? WHERE `id` = ?
+-- Checks.CreatedTogether
+INSERT INTO `markets` (`title`,`region_id`) VALUES (?,?)
+INSERT INTO `markets` (`title`,`region_id`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
+SELECT * FROM `markets` WHERE `markets`.`title` = ? ORDER BY `markets`.`id` LIMIT ?
+SELECT * FROM `vendors` WHERE `vendors`.`market_id` = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
 -- Checks.DeleteFunc
 DELETE FROM `goods` WHERE `goods`.`id` = ?
 SELECT * FROM `goods`
@@ -683,6 +689,9 @@ DELETE FROM `clerks` WHERE `clerks`.`id` = ?
 -- Checks.DoubleFirst
 SELECT * FROM `clerks` ORDER BY `clerks`.`id` LIMIT ?
 SELECT * FROM `clerks` WHERE `clerks`.`id` = ? ORDER BY `clerks`.`id` LIMIT ?
+-- Checks.DoublePointer
+SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
 -- Checks.DoubleSave
 INSERT INTO `clerks` (`name`) VALUES (?)
 INSERT INTO `clerks` (`name`,`id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `name`=VALUES(`name`)
@@ -838,6 +847,8 @@ SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
 -- Checks.NoAssignShared
 SELECT * FROM `memos` WHERE id > ? AND `memos`.`deleted_at` IS NULL
 SELECT * FROM `memos` WHERE id > ? AND text = ? AND `memos`.`deleted_at` IS NULL
+-- Checks.NumberStoresItself
+UPDATE `visits` SET `page`=?,`updated_at`=? WHERE id = ?
 -- Checks.OneBranch
 SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL
 SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL
@@ -972,6 +983,8 @@ SELECT `vendors`.`id`,`vendors`.`name` FROM `vendors` WHERE level = 1 AND `vendo
 -- Checks.StartedBefore
 UPDATE next SET n = 1
 UPDATE start SET n = 1
+-- Checks.StoresItself
+INSERT INTO `signs` (`words`) VALUES (?)
 -- Checks.Switch
 SELECT * FROM `goods` ORDER BY age, kind
 SELECT * FROM `goods` ORDER BY age, kind DESC
@@ -979,6 +992,12 @@ SELECT * FROM `goods` ORDER BY id
 SELECT * FROM `goods` ORDER BY id DESC
 SELECT * FROM `goods` ORDER BY id, kind
 SELECT * FROM `goods` ORDER BY id, kind DESC
+-- Checks.TextDecides
+SELECT * FROM `goods` ORDER BY age DESC
+SELECT * FROM `goods` ORDER BY id
+SELECT * FROM `goods` ORDER BY kind DESC
+SELECT 1 FROM goods
+SELECT 1 FROM goods WHERE age > 1
 -- Checks.Tx
 INSERT INTO `entries` (`text`) VALUES (?)
 UPDATE `memos` SET `text`=?,`updated_at`=? WHERE id = ? AND `memos`.`deleted_at` IS NULL

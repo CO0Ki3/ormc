@@ -325,6 +325,16 @@ pub trait Library<'p>: Sized {
         me.is_part(value)
     }
 
+    /// A call of a value that is no function of the program, if the library follows it
+    /// itself or if it changes what it gets.
+    fn call_value(
+        _me: &mut Interpreter<'p, Self>,
+        _function: &Val<'p, Self>,
+        _args: &Args<'p, Self::Part>,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
     /// The value of a parameter of a lambda that the call does not give.
     fn missing(_name: &str) -> Option<Val<'p, Self>> {
         None
@@ -1289,8 +1299,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             // A function that comes from the caller.
             other => {
                 let args = args.into_iter().map(|v| (None, v)).collect();
-                if L::EXPLICIT && matches!(other, Value::Part(_) | Value::Symbol(_)) {
-                    return L::call(self, other, "invoke", args, Span::NOWHERE);
+                if let Some(value) = L::call_value(self, &other, &args) {
+                    return value;
                 }
                 self.opaque(&self.text(&other), None, args, Span::NOWHERE)
             }

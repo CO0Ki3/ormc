@@ -563,6 +563,10 @@ impl<'p> Go<'p> {
             file: of.file,
         };
         let name = &*of.ty.name;
+        if name == "Pointer" && !of.ty.args.is_empty() {
+            // A pointer to a pointer says so twice.
+            return Kind::Pointer(inner(of.ty.args.first()));
+        }
         if of.ty.nullable {
             let ty = TypeRef {
                 nullable: false,
@@ -573,7 +577,6 @@ impl<'p> Go<'p> {
         match name {
             // Types of the program can have these names as well.
             _ if of.ty.args.is_empty() && BUILT.contains(&name) => {}
-            "Pointer" => return Kind::Pointer(inner(of.ty.args.first())),
             "Array" => return Kind::List(inner(of.ty.args.first()), of.ty.args.len() > 1),
             "Map" => return Kind::Map(inner(of.ty.args.last())),
             "Function" => return Kind::Function,
@@ -1460,10 +1463,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             Value::Part(part) => match L::unwrap(part) {
                 Some(Part::Zero(_)) => Guard::ALWAYS,
                 Some(Part::Cell(_) | Part::Map(_)) => self.go_is_nil(value),
-                Some(Part::Text(pieces)) => match pieces.iter().any(is_there) {
-                    true => Guard::NEVER,
-                    false => Guard::atom(self.text(value), Test::Is("\"\"".into())),
-                },
+                Some(Part::Text(pieces)) => is_no_text(pieces),
                 _ => Guard::NEVER,
             },
             Value::Unknown(_) => Guard::atom(self.text(value), Test::Null),
@@ -1762,9 +1762,11 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             Value::Symbol(s) => {
                 let known = self.library.go().known.borrow().get(&s.text).cloned();
                 match known.map(|ty| self.go_kind(&ty)) {
-                    Some(Kind::Pointer(to)) => {
-                        self.go_symbol(format!("*{}", s.text), Some(to), false)
-                    }
+                    Some(Kind::Pointer(to)) => match self.go_kind(&to) {
+                        // `**gorm.DB`
+                        Kind::Pointer(_) => self.go_typed(&to, &format!("*{}", s.text)),
+                        _ => self.go_symbol(format!("*{}", s.text), Some(to), false),
+                    },
                     _ => value,
                 }
             }
@@ -2412,6 +2414,17 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             BinaryOp::Ne => guard.negate(),
             _ => guard,
         };
+        // `if where != "" { ... }`
+        let no_text = |v: &V<'p, L>| matches!(v, Value::Literal(Literal::Text(t)) if t.is_empty());
+        for (side, other) in [(left, right), (right, left)] {
+            if equal
+                && no_text(other)
+                && let Value::Part(part) = side
+                && let Some(Part::Text(pieces)) = L::unwrap(part)
+            {
+                return Some(answer(is_no_text(pieces)));
+            }
+        }
         if equal && matches!(right, Value::Null) {
             return Some(answer(self.go_is_nil(left)));
         }
@@ -3832,6 +3845,32 @@ fn after(before: &[Piece], all: &[Piece]) -> Option<Vec<Piece>> {
 }
 
 /// Whether a part of a text is certainly not empty.
+/// When none of these pieces puts anything into the text.
+fn is_no_text(pieces: &[Piece]) -> Guard {
+    pieces.iter().fold(Guard::ALWAYS, |all, piece| {
+        if all == Guard::NEVER {
+            return all;
+        }
+        all.and(match piece {
+            Piece::Fixed(text) if text.is_empty() => Guard::ALWAYS,
+            Piece::Fixed(_) => Guard::NEVER,
+            Piece::Open(text) => Guard::atom(text, Test::Is("\"\"".into())),
+            Piece::Join(items, _) => items.iter().fold(Guard::ALWAYS, |all, (guard, one)| {
+                all.and(guard.clone().negate().or(is_no_text(one)))
+            }),
+            Piece::Choice(items) => {
+                let (mut found, mut rest) = (Guard::NEVER, Guard::ALWAYS);
+                for (guard, one) in items {
+                    let here = rest.clone().and(guard.clone());
+                    found = found.or(here.and(is_no_text(one)));
+                    rest = rest.and(guard.clone().negate());
+                }
+                found.or(rest)
+            }
+        })
+    })
+}
+
 fn is_there(piece: &Piece) -> bool {
     match piece {
         Piece::Fixed(text) => !text.is_empty(),
