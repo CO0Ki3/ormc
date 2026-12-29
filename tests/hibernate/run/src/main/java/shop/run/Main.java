@@ -26,9 +26,11 @@ import shop.AuditLog;
 import shop.Customer;
 import shop.CustomerRepository;
 import shop.GiftParcel;
+import shop.Entities;
 import shop.KotlinSearch;
 import shop.Order;
 import shop.OrderRepository;
+import shop.OrderFinder;
 import shop.OrderLine;
 import shop.OrderStatus;
 import shop.OrderSummary;
@@ -38,6 +40,7 @@ import shop.Profile;
 import shop.Review;
 import shop.Search;
 import shop.Shapes;
+import shop.SpecifiedOrders;
 import shop.Tag;
 
 /** Calls every query with every combination of arguments, and prints the SQL that Hibernate sends. */
@@ -82,6 +85,10 @@ public class Main {
                 calls(target, target.getClass(), manager);
             }
             var repositories = new JpaRepositoryFactory(manager);
+            var specified = new SpecifiedOrders(repositories.getRepository(OrderFinder.class));
+            for (Object target : List.of(new Entities(manager), specified)) {
+                calls(target, target.getClass(), manager);
+            }
             for (Class<?> type : List.of(CustomerRepository.class, OrderRepository.class)) {
                 calls(repositories.getRepository(type), type, manager);
             }

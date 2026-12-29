@@ -494,6 +494,103 @@ select ol1_0.sku,sum(ol1_0.quantity) from order_line ol1_0 group by ol1_0.sku ha
 -- KotlinSearch.subquery
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where exists(select 1 from order_line ol1_0 where ol1_0.order_id=o1_0.id and ol1_0.sku=?)
+-- Entities.change
+update orders o1_0 set status=? where o1_0.placed_at is null
+-- Entities.criteria
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? order by o1_0.id desc
+-- Entities.criteriaArray
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is not null
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is not null and o1_0.status<>?
+-- Entities.criteriaComparisons
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id between ? and ? and o1_0.id<? and o1_0.id<>? and o1_0.status in (?,?) and o1_0.placed_at is null and o1_0.buyer_id is not null and o1_0.buyer_id=? and not exists(select 1 from order_line l1_0 where o1_0.id=l1_0.order_id)
+-- Entities.criteriaConjunction
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where 1=1
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where 1=1 and o1_0.status=?
+-- Entities.criteriaCount
+select count(o1_0.id) from orders o1_0 where o1_0.status=?
+-- Entities.criteriaDelete
+delete from order_line ol1_0 where ol1_0.sku=?
+-- Entities.criteriaDisjunction
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where (o1_0.status=?) and 1<>1
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where 1<>1 and 1<>1
+-- Entities.criteriaFetch
+select o1_0.id,o1_0.created_at,c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id
+-- Entities.criteriaFunctions
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where date_format(o1_0.placed_at,'%Y')=? and (trim(BOTH from c1_0.full_name)||?) like ? escape '!' and coalesce(c1_0.email,?)=? and character_length(c1_0.email)>? and ? in (select c2_0.code from order_codes c2_0 where o1_0.id=c2_0.coded_id) and not(c1_0.active) and (o1_0.id+?)>?
+-- Entities.criteriaGroups
+select ol1_0.sku,sum(ol1_0.quantity),count(distinct ol1_0.order_id) from order_line ol1_0 group by 1 having sum(ol1_0.quantity)>?
+-- Entities.criteriaGroupsInOrder
+select count(o1_0.id),c1_0.full_name from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id group by o1_0.status,2 order by 2,count(o1_0.id) desc
+-- Entities.criteriaIn
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status in (?,?)
+-- Entities.criteriaInQuery
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id in ((select ol1_0.order_id from order_line ol1_0))
+-- Entities.criteriaInValues
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status in (?,?) and o1_0.id not in (?,?)
+-- Entities.criteriaJoins
+select distinct o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id left join order_line l1_0 on o1_0.id=l1_0.order_id where (c1_0.full_name=? or l1_0.quantity>?) and c1_0.active
+-- Entities.criteriaPredicates
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where lower(c1_0.full_name) like ? escape '' and o1_0.id>=? fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where lower(c1_0.full_name) like ? escape '' and o1_0.status=? and o1_0.id>=? fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where lower(c1_0.full_name) like ? escape '' and o1_0.status=? fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where lower(c1_0.full_name) like ? escape '' fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where 1=1 fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id>=? fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.id>=? fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? fetch first ? rows only
+-- Entities.criteriaSubquery
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where exists(select ol1_0.id from order_line ol1_0 where ol1_0.order_id=o1_0.id and ol1_0.sku=?)
+-- Entities.criteriaUpdate
+update orders o1_0 set status=? where o1_0.id=?
+-- Entities.criteriaWhereTwice
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is null
+-- Entities.firstOnly
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 fetch first ? rows only
+-- Entities.locked
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 for no key update
+-- Entities.page
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by o1_0.id desc offset ? rows fetch first ? rows only
+-- Entities.sql
+select id from customers where full_name = ?
+-- Entities.text
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=?
+-- Entities.textBuilder
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? order by o1_0.id
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? order by o1_0.id desc
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by o1_0.id
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by o1_0.id desc
+-- Entities.textInSteps
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where 1=1
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where 1=1 and c1_0.full_name=?
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where 1=1 and c1_0.full_name=? and o1_0.status=?
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where 1=1 and o1_0.status=?
+-- SpecifiedOrders.both
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is not null
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.placed_at is not null
+-- SpecifiedOrders.count
+select count(o1_0.id) from orders o1_0 where o1_0.placed_at is not null
+-- SpecifiedOrders.either
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is not null
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? or o1_0.placed_at is not null
+-- SpecifiedOrders.exists
+select 1 from orders o1_0 where o1_0.placed_at is not null fetch first ? rows only
+-- SpecifiedOrders.negated
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is null
+-- SpecifiedOrders.one
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=?
+-- SpecifiedOrders.page
+select count(o1_0.id) from orders o1_0
+select count(o1_0.id) from orders o1_0 where o1_0.status=?
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 offset ? rows fetch first ? rows only
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? offset ? rows fetch first ? rows only
+-- SpecifiedOrders.single
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is not null fetch first ? rows only
+-- SpecifiedOrders.steps
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=?
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? and o1_0.status=?
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=?
 -- CustomerRepository.deleteAllByNameIsNull
 select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip from customers c1_0 where c1_0.full_name is null
 -- CustomerRepository.findByActive
