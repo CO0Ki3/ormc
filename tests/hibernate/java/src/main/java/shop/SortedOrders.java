@@ -81,6 +81,14 @@ public class SortedOrders {
         return orders.findByCustomerNameOrderByIdDesc(name, Sort.by("placedAt"));
     }
 
+    public Object findByCustomerNameOrderByIdDesc_same(String name) {
+        return orders.findByCustomerNameOrderByIdDesc(name, Sort.by("id"));
+    }
+
+    public Object joined_same() {
+        return orders.joined(1L, PageRequest.of(1, 10, Sort.by("id")));
+    }
+
     public Object written_one() {
         return orders.written(1L, NEWEST);
     }

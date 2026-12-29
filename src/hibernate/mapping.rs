@@ -980,7 +980,10 @@ mod tests {
     fn model(text: &str) -> Model {
         let file = parse("A.java", text, FileId(0)).unwrap();
         assert_eq!(file.errors, []);
-        Model::new(&Program { files: vec![file] })
+        Model::new(&Program {
+            files: vec![file],
+            ..Program::default()
+        })
     }
 
     fn columns(properties: &[Property]) -> Vec<String> {

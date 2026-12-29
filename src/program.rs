@@ -24,6 +24,8 @@ impl Span {
 #[derive(Debug, Default)]
 pub struct Program {
     pub files: Vec<File>,
+    /// Files that say how the program is built, and which libraries it uses.
+    pub builds: Vec<String>,
 }
 
 #[derive(Debug)]

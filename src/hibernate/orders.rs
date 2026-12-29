@@ -103,6 +103,8 @@ pub struct Callers<'a, 'p> {
     sites: HashMap<&'p str, Vec<Site<'p>>>,
     /// Methods that are passed on as values.
     references: BTreeSet<&'p str>,
+    /// Whether Spring Data REST answers requests with the methods of any repository.
+    is_published: bool,
 }
 
 impl<'a, 'p> Callers<'a, 'p> {
@@ -111,18 +113,17 @@ impl<'a, 'p> Callers<'a, 'p> {
             names,
             sites: HashMap::new(),
             references: BTreeSet::new(),
+            is_published: program.builds.iter().any(|b| b.contains("data-rest")),
         };
         for file in &program.files {
-            // Tests ask for orders that the application never asks for.
-            if file.path.contains("/test/") || file.path.contains("/androidTest/") {
+            if is_test(file) {
                 continue;
             }
             callers.functions(file, None, &file.functions);
             callers.fields(file, None, &file.fields);
         }
         for ty in &names.types {
-            let test = ty.file.path.contains("/test/");
-            if test {
+            if is_test(ty.file) {
                 continue;
             }
             let owner = Some(*ty);
@@ -219,6 +220,17 @@ impl<'a, 'p> Callers<'a, 'p> {
         if all.len() > MANY { open() } else { all }
     }
 
+    /// Whether a method can be called without one of its arguments, or with other names for
+    /// them, because of how another type declares it.
+    fn is_flexible(&self, function: &Function, at: &Context<'p>) -> bool {
+        let kotlin = |file: &File| !file.path.ends_with(".java");
+        let mut same = self.names.types.iter().filter(|t| {
+            let mut all = t.decl.functions.iter();
+            all.any(|f| f.name == function.name && f.params.len() == function.params.len())
+        });
+        kotlin(at.file) && same.any(|t| kotlin(t.file))
+    }
+
     fn param(
         &self,
         function: &'p Function,
@@ -228,8 +240,8 @@ impl<'a, 'p> Callers<'a, 'p> {
     ) -> Orders {
         let here = (function as *const Function, name.to_string());
         if path.contains(&here) {
-            // Its own calls add nothing new.
-            return Orders::new();
+            // It depends on itself, and could be anything after some rounds.
+            return open();
         }
         let Some(index) = function.params.iter().position(|p| p.name == name) else {
             return open();
@@ -248,7 +260,15 @@ impl<'a, 'p> Callers<'a, 'p> {
         for site in self.sites.get(&*function.name).into_iter().flatten() {
             let given = argument(function, index, site.args);
             let spread = site.args.iter().any(|a| a.spread);
-            if site.args.len() > function.params.len() || given.is_none() && !spread {
+            if site.args.len() > function.params.len()
+                || given.is_none() && !spread && !self.is_flexible(function, &site.at)
+            {
+                continue;
+            }
+            // A call of itself with the same value adds nothing new.
+            let is_same = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if n == name);
+            let is_inside = site.at.function.is_some_and(|f| std::ptr::eq(f, function));
+            if is_inside && given.is_some_and(is_same) && !is_changed(function, name) {
                 continue;
             }
             match self.calls(site, &function.name, owner) {
@@ -257,7 +277,22 @@ impl<'a, 'p> Callers<'a, 'p> {
                 None => add(&mut all, Order::Open, ANY),
             }
             called = true;
-            let given = given.map_or_else(open, |given| self.value(given, &site.at, path));
+            let is_default = |e: &Expr| {
+                let default = function.params[index].default.as_ref();
+                default.is_some_and(|d| std::ptr::eq(d, e))
+            };
+            // A default value stands where the function is declared.
+            let declared = Context {
+                file: owner.map_or(site.at.file, |o| o.file),
+                owner,
+                function: None,
+                call: None,
+            };
+            let given = match given {
+                Some(e) if is_default(e) => self.value(e, &declared, path),
+                Some(e) => self.value(e, &site.at, path),
+                None => open(),
+            };
             for (order, page) in given {
                 add(&mut all, order, page);
             }
@@ -280,7 +315,10 @@ impl<'a, 'p> Callers<'a, 'p> {
             names.any(|n| n == "RepositoryRestResource")
         });
         let mut above = lineage.iter().flat_map(|t| &t.decl.functions).filter(same);
-        exported || mapped(function) || above.any(mapped)
+        let is_repository = |t: &str| t.ends_with("Repository");
+        let published =
+            self.is_published && owner.is_some_and(|ty| self.names.extends(ty, &is_repository));
+        exported || published || mapped(function) || above.any(mapped)
     }
 
     /// Whether calls of another method look the same.
@@ -306,7 +344,8 @@ impl<'a, 'p> Callers<'a, 'p> {
             // Its own method, or one of what is around it.
             return match (owner, site.at.owner) {
                 (Some(owner), Some(at)) if related(at, owner) => Some(true),
-                (Some(_), None) => Some(false),
+                // An extension function, or a lambda with a receiver.
+                (Some(_), None) => None,
                 (Some(_), Some(at)) => {
                     let mut imports = site.at.file.imports.iter();
                     let kotlin = !site.at.file.path.ends_with(".java");
@@ -320,6 +359,9 @@ impl<'a, 'p> Callers<'a, 'p> {
         };
         let owner = owner?;
         match &object.kind {
+            ExprKind::This(None) if site.at.function.is_some_and(|f| f.receiver.is_some()) => {
+                return None;
+            }
             ExprKind::This(None) | ExprKind::Super(None) => {
                 return site.at.owner.map(|at| related(at, owner));
             }
@@ -446,7 +488,8 @@ impl<'a, 'p> Callers<'a, 'p> {
         };
         let here = (function as *const Function, format!("{name} inside"));
         if path.contains(&here) {
-            return Orders::new();
+            // `sort = sort.descending()`
+            return open();
         }
         let mut values = vec![];
         let mut unclear = false;
@@ -549,7 +592,7 @@ impl<'a, 'p> Callers<'a, 'p> {
             return open();
         }
         let ty = match object.map(|o| &o.kind) {
-            Some(ExprKind::Name(n) | ExprKind::Member { name: n, .. }) => &**n,
+            Some(ExprKind::Name(n)) if self.is_springs(n, at.file) => &**n,
             _ => "",
         };
         let is_first = |e: &Expr| match &e.kind {
@@ -635,6 +678,14 @@ impl<'a, 'p> Callers<'a, 'p> {
         self.returned(object, name, args, at, path)
     }
 
+    /// Whether `Sort` and the like are those of Spring, and not of the program itself.
+    fn is_springs(&self, name: &str, file: &File) -> bool {
+        let spring = |i: &Import| {
+            i.path.starts_with("org.springframework.data.domain") && last(&i.path) == name
+        };
+        file.imports.iter().any(spring) || self.names.type_named(file, name).is_none()
+    }
+
     /// What a function of the program returns for these arguments.
     fn returned(
         &self,
@@ -663,6 +714,14 @@ impl<'a, 'p> Callers<'a, 'p> {
                     && self.names.lineage(*t).iter().any(|above| above.id == id)
             })
         });
+        let mut all = ty.iter().flat_map(|ty| self.names.lineage(*ty));
+        let same = |f: &&Function| f.name == name && f.params.len() == args.len();
+        let count = all
+            .by_ref()
+            .flat_map(|t| &t.decl.functions)
+            .filter(same)
+            .count();
+        let is_open = is_open || count > 1;
         let here = (callee.function as *const Function, "its value".to_string());
         if is_open || path.contains(&here) {
             return open();
@@ -809,6 +868,30 @@ impl<'a, 'p> Callers<'a, 'p> {
         }
         self.names.constant(at.owner?, e)
     }
+}
+
+/// Tests ask for orders that the application never asks for.
+fn is_test(file: &File) -> bool {
+    let mut parts = file.path.split('/').skip_while(|p| *p != "src").skip(1);
+    let set = parts.next().unwrap_or("");
+    set.starts_with("test") || set.ends_with("Test") || set.ends_with("Tests")
+}
+
+/// Whether a function gives its parameter another value.
+fn is_changed(function: &Function, name: &str) -> bool {
+    let mut changed = false;
+    each_stmt(body(function), &mut |node| {
+        if let Node::Stmt(s) = node {
+            changed |= match &s.kind {
+                StmtKind::Assign { target, .. } => {
+                    matches!(&target.kind, ExprKind::Name(n) if n == name)
+                }
+                StmtKind::Let { name: n, .. } => n == name,
+                _ => false,
+            };
+        }
+    });
+    changed
 }
 
 fn body(function: &Function) -> &[Stmt] {

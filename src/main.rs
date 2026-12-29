@@ -85,7 +85,40 @@ fn read(paths: &[String]) -> Result<Program, String> {
         let file = frontend::parse(&path.to_string_lossy(), &text, id);
         program.files.extend(file);
     }
+    program.builds = builds(paths);
     Ok(program)
+}
+
+const BUILDS: [&str; 4] = [
+    "build.gradle",
+    "build.gradle.kts",
+    "pom.xml",
+    "libs.versions.toml",
+];
+
+/// The build files in the folders and, since those may be `src/main`, a bit above them.
+fn builds(paths: &[String]) -> Vec<String> {
+    let mut found = vec![];
+    for path in paths {
+        let Ok(path) = std::fs::canonicalize(path) else {
+            continue;
+        };
+        for above in path.ancestors().skip(1).take(3) {
+            found.extend(BUILDS.map(|name| above.join(name)));
+        }
+        let _ = find(&path, &mut found);
+    }
+    let is_build = |p: &PathBuf| {
+        let name = p.file_name().and_then(|n| n.to_str());
+        name.is_some_and(|n| BUILDS.contains(&n))
+    };
+    found.retain(is_build);
+    found.sort();
+    found.dedup();
+    let texts = found.iter().filter_map(|p| std::fs::read(p).ok());
+    texts
+        .map(|t| String::from_utf8_lossy(&t).into_owned())
+        .collect()
 }
 
 fn find(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {

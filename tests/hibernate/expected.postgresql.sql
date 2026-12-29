@@ -604,6 +604,9 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 -- SortedOrders.findByCustomerNameOrderByIdDesc_path
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name is null order by o1_0.id desc,c1_0.email
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? order by o1_0.id desc,c1_0.email
+-- SortedOrders.findByCustomerNameOrderByIdDesc_same
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name is null order by o1_0.id desc,o1_0.id
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? order by o1_0.id desc,o1_0.id
 -- SortedOrders.findByIdGreaterThan_choice
 select count(o1_0.id) from orders o1_0 where o1_0.id>?
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id>? order by o1_0.id fetch first ? rows only
@@ -649,6 +652,8 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where o1_0.id>? order by o1_0.id,c1_0.full_name offset ? rows fetch first ? rows only
 -- SortedOrders.joined_property
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where o1_0.id>? order by o1_0.id,o1_0.placed_at offset ? rows fetch first ? rows only
+-- SortedOrders.joined_same
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where o1_0.id>? order by o1_0.id,o1_0.id offset ? rows fetch first ? rows only
 -- SortedOrders.readByStatus_association
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null order by o1_0.buyer_id
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? order by o1_0.buyer_id

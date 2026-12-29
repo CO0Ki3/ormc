@@ -236,6 +236,8 @@ fn an_order_stays_open_if_a_caller_is_not_understood() {
         "void b(String name) { items.findByPrice(1, Sort.by(name)); }",
         "void b() { var other = find(); other.findByPrice(1, Sort.by(\"id\")); }",
         "void b(List<Integer> all) { each(all, items::findByPrice); }",
+        "void b(boolean down) { Sort s = Sort.by(\"id\"); if (down) { s = s.descending(); } items.findByPrice(1, s); }",
+        "void b() { items.findByPrice(1, by(\"id\")); } Sort by(String name) { return Sort.by(name); } Sort by(int name) { return null; }",
         "void b() { Sort s = Sort.by(\"id\"); for (Sort t : sorts()) { s = t; } items.findByPrice(1, s); }",
     ] {
         let found = orders(&format!("{settled} {other}"));
@@ -244,4 +246,67 @@ fn an_order_stays_open_if_a_caller_is_not_understood() {
             "{other}: {found:?}"
         );
     }
+}
+
+#[test]
+fn only_folders_of_tests_are_left_out() {
+    let repository = "package shop; interface ItemRepository extends JpaRepository<Item, Long> { List<Item> findByPrice(int price, Sort sort); }";
+    let caller = |sort: &str| {
+        format!(
+            "package shop; class A{sort} {{ ItemRepository items; void a() {{ items.findByPrice(1, Sort.by(\"{sort}\")); }} }}"
+        )
+    };
+    let (one, two, three) = (caller("id"), caller("name"), caller("price"));
+    let all = together(&[
+        ("src/main/java/ItemRepository.java", repository),
+        ("src/main/java/a/test/A.java", &one),
+        ("src/test/java/B.java", &two),
+        ("src/integrationTest/java/C.java", &three),
+    ]);
+    assert_eq!(
+        all,
+        ["ITEM from item i1_0 where i1_0.price=? order by i1_0.id"]
+    );
+}
+
+#[test]
+fn spring_data_rest_publishes_repositories() {
+    let mut program = Program::default();
+    let caller = "package shop; class A { ItemRepository items; void a() { items.findByPrice(1, Sort.by(\"id\")); } }";
+    let repository = "package shop; interface ItemRepository extends JpaRepository<Item, Long> { List<Item> findByPrice(int price, Sort sort); }";
+    for (path, text) in [
+        ("Model.java", MODEL),
+        ("A.java", caller),
+        ("B.java", repository),
+    ] {
+        let id = FileId(program.files.len() as u32);
+        program.files.extend(parse(path, text, id));
+    }
+    let has_hole = |program: &Program| {
+        let sent = find(program);
+        let all = sent.iter().flat_map(|s| variants(&[s], Dialect::MySql).0);
+        all.into_iter().any(|v| !v.statement.holes.is_empty())
+    };
+    assert!(!has_hole(&program));
+    program.builds =
+        vec!["implementation 'org.springframework.boot:spring-boot-starter-data-rest'".into()];
+    assert!(has_hole(&program));
+}
+
+#[test]
+fn kotlin_can_leave_out_the_order() {
+    let repository = "package shop\ninterface ItemRepository : JpaRepository<Item, Long> { fun findByPrice(price: Int, sort: Sort): List<Item> }";
+    let service = "package shop
+interface Items {
+    fun all(sort: Sort = Sort.by(\"name\")): List<Item>
+}
+class ItemsImpl(private val items: ItemRepository) : Items {
+    override fun all(sort: Sort) = items.findByPrice(1, sort)
+}
+class Page(private val all: Items) {
+    fun a() = all.all(Sort.by(\"id\"))
+    fun b() = all.all()
+}";
+    let all = together(&[("R.kt", repository), ("S.kt", service)]);
+    assert!(all.iter().any(|s| s.contains("unknown")), "{all:?}");
 }
