@@ -309,6 +309,10 @@ mod tests {
         for sent in find(&program) {
             for variant in variants(&[&sent], dialect).0 {
                 let sql = plain(&variant.statement.sql);
+                // The runner asks for no order.
+                if sql.contains("/* unknown: the order that") {
+                    continue;
+                }
                 ours.entry(sent.function.clone()).or_default().insert(sql);
             }
         }

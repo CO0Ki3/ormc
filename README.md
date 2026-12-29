@@ -35,25 +35,25 @@ if (status != null) {
 return queryFactory.selectFrom(order).where(where).fetch();
 ```
 
-**Status:** early. It reads QueryDSL (JPA) in Java and Kotlin and writes what
-Hibernate 6 sends to MySQL, or to PostgreSQL with `--database postgresql`. Go,
+**Status:** early. It reads QueryDSL (JPA) and the repositories of Spring Data in
+Java and Kotlin and writes what Hibernate 6 sends to MySQL, or to PostgreSQL with `--database postgresql`. Go,
 Python and JavaScript ORMs are meant to follow. There is no release yet: build it
 with `cargo build --release`.
 
 ## How far to trust it
 
-- [tests/hibernate](tests/hibernate) calls 211 queries with all combinations of
+- [tests/hibernate](tests/hibernate) calls 316 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
-- In 522 public repositories it finds about 12,000 queries and understands 81% of
+- In 522 public repositories it finds about 24,000 queries and understands 85% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.
 - Understood does not have to mean right. Of 80 such queries drawn at random and
-  compared with their source, 5 were wrong. Those are fixed, others will be there.
+  compared with their source, before Spring Data was added, 5 were wrong. Those are fixed, others will be there.
   Please open an issue for a statement that differs from what your application sends.
 
-It assumes the naming strategy of Spring Boot. Queries of Spring Data by method name
-or `@Query`, and statements that Hibernate sends on its own, are not covered. A value
+It assumes the naming strategy of Spring Boot. Statements that Hibernate sends on its
+own are not covered: those of `save` and `findById`, and what loads an association later. A value
 that is computed in the database is written without the casts that Hibernate puts
 around some parameters.
 

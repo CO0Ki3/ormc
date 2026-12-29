@@ -122,3 +122,8 @@ A second check took 40 queries from repositories that the first one had not seen
 of them with conditions. 38 were right. The two others had the right parts in the wrong
 cases: a condition was lost when one place is reached twice, and with many conditions a
 combination was shown that no input can cause.
+
+Spring Data doubled what there is to understand: the same repositories have about 12,000
+methods whose name is a query and 3,200 with JPQL. With them it is 20,557 of 24,277
+queries (85%). What is left is mostly an order that a request asks for, which nobody
+can know from the source.

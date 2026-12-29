@@ -254,7 +254,7 @@ impl<'m> Writer<'m> {
         }
         let wheres = self.logic(&Expr::Call(Op::And, wheres));
         let havings = self.condition(&Expr::Call(Op::And, havings));
-        self.optional = true;
+        self.optional = !query.jpql;
         for clause in clauses {
             self.span = clause.span;
             if let ClauseKind::OrderBy(items) = &clause.kind {
@@ -1000,8 +1000,11 @@ impl<'m> Writer<'m> {
             if n == 1 {
                 self.kind_column(level, index, entity, out);
             }
-            let joined = self.joined(level, index, &property.name);
-            let joined = joined.filter(|j| self.levels[level][*j].fetched);
+            let fetched = |s: &Source| {
+                let from = s.from.as_ref();
+                s.fetched && from.is_some_and(|(a, name)| *a == alias && *name == property.name)
+            };
+            let joined = self.levels[level].iter().position(fetched);
             match (&property.kind, joined) {
                 // The way back to the entity that this was fetched for.
                 (PropertyKind::ToOne { .. }, _) if parent == Some(&*property.name) => {}
@@ -1193,6 +1196,11 @@ impl<'m> Writer<'m> {
                     let text = self.empty(items.first()?, false);
                     return Some((text, Tight::Whole));
                 }
+                if let Expr::Function(name, items) = inner
+                    && name == "like"
+                {
+                    return Some((self.like(items, "not "), Tight::Whole));
+                }
                 let (text, tight) = self.logic(inner)?;
                 let text = if tight < Tight::Whole {
                     format!("not(({text}))")
@@ -1209,7 +1217,36 @@ impl<'m> Writer<'m> {
                 let text = self.empty(items.first()?, true);
                 Some((text, Tight::Whole))
             }
+            Expr::Function(name, items) if name == "like" => {
+                Some((self.like(items, ""), Tight::Whole))
+            }
             e => Some((self.value(e), Tight::Whole)),
+        }
+    }
+
+    /// `like` as JPQL has it, where a backslash is no escape unless it says so.
+    fn like(&mut self, items: &[Expr], not: &str) -> String {
+        let [value, pattern, escape @ ..] = items else {
+            return self.hole("like without a pattern");
+        };
+        let value = self.value(value);
+        let fixed = matches!(pattern, Expr::Inline(_));
+        let pattern = self.value(pattern);
+        let backslash = "'\\\\'";
+        match (escape.first(), self.dialect) {
+            (Some(Expr::Inline(Literal::Text(text))), Dialect::MySql) if text == "\\" => {
+                format!("{value} {not}like {pattern} escape {backslash}")
+            }
+            (Some(escape), _) => {
+                let escape = self.value(escape);
+                format!("{value} {not}like {pattern} escape {escape}")
+            }
+            (None, Dialect::MySql) if fixed => format!("{value} {not}like {pattern}"),
+            (None, Dialect::MySql) => {
+                let both = "'\\\\\\\\'";
+                format!("{value} {not}like replace({pattern},{backslash},{both})")
+            }
+            (None, _) => format!("{value} {not}like {pattern} escape ''"),
         }
     }
 
@@ -1515,7 +1552,10 @@ impl<'m> Writer<'m> {
             }
             Expr::Inline(Literal::Text(text)) => format!("'{}'", text.replace('\'', "''")),
             Expr::Inline(Literal::Number(n)) => n.clone(),
-            Expr::Inline(Literal::Bool(b)) => b.to_string(),
+            Expr::Inline(Literal::Bool(b)) => match self.dialect {
+                Dialect::MySql => (*b as u8).to_string(),
+                Dialect::PostgreSql => b.to_string(),
+            },
             Expr::Inline(Literal::Null) => "null".into(),
             Expr::Call(
                 Op::And
@@ -1655,6 +1695,7 @@ impl<'m> Writer<'m> {
                     None => self.hole("the entity of a row"),
                 }
             }
+            "all of" | "any of" | "some of" => format!("{}{all}", &name[..name.len() - 3]),
             "negate" => format!("-{all}"),
             "trim" => format!("trim(BOTH from {all})"),
             "length" => format!("character_length({all})"),
@@ -1719,8 +1760,10 @@ impl<'m> Writer<'m> {
         {
             let joined = self
                 .source(owner)
-                .and_then(|(level, index)| self.joined(level, index, through));
-            if joined.is_none() {
+                .and_then(|(level, index)| Some((level, self.joined(level, index, through)?)));
+            // A join that only a path needs does not change that.
+            let explicit = |(level, joined): (usize, usize)| !self.levels[level][joined].implicit;
+            if !joined.is_some_and(explicit) {
                 return self.value(object);
             }
         }
@@ -1728,6 +1771,7 @@ impl<'m> Writer<'m> {
         if let PropertyKind::ToOne { entity, .. } = &property.kind
             && let Some((level, index)) = self.source(object)
             && let Some(joined) = self.joined(level, index, name)
+            && !self.levels[level][joined].implicit
             && let Some(id) = self.entity(entity).and_then(Entity::id)
         {
             let alias = self.levels[level][joined].alias.clone();

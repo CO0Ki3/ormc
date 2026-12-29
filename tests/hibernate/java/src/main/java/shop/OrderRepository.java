@@ -190,6 +190,67 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("delete from OrderLine l where l.order = :order")
     int jpqlDelete(@Param("order") Order order);
 
+    @Query("select o from Order o where exists (select 1 from OrderLine l where l.sku = o.customer.name)")
+    List<Order> jpqlOuterPath();
+
+    @Query("select o.customer.name, l.order from OrderLine l join l.order o where o.customer.active = true and o.customer.id = 1")
+    List<Object[]> jpqlPaths();
+
+    @Query("select o.customer from Order o where o.customer is not null and o.referredBy.name is null")
+    List<Customer> jpqlSelectPath();
+
+    @Query("select o from Order o, Customer c where o.customer = c and c.home.city = :city and o.customer.email not like 'a%'")
+    List<Order> jpqlTwoRoots(@Param("city") String city);
+
+    @Query("select o from Order o where :tag member of o.tags and size(o.lines) > 2 and o.lines is not empty")
+    List<Order> jpqlCollections(@Param("tag") Tag tag);
+
+    @Query("select o from Order o where o.status in (shop.OrderStatus.PAID, shop.OrderStatus.PLACED) and o.placedAt between :from and :to")
+    List<Order> jpqlEnums(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    @Query("select year(o.placedAt), count(distinct o.customer), max(o.id) - min(o.id) from Order o group by year(o.placedAt) order by count(o) desc, year(o.placedAt) asc")
+    List<Object[]> jpqlFunctions();
+
+    @Query("select o from Order o where function('date_format', o.placedAt, '%Y') = :year and nullif(o.customer.name, '') is null")
+    List<Order> jpqlFunction(@Param("year") String year);
+
+    @Query("select o from Order o order by case when o.status = 'PAID' then 0 when o.placedAt is null then 1 else 2 end, o.id desc")
+    List<Order> jpqlOrderCase();
+
+    @Query("select l.unitPrice * l.quantity + 1 from OrderLine l where (l.quantity + 1) * 2 > :least and l.sku || 'x' = 'ax'")
+    List<Long> jpqlArithmetic(@Param("least") int least);
+
+    @Query("select o from #{#entityName} o where o.id = :#{#summary.id}")
+    List<Order> jpqlExpression(@Param("summary") OrderSummary summary);
+
+    @Query("""
+        select o
+        from Order o
+        inner join o.customer c
+        where c.name = :name
+          and o.status <> 'PAID'
+        """)
+    Page<Order> jpqlPageJoin(@Param("name") String name, Pageable pageable);
+
+    @Query("select o from Order o left join fetch o.customer c where c.name = :name order by o.id")
+    Page<Order> jpqlPageFetch(@Param("name") String name, Pageable pageable);
+
+    @Query("select distinct o from Order o join o.lines l")
+    Page<Order> jpqlPageDistinct(Pageable pageable);
+
+    @Query("select o.status as status, count(o) as total from Order o group by o.status")
+    List<Object[]> jpqlAliases();
+
+    @Query("select o from Order o where o.customer.name like :name escape '!' or o.customer.name like concat(:name, '%')")
+    List<Order> jpqlLikes(@Param("name") String name);
+
+    @Query("select o from Order o where o.id > all (select p.id from Order p where p.status is null) or o.id = any (select p.id from Order p)")
+    List<Order> jpqlAll();
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select o from Order o where o.id = :id")
+    Optional<Order> jpqlLock(@Param("id") Long id);
+
     @Query(value = "select * from orders where status = :status", nativeQuery = true)
     List<Order> nativeSql(@Param("status") String status);
 }

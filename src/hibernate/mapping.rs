@@ -44,6 +44,8 @@ pub struct Property {
     pub id: bool,
     /// The name of its type in the source, if it is there.
     pub ty: String,
+    /// A constant of an enum is stored as its name.
+    pub by_name: bool,
     /// 0 if it is in the table of its entity, or how far up the table with it is.
     pub above: usize,
     pub kind: PropertyKind,
@@ -728,6 +730,12 @@ fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
         id: has("Id").or(has("EmbeddedId")).is_some(),
         ty: ty.map_or(String::new(), |t| short(&t.name).to_string()),
         above: 0,
+        by_name: has("Enumerated")
+            .and_then(|a| value(a, "value"))
+            .is_some_and(|v| match v {
+                ExprKind::Member { name, .. } | ExprKind::Name(name) => name == "STRING",
+                _ => false,
+            }),
         kind,
     }
 }

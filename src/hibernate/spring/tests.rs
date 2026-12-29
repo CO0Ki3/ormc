@@ -1,0 +1,180 @@
+use crate::frontend::parse;
+use crate::program::{FileId, Program};
+use crate::report::{Dialect, find, variants};
+
+const MODEL: &str = "package shop;
+    @MappedSuperclass class Base { @Id Long id; }
+    @Entity class Item extends Base { String name; int price; boolean inStock; Kind kind;
+        @ManyToOne Shop shop; Size size; }
+    @Embeddable class Size { int width; int height; }
+    @Entity class Shop extends Base { String city; }";
+
+/// Every statement of the methods in an interface, with its condition.
+fn statements(path: &str, text: &str) -> Vec<String> {
+    let mut program = Program::default();
+    for (path, text) in [("Model.java", MODEL), (path, text)] {
+        let id = FileId(program.files.len() as u32);
+        let file = parse(path, text, id).unwrap();
+        assert_eq!(file.errors, [], "{path}");
+        program.files.push(file);
+    }
+    let mut out = vec![];
+    for sent in find(&program) {
+        for variant in variants(&[&sent], Dialect::MySql).0 {
+            let sql = variant.statement.sql;
+            let (start, rest) = sql.split_once(" from ").unwrap_or((&sql, ""));
+            let start = match start.starts_with("select i1_0.id,i1_0.in_stock") {
+                true => "ITEM",
+                false => start,
+            };
+            let sql = format!("{start} from {rest}");
+            out.push(match variant.when.is_empty() {
+                true => sql,
+                false => format!("{}: {sql}", variant.when),
+            });
+        }
+    }
+    out
+}
+
+fn java(methods: &str) -> Vec<String> {
+    let text =
+        format!("package shop; interface Items extends JpaRepository<Item, Long> {{ {methods} }}");
+    statements("Items.java", &text)
+}
+
+#[test]
+fn names() {
+    for (method, want) in [
+        (
+            "List<Item> findByPriceAndInStockTrue(int p);",
+            "i1_0.price=? and i1_0.in_stock",
+        ),
+        (
+            "List<Item> findBySizeWidthGreaterThan(int w);",
+            "i1_0.width>?",
+        ),
+        ("List<Item> readAllByPriceIsNot(int p);", "i1_0.price<>?"),
+        ("List<Item> findBestOnesByPrice(int p);", "i1_0.price=?"),
+        (
+            "List<Item> findByPriceOrPriceAndSize_Height(int a, int b, int c);",
+            "i1_0.price=? or i1_0.price=? and i1_0.height=?",
+        ),
+    ] {
+        assert_eq!(
+            java(method),
+            [format!("ITEM from item i1_0 where {want}")],
+            "{method}"
+        );
+    }
+}
+
+#[test]
+fn null_asks_for_null() {
+    assert_eq!(
+        java("Item findByName(String name);"),
+        [
+            "name != null: ITEM from item i1_0 where i1_0.name=?",
+            "name == null: ITEM from item i1_0 where i1_0.name is null"
+        ]
+    );
+    let kotlin = "package shop\ninterface Items : JpaRepository<Item, Long> { fun findByName(name: String): Item? }";
+    assert_eq!(
+        statements("Items.kt", kotlin),
+        ["ITEM from item i1_0 where i1_0.name=?"]
+    );
+}
+
+#[test]
+fn an_order_from_outside_is_a_hole() {
+    assert_eq!(
+        java("List<Item> findByPrice(int p, Sort sort);"),
+        [
+            "!sort.isSorted(): ITEM from item i1_0 where i1_0.price=?",
+            "sort.isSorted(): ITEM from item i1_0 where i1_0.price=? order by /* unknown: the order that sort asks for */"
+        ]
+    );
+}
+
+#[test]
+fn methods_with_an_implementation_are_no_queries() {
+    let text = "package shop;
+        interface ItemsCustom { List<Item> findByMagic(String s); }
+        interface Items extends JpaRepository<Item, Long>, ItemsCustom {
+            default int findByHand() { return 1; }
+            Optional<Item> findById(Long id);
+        }";
+    assert_eq!(statements("Items.java", text), [] as [&str; 0]);
+}
+
+#[test]
+fn a_base_repository_knows_the_entity_of_each() {
+    let text = "package shop;
+        @NoRepositoryBean interface Base<T> extends JpaRepository<T, Long> { long countById(long id); }
+        interface Items extends Base<Item> {}
+        interface Shops extends Base<Shop> {}";
+    assert_eq!(
+        statements("Items.java", text),
+        [
+            "select count(i1_0.id) from item i1_0 where i1_0.id=?",
+            "select count(s1_0.id) from shop s1_0 where s1_0.id=?"
+        ]
+    );
+}
+
+#[test]
+fn texts_from_constants() {
+    let text = "package shop; interface Items extends JpaRepository<Item, Long> {
+        String WHERE = \" where i.price > 1\";
+        @Query(\"select i from Item i\" + WHERE) List<Item> all();
+        @Query(TEXT) List<Item> other(); }";
+    assert_eq!(
+        statements("Items.java", text),
+        [
+            "ITEM from item i1_0 where i1_0.price>1",
+            "select  /* unknown: a query text that is not constant */ from "
+        ]
+    );
+}
+
+#[test]
+fn what_is_not_understood_has_a_reason() {
+    for (query, why) in [
+        (
+            "select i from Item i where i.weight = 1",
+            "the property i.weight",
+        ),
+        ("select i from Thing i", "the entity Thing"),
+        (
+            "select i from Item i where treat(i as Book).x = 1",
+            "treat() in a query",
+        ),
+        (
+            "select i from Item i where i.kind = shop.Kind.A",
+            "the number of the constant A",
+        ),
+        ("select i from Item i where", "a query that ends too early"),
+        (
+            "select i from Item i union select i from Item i",
+            "\\\"union select i\\\" in a query",
+        ),
+    ] {
+        let found = java(&format!("@Query(\"{query}\") List<Item> f();"));
+        let why = why.replace('\\', "");
+        assert_eq!(
+            found,
+            [format!("select  /* unknown: {why} */ from ")],
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn native_queries_keep_their_text() {
+    assert_eq!(
+        java(
+            "@Query(value = \"select id::text,  ':x' from item\\n where name = :name\", nativeQuery = true) List<Object> f(String name);"
+        ),
+        ["select id::text, ':x' from item where name = ?"]
+    );
+}

@@ -37,14 +37,23 @@ type V<'p> = Value<'p, Part>;
 type Args<'p> = eval::Args<'p, Part>;
 
 /// A query that Hibernate turns into a statement.
-struct Hibernate {
-    model: Rc<Model>,
-    query: Query,
+pub struct Hibernate {
+    pub model: Rc<Model>,
+    pub query: Query,
 }
 
 impl Statements for Hibernate {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         self.query.atoms(out);
+    }
+
+    fn lock(&mut self, mode: &str) {
+        let span = self.query.clauses.first().map_or(Span::NOWHERE, |c| c.span);
+        self.query.clauses.push(Clause {
+            guard: Guard::ALWAYS,
+            kind: ClauseKind::Lock(mode.into()),
+            span,
+        });
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
@@ -351,7 +360,7 @@ impl<'p> Library<'p> for QueryDsl {
             Part::Expr(_) if name == "_super" => same(),
             // Kotlin reads `isNull()` like a property.
             Part::Expr(e)
-                if name.starts_with("is") && EXPR.contains(&name) && me.entity_of(e).is_none() =>
+                if name.starts_with("is") && EXPR.contains(&name) && !me.has_property(e, name) =>
             {
                 me.call_member(same(), name, vec![], Span::NOWHERE)
             }
@@ -480,6 +489,7 @@ impl<'p> Library<'p> for QueryDsl {
             model: self.model.clone(),
             query: Query {
                 verb: Verb::Select,
+                jpql: false,
                 clauses: vec![Clause {
                     guard: Guard::ALWAYS,
                     kind: ClauseKind::Hole(why.into()),
@@ -604,6 +614,12 @@ impl<'p> Interpreter<'p, QueryDsl> {
             .map(String::from)
     }
 
+    fn has_property(&self, e: &Expr, name: &str) -> bool {
+        let entity = self.entity_of(e);
+        let entity = entity.and_then(|e| self.library.model.entities.get(&e));
+        entity.is_some_and(|e| e.property(name).is_some())
+    }
+
     /// The entity that an expression stands for.
     pub fn entity_of(&self, expr: &Expr) -> Option<String> {
         use super::mapping::PropertyKind;
@@ -648,6 +664,7 @@ impl<'p> Interpreter<'p, QueryDsl> {
     fn new_query(&mut self, verb: Verb) -> usize {
         self.library.queries.push(Query {
             verb,
+            jpql: false,
             clauses: vec![],
         });
         self.library.queries.len() - 1
@@ -1350,7 +1367,7 @@ fn short(e: &Expr) -> &'static str {
 }
 
 /// `select count(...)` for the same rows.
-fn counting(query: &Query, span: Span) -> Query {
+pub fn counting(query: &Query, span: Span) -> Query {
     let (mut selected, mut root) = (vec![], None);
     let (mut groups, mut distinct, mut having) = (vec![], false, false);
     for clause in &query.clauses {
@@ -1400,6 +1417,7 @@ fn counting(query: &Query, span: Span) -> Query {
     });
     Query {
         verb: query.verb,
+        jpql: query.jpql,
         clauses,
     }
 }

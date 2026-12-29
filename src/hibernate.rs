@@ -1,8 +1,10 @@
 //! What goes through Hibernate: the mapping, queries in terms of entities, and their SQL.
 
+mod jpql;
 pub mod mapping;
 mod query;
 mod querydsl;
+mod spring;
 mod sql;
 mod template;
 
@@ -12,5 +14,7 @@ use std::rc::Rc;
 
 pub fn find(program: &Program) -> Vec<Sent> {
     let model = Rc::new(mapping::Model::new(program));
-    interpret(program, querydsl::QueryDsl::new(model))
+    let mut sent = interpret(program, querydsl::QueryDsl::new(model.clone()));
+    sent.extend(spring::find(program, &model));
+    sent
 }

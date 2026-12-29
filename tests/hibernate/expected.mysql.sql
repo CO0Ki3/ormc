@@ -535,6 +535,7 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null order by o1_0.placed_at desc,o1_0.id
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? order by o1_0.placed_at desc,o1_0.id
 -- OrderRepository.findByCustomer
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.buyer_id is null
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.buyer_id=?
 -- OrderRepository.findByCustomerHomeCity
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.city is null
@@ -583,8 +584,12 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=?
 -- OrderRepository.findByStatusAndPlacedAtOrId
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null and o1_0.placed_at is null or o1_0.id is null
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null and o1_0.placed_at is null or o1_0.id=?
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null and o1_0.placed_at=? or o1_0.id is null
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null and o1_0.placed_at=? or o1_0.id=?
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.placed_at is null or o1_0.id is null
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.placed_at is null or o1_0.id=?
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.placed_at=? or o1_0.id is null
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.placed_at=? or o1_0.id=?
 -- OrderRepository.findByStatusIn
@@ -626,7 +631,9 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id is null for update
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? for update
 -- OrderRepository.findOneByStatusAndPlacedAt
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null and o1_0.placed_at is null
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null and o1_0.placed_at=?
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.placed_at is null
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.placed_at=?
 -- OrderRepository.findPageByCustomerName
 select count(o1_0.id) from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name is null
@@ -652,10 +659,18 @@ select o1_0.id,o1_0.placed_at from orders o1_0 where o1_0.status is null
 select o1_0.id,o1_0.placed_at from orders o1_0 where o1_0.status=?
 -- OrderRepository.jpql
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=?
+-- OrderRepository.jpqlAliases
+select o1_0.status,count(o1_0.id) from orders o1_0 group by o1_0.status
+-- OrderRepository.jpqlAll
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id>all(select o2_0.id from orders o2_0 where o2_0.status is null) or o1_0.id=any(select o3_0.id from orders o3_0)
+-- OrderRepository.jpqlArithmetic
+select ((ol1_0.unit_price*ol1_0.quantity)+1) from order_line ol1_0 where ((ol1_0.quantity+1)*2)>? and concat(ol1_0.sku,'x')='ax'
 -- OrderRepository.jpqlCase
 select case when count(o1_0.id)>0 then 1 else 0 end from orders o1_0 where o1_0.status='PAID'
 -- OrderRepository.jpqlCoalesce
 select coalesce(sum(ol1_0.quantity),0) from order_line ol1_0 where not((ol1_0.sku=? or ol1_0.quantity<>2))
+-- OrderRepository.jpqlCollections
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where ? in (select t1_0.tags_id from orders_tag t1_0 where o1_0.id=t1_0.orders_id) and (select count(*) from order_line l1_0 where o1_0.id=l1_0.order_id)>2 and exists(select 1 from order_line l2_0 where o1_0.id=l2_0.order_id)
 -- OrderRepository.jpqlConcat
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where lower(c1_0.full_name) like replace(lower(concat('%',?,'%')),'\\','\\\\')
 -- OrderRepository.jpqlConstants
@@ -669,10 +684,18 @@ select o1_0.id,o1_0.created_at,c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1
 delete ol1_0 from order_line ol1_0 where ol1_0.order_id=?
 -- OrderRepository.jpqlEntityJoin
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.referred_by_id where c1_0.full_name='a'
+-- OrderRepository.jpqlEnums
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status in ('PAID','PLACED') and o1_0.placed_at between ? and ?
 -- OrderRepository.jpqlExists
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where exists(select 1 from order_line ol1_0 where ol1_0.order_id=o1_0.id and ol1_0.sku=?)
+-- OrderRepository.jpqlExpression
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=?
 -- OrderRepository.jpqlFetch
 select o1_0.id,o1_0.created_at,c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip,l1_0.order_id,l1_0.id,l1_0.created_at,l1_0.quantity,l1_0.sku,l1_0.unit_price,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id left join order_line l1_0 on o1_0.id=l1_0.order_id where c1_0.full_name like replace(?,'\\','\\\\')
+-- OrderRepository.jpqlFunction
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where date_format(o1_0.placed_at,'%Y')=? and nullif(c1_0.full_name,'') is null
+-- OrderRepository.jpqlFunctions
+select year(o1_0.placed_at),count(distinct o1_0.buyer_id),(max(o1_0.id)-min(o1_0.id)) from orders o1_0 group by year(o1_0.placed_at) order by count(o1_0.id) desc,year(o1_0.placed_at)
 -- OrderRepository.jpqlGroup
 select o1_0.id,count(l1_0.id),sum((l1_0.quantity*l1_0.unit_price)) from orders o1_0 join order_line l1_0 on o1_0.id=l1_0.order_id group by o1_0.id having count(l1_0.id)>1
 -- OrderRepository.jpqlIn
@@ -681,8 +704,12 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 update order_line ol1_0 set quantity=(ol1_0.quantity+1) where ol1_0.order_id=?
 -- OrderRepository.jpqlJoin
 select distinct o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join order_line l1_0 on o1_0.id=l1_0.order_id where l1_0.sku in (?,?)
+-- OrderRepository.jpqlLikes
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name like ? escape '!' or c1_0.full_name like replace(concat(?,'%'),'\\','\\\\')
 -- OrderRepository.jpqlLimit
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id<? order by o1_0.id desc limit 5
+-- OrderRepository.jpqlLock
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? for share
 -- OrderRepository.jpqlMax
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at=(select max(o2_0.placed_at) from orders o2_0 where o2_0.buyer_id=o1_0.buyer_id)
 -- OrderRepository.jpqlNew
@@ -691,11 +718,30 @@ select o1_0.id,o1_0.status from orders o1_0
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.active=1 where o1_0.placed_at is not null
 -- OrderRepository.jpqlOptional
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where (? is null or o1_0.status=?) and c1_0.full_name=?
+-- OrderRepository.jpqlOrderCase
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by case when o1_0.status='PAID' then 0 when o1_0.placed_at is null then 1 else 2 end,o1_0.id desc
+-- OrderRepository.jpqlOuterPath
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where exists(select 1 from order_line ol1_0 where ol1_0.sku=c1_0.full_name)
 -- OrderRepository.jpqlPage
 select count(o1_0.id) from orders o1_0 where o1_0.status=?
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? limit ?,?
+-- OrderRepository.jpqlPageDistinct
+select count(distinct o1_0.id) from orders o1_0 join order_line l1_0 on o1_0.id=l1_0.order_id
+select distinct o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join order_line l1_0 on o1_0.id=l1_0.order_id limit ?,?
+-- OrderRepository.jpqlPageFetch
+select count(o1_0.id) from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=?
+select o1_0.id,o1_0.created_at,c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? order by o1_0.id limit ?,?
+-- OrderRepository.jpqlPageJoin
+select count(o1_0.id) from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? and o1_0.status<>'PAID'
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.full_name=? and o1_0.status<>'PAID' limit ?,?
+-- OrderRepository.jpqlPaths
+select c1_0.full_name,o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.active=1 and o1_0.buyer_id=1
 -- OrderRepository.jpqlPositions
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? and o1_0.id>? order by o1_0.id desc
+-- OrderRepository.jpqlSelectPath
+select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id join customers rb1_0 on rb1_0.id=o1_0.referred_by_id where o1_0.buyer_id is not null and rb1_0.full_name is null
+-- OrderRepository.jpqlTwoRoots
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c3_0 on c3_0.id=o1_0.buyer_id,customers c1_0 where o1_0.buyer_id=c1_0.id and c1_0.city=? and c3_0.email not like 'a%'
 -- OrderRepository.jpqlUpdate
 update orders o1_0 set status=?,placed_at=null where o1_0.id in (?,?)
 -- OrderRepository.jpqlWithoutSelect

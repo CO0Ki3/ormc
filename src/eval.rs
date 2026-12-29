@@ -26,6 +26,9 @@ pub struct Sent {
 pub trait Statements {
     fn atoms(&self, out: &mut BTreeSet<Atom>);
 
+    /// Adds what an annotation around the query asks for. Few libraries need it.
+    fn lock(&mut self, _mode: &str) {}
+
     /// The statement if exactly these questions are answered with yes.
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement;
 }

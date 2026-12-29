@@ -18,6 +18,8 @@ pub enum Verb {
 #[derive(Clone, Debug)]
 pub struct Query {
     pub verb: Verb,
+    /// Written as JPQL. QueryDSL turns paths in `order by` into left joins itself.
+    pub jpql: bool,
     pub clauses: Vec<Clause>,
 }
 
@@ -167,6 +169,7 @@ impl Query {
             .collect();
         Query {
             verb: self.verb,
+            jpql: self.jpql,
             clauses,
         }
     }

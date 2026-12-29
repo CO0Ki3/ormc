@@ -30,6 +30,7 @@ import shop.Order;
 import shop.OrderRepository;
 import shop.OrderLine;
 import shop.OrderStatus;
+import shop.OrderSummary;
 import shop.Parcel;
 import shop.Payment;
 import shop.Profile;
@@ -43,6 +44,7 @@ public class Main {
     private static final List<String> SENT = new ArrayList<>();
     private static Customer CUSTOMER;
     private static Order ORDER;
+    private static Tag TAG;
 
     public static void main(String[] args) throws Exception {
         LogManager.getLogManager().reset();
@@ -72,6 +74,7 @@ public class Main {
         try (var factory = configuration.buildSessionFactory(); var manager = factory.createEntityManager()) {
             CUSTOMER = manager.getReference(Customer.class, 1L);
             ORDER = manager.getReference(Order.class, 1L);
+            TAG = manager.getReference(Tag.class, 1L);
             var queries = new JPAQueryFactory(manager);
             for (Object target : List.of(new Shapes(queries), new Search(queries), new KotlinSearch(queries))) {
                 calls(target, target.getClass(), manager);
@@ -136,9 +139,11 @@ public class Main {
         if (name.endsWith("List<java.lang.Long>")) return List.of(List.of(1L, 2L));
         if (name.endsWith("List<java.lang.String>")) return List.of(List.of("a", "b"));
         if (name.endsWith("List<shop.Customer>")) return List.of(List.of(CUSTOMER, CUSTOMER));
-        if (type == Customer.class) return List.of(CUSTOMER);
-        if (type == Order.class) return List.of(ORDER);
-        if (type == LocalDateTime.class) return List.of(LocalDateTime.of(2026, 1, 1, 0, 0));
+        if (type == Customer.class) return Arrays.asList(null, CUSTOMER);
+        if (type == OrderSummary.class) return List.of(new OrderSummary(1L, OrderStatus.PAID));
+        if (type == Tag.class) return List.of(TAG);
+        if (type == Order.class) return Arrays.asList(null, ORDER);
+        if (type == LocalDateTime.class) return Arrays.asList(null, LocalDateTime.of(2026, 1, 1, 0, 0));
         // Not the first page, since an empty one has nothing to count.
         if (type == Pageable.class) return List.of(PageRequest.of(1, 10));
         if (type == boolean.class) return List.of(true, false);
