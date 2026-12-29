@@ -874,3 +874,40 @@ fn a_damaged_file_gives_an_error_and_no_panic() {
     }
     assert!(errors > 1000, "{errors}");
 }
+
+/// The page shows what works. A part of a file has no header there.
+#[test]
+fn the_page_about_the_language_is_right() {
+    let page = include_str!("../../docs/oir.md");
+    let examples = page.split("```oir\n").skip(1);
+    let examples: Vec<_> = examples.map(|e| e.split("```").next().unwrap()).collect();
+    assert!(examples.len() > 9);
+    for example in examples {
+        let header = "oir 1\nuse sql = 1\nuse prog = 1\n\
+                      file Search = \"Search.java\"\nfile Orders = \"Orders.java\"\n";
+        let header = if example.starts_with("oir 1") {
+            ""
+        } else {
+            header
+        };
+        let error = message(&format!("{header}{example}"));
+        assert!(error.is_empty(), "{error}\n{example}");
+    }
+    fn names(ops: &[Op], out: &mut BTreeSet<String>) {
+        for op in ops {
+            out.insert(op.name.clone());
+            names(op.inner(), out);
+        }
+    }
+    let mut all = BTreeSet::new();
+    for text in [STATEMENTS, PROGRAM] {
+        names(&read(text, 0).unwrap().ops, &mut all);
+    }
+    let is_missing = |name: &&String| {
+        let starts = [" ", "`", ":"].map(|end| format!("`{name}{end}"));
+        // `elif` and others follow something.
+        !starts.iter().any(|start| page.contains(start)) && !page.contains(&format!("}} {name} "))
+    };
+    let missing: Vec<_> = all.iter().filter(is_missing).collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}

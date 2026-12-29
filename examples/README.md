@@ -19,7 +19,8 @@ source ─▶ 1. program IR ─▶ 2. query IR ─▶ 3. SQL tree ─▶ 4. SQL
 
 1. **Program IR.** The code itself, without what is special about its language: types,
    functions, conditions, calls. It knows nothing about databases. Java, Kotlin, Python,
-   Go and TypeScript all become this.
+   Go and TypeScript all become this. The pages show it as [.oir](../docs/oir.md), which
+   ormc can read back.
 2. **Query IR.** ormc follows the program IR, into both sides of every branch, and writes
    down what the code does to a query. It still speaks of entities and their properties.
    What is only sometimes there keeps its condition. Each ORM has a query IR of its own,
@@ -32,7 +33,8 @@ source ─▶ 1. program IR ─▶ 2. query IR ─▶ 3. SQL tree ─▶ 4. SQL
 
 ```
 ormc steps src/main/java/shop
-ormc ir src/main/java/shop      # only the program IR
+ormc --emit prog src/main/java/shop      # only the program IR
+ormc --emit sql src/main/java/shop       # the statements in a form that ormc can read
 ```
 
 A test compares the pages with what ormc does today, so they do not get old. After a

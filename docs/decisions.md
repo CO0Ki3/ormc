@@ -77,6 +77,21 @@ takes from them:
 Hibernate is the reference for what the SQL has to mean. It runs on the examples of
 this repository in CI, never on the code ormc reads.
 
+## One way to write them down
+
+There are still two IRs, and one query IR for each ORM. [.oir](oir.md) is how they are
+written and read. It started as output for people, and three things in ormc searched that
+text, so nobody could change it.
+
+- **It is exact.** Going on from a file gives the same report as going on in memory. Every
+  recorded query is tested like that, in a new thread, since conditions have numbers that
+  each thread gives on its own.
+- **Dialects come one at a time**, first those that somebody outside can use: the program
+  for another language, and statements for another ORM. The queries of an ORM would mostly
+  help to test ormc itself.
+- **Text of build files stays out.** ormc kept it in memory and looked for a few words in it.
+  Now it keeps the answers.
+
 ## One interpreter for all ORMs
 
 Following branches, loops, functions and objects is the same work whatever the ORM is,
