@@ -89,3 +89,13 @@ are calls of the library that nobody has described yet, such as `CaseBuilder` an
 `Projections.bean`, and not limits of the approach. So it goes on.
 
 The same 522 repositories led to the design, so the number is no proof for others.
+
+Understanding is not being right, so 40 of the understood queries, at most one per
+repository, were compared with their source by a second reader. 37 were right. The
+three others looked complete and were not: a count of a projection, and twice a list of
+conditions from elsewhere that became a single `?`. Since then a plain value where a
+condition or an order belongs counts as not understood.
+
+With those fixed and the library described further, 8,669 of 10,489 queries (83%) are
+understood, or 78% if every repository counts the same. These are the repositories
+that the work was based on, so expect less from others.

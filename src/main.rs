@@ -9,6 +9,7 @@ mod query;
 mod querydsl;
 mod report;
 mod sql;
+mod template;
 
 use program::{FileId, Program};
 use sql::Dialect;

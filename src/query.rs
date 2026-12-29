@@ -90,6 +90,14 @@ pub enum Expr {
         descending: bool,
         nulls_first: Option<bool>,
     },
+    /// `case when`, with the value of a condition that waits for its `then`.
+    Case {
+        /// Compares one value, which is `otherwise` until that is known.
+        of_value: bool,
+        branches: Vec<(Expr, Expr)>,
+        waiting: Option<Box<Expr>>,
+        otherwise: Option<Box<Expr>>,
+    },
     Query(Box<Query>),
     /// The first one whose condition holds.
     Choice(Vec<(Guard, Expr)>),
@@ -225,6 +233,19 @@ impl Expr {
             Expr::Call(_, items) | Expr::Function(_, items) | Expr::Tuple(items) => {
                 items.iter().for_each(|e| e.atoms(out));
             }
+            Expr::Case {
+                branches,
+                waiting,
+                otherwise,
+                ..
+            } => {
+                for (cond, value) in branches {
+                    cond.atoms(out);
+                    value.atoms(out);
+                }
+                let rest = waiting.iter().chain(otherwise);
+                rest.for_each(|e| e.atoms(out));
+            }
             Expr::Query(query) => query.atoms(out),
             Expr::Choice(items) => items.iter().for_each(|(guard, e)| {
                 guard.atoms(out);
@@ -274,6 +295,23 @@ impl Expr {
             Expr::Call(op, items) => Expr::Call(*op, all(items)),
             Expr::Function(name, items) => Expr::Function(name.clone(), all(items)),
             Expr::Tuple(items) => Expr::Tuple(all(items)),
+            Expr::Case {
+                of_value,
+                branches,
+                waiting,
+                otherwise,
+            } => {
+                let one = |e: &Option<Box<Expr>>| e.as_ref().map(|e| Box::new(e.choose(yes)));
+                let branches = branches.iter();
+                Expr::Case {
+                    of_value: *of_value,
+                    branches: branches
+                        .map(|(c, v)| (c.choose(yes), v.choose(yes)))
+                        .collect(),
+                    waiting: one(waiting),
+                    otherwise: one(otherwise),
+                }
+            }
             Expr::Query(query) => Expr::Query(Box::new(query.choose(yes))),
             other => other.clone(),
         }

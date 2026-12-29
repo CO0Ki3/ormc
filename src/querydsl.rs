@@ -58,7 +58,7 @@ const QUERY: [&str; 40] = [
     "fetchAll",
 ];
 
-const EXPR: [&str; 71] = [
+const EXPR: [&str; 101] = [
     "eq",
     "ne",
     "lt",
@@ -80,6 +80,7 @@ const EXPR: [&str; 71] = [
     "endsWith",
     "likeIgnoreCase",
     "equalsIgnoreCase",
+    "notEqualsIgnoreCase",
     "containsIgnoreCase",
     "startsWithIgnoreCase",
     "endsWithIgnoreCase",
@@ -96,10 +97,19 @@ const EXPR: [&str; 71] = [
     "max",
     "count",
     "countDistinct",
+    "sumLong",
+    "sumDouble",
+    "sumBigDecimal",
+    "sumBigInteger",
+    "sumAggregate",
+    "avgAggregate",
+    "minAggregate",
+    "maxAggregate",
     "add",
     "subtract",
     "multiply",
     "divide",
+    "mod",
     "negate",
     "lower",
     "toLowerCase",
@@ -121,15 +131,35 @@ const EXPR: [&str; 71] = [
     "year",
     "month",
     "dayOfMonth",
+    "dayOfWeek",
+    "yearMonth",
     "hour",
     "minute",
+    "second",
     "abs",
+    "floor",
+    "ceil",
+    "round",
+    "sqrt",
     "nullif",
     "eqAny",
     "any",
     "castToNum",
     "stringValue",
+    "longValue",
+    "intValue",
+    "doubleValue",
     "size",
+    "substring",
+    "indexOf",
+    "before",
+    "after",
+    "when",
+    "then",
+    "otherwise",
+    "get",
+    "asNumber",
+    "asString",
 ];
 
 const SCOPE: [&str; 6] = ["let", "run", "apply", "also", "takeIf", "takeUnless"];
@@ -368,11 +398,21 @@ impl<'p> Interpreter<'p> {
             "distinct" => vec![ClauseKind::Distinct],
             "from" => exprs.into_iter().map(ClauseKind::From).collect(),
             "fetchJoin" => vec![ClauseKind::Fetch],
-            "on" => exprs.into_iter().map(ClauseKind::On).collect(),
-            "where" => exprs.into_iter().map(ClauseKind::Where).collect(),
-            "having" => exprs.into_iter().map(ClauseKind::Having).collect(),
+            "on" => exprs.into_iter().map(known).map(ClauseKind::On).collect(),
+            "where" => exprs
+                .into_iter()
+                .map(known)
+                .map(ClauseKind::Where)
+                .collect(),
+            "having" => exprs
+                .into_iter()
+                .map(known)
+                .map(ClauseKind::Having)
+                .collect(),
             "groupBy" => vec![ClauseKind::GroupBy(exprs)],
-            "orderBy" => vec![ClauseKind::OrderBy(exprs)],
+            "orderBy" => {
+                vec![ClauseKind::OrderBy(exprs.into_iter().map(known).collect())]
+            }
             "limit" => vec![ClauseKind::Limit(first())],
             "offset" => vec![ClauseKind::Offset(first())],
             "set" if exprs.len() == 2 => vec![ClauseKind::Set(first(), exprs[1].clone())],
@@ -482,6 +522,12 @@ impl<'p> Interpreter<'p> {
         if let Expr::Hole(_) = e {
             return Value::Expr(e);
         }
+        let class = args.iter().find_map(|(_, v)| match v {
+            Value::Type(name) => name
+                .strip_suffix(" class")
+                .map(|n| crate::names::last(n).to_string()),
+            _ => None,
+        });
         let args = self.exprs(args);
         let with = |op: Op| {
             let mut all = vec![e.clone()];
@@ -536,6 +582,7 @@ impl<'p> Interpreter<'p> {
             "startsWith" => with(Op::StartsWith),
             "endsWith" => with(Op::EndsWith),
             "equalsIgnoreCase" => ignoring(Op::Eq),
+            "notEqualsIgnoreCase" => ignoring(Op::Ne),
             "likeIgnoreCase" => ignoring(Op::Like),
             "containsIgnoreCase" => ignoring(Op::Contains),
             "startsWithIgnoreCase" => ignoring(Op::StartsWith),
@@ -547,10 +594,11 @@ impl<'p> Interpreter<'p> {
             "orNot" => call(Op::Or, vec![e.clone(), not(call(Op::And, args.clone()))]),
             "andAnyOf" => call(Op::And, vec![e.clone(), call(Op::Or, args.clone())]),
             "orAllOf" => call(Op::Or, vec![e.clone(), call(Op::And, args.clone())]),
-            "sum" => with(Op::Sum),
-            "avg" => with(Op::Avg),
-            "min" => with(Op::Min),
-            "max" => with(Op::Max),
+            "sum" | "sumLong" | "sumDouble" | "sumBigDecimal" | "sumBigInteger"
+            | "sumAggregate" => with(Op::Sum),
+            "avg" | "avgAggregate" => with(Op::Avg),
+            "min" | "minAggregate" => with(Op::Min),
+            "max" | "maxAggregate" => with(Op::Max),
             "count" => with(Op::Count),
             "countDistinct" => with(Op::CountDistinct),
             "add" => with(Op::Add),
@@ -562,7 +610,79 @@ impl<'p> Interpreter<'p> {
             "lower" | "toLowerCase" => with(Op::Lower),
             "upper" | "toUpperCase" => with(Op::Upper),
             "trim" | "length" | "coalesce" | "concat" | "year" | "month" | "abs" | "nullif"
-            | "hour" | "minute" => function(name),
+            | "hour" | "minute" | "second" | "yearMonth" | "dayOfWeek" | "mod" | "floor"
+            | "ceil" | "round" | "sqrt" | "substring" | "indexOf" | "any" => function(name),
+            "stringValue" | "longValue" | "intValue" | "doubleValue" => {
+                Expr::Function(format!("cast {}", &name[..name.len() - 5]), vec![e.clone()])
+            }
+            "castToNum" => match class.as_deref() {
+                Some("Long") => Expr::Function("cast long".into(), vec![e.clone()]),
+                Some("Integer" | "Int") => Expr::Function("cast int".into(), vec![e.clone()]),
+                Some("Double") => Expr::Function("cast double".into(), vec![e.clone()]),
+                _ => Expr::Hole("the type of castToNum()".into()),
+            },
+            // `path.when(value)`, or `when(condition)` of a builder.
+            "when" => {
+                let first = args.first().cloned().unwrap_or(Expr::Nothing);
+                match e {
+                    Expr::Case {
+                        of_value: true,
+                        branches,
+                        otherwise: Some(of),
+                        ..
+                    } => Expr::Case {
+                        of_value: true,
+                        branches,
+                        waiting: Some(Box::new(call(Op::Eq, vec![(*of).clone(), first]))),
+                        otherwise: Some(of),
+                    },
+                    Expr::Case { branches, .. } => Expr::Case {
+                        of_value: false,
+                        branches,
+                        waiting: Some(Box::new(first)),
+                        otherwise: None,
+                    },
+                    path => Expr::Case {
+                        of_value: true,
+                        branches: vec![],
+                        waiting: Some(Box::new(call(Op::Eq, vec![path.clone(), first]))),
+                        otherwise: Some(Box::new(path)),
+                    },
+                }
+            }
+            "then" => match e {
+                Expr::Case {
+                    of_value,
+                    mut branches,
+                    waiting: Some(cond),
+                    otherwise,
+                } => {
+                    let value = args.first().cloned().unwrap_or(Expr::Nothing);
+                    branches.push((*cond, value));
+                    Expr::Case {
+                        of_value,
+                        branches,
+                        waiting: None,
+                        otherwise,
+                    }
+                }
+                _ => Expr::Hole("then() without when()".into()),
+            },
+            "otherwise" => match e {
+                Expr::Case {
+                    of_value, branches, ..
+                } => Expr::Case {
+                    of_value,
+                    branches,
+                    waiting: None,
+                    otherwise: Some(Box::new(match args.first().cloned() {
+                        None | Some(Expr::Nothing) => Expr::Inline(Literal::Null),
+                        Some(Expr::Literal(literal)) => Expr::Inline(literal),
+                        Some(last) => last,
+                    })),
+                },
+                _ => Expr::Hole("otherwise() without when()".into()),
+            },
             "append" => function("concat"),
             "prepend" => {
                 let mut all = args.clone();
@@ -660,6 +780,15 @@ impl<'p> Interpreter<'p> {
                 let values: Vec<_> = values.cloned().collect();
                 return Value::Expr(Expr::Tuple(self.exprs(&values)));
             }
+            (_, "currentTimestamp") if ty.starts_with("Date") || ty == "Expressions" => {
+                let local = matches!(&args[..], [(_, Value::Type(t))] if t.starts_with("Local"));
+                let name = if local {
+                    "local timestamp"
+                } else {
+                    "current timestamp"
+                };
+                return Value::Expr(Expr::Function(name.into(), vec![]));
+            }
             ("Expressions" | "ExpressionUtils", _) => {
                 return Value::Expr(match name {
                     "allOf" | "and" => call(Op::And, exprs),
@@ -668,7 +797,6 @@ impl<'p> Interpreter<'p> {
                     "as" | "asNumber" | "asString" | "asBoolean" | "asDate" | "asDateTime"
                     | "constant" | "asEnum" => exprs.into_iter().next().unwrap_or(Expr::Nothing),
                     "nullExpression" => Expr::Literal(Literal::Null),
-                    "currentTimestamp" => Expr::Function("current_timestamp".into(), vec![]),
                     "currentDate" => Expr::Function("current_date".into(), vec![]),
                     "list" => Expr::Tuple(exprs),
                     _ if name.ends_with("Template") => template(&args, exprs),
@@ -939,20 +1067,33 @@ impl<'p> Interpreter<'p> {
                 let of: Vec<_> = args.into_iter().skip(1).collect();
                 self.make(if update { "update" } else { "delete" }, &of, span)
             }
-            "OrderSpecifier" => {
-                let exprs = self.exprs(&args);
-                let descending = match exprs.first() {
-                    Some(Expr::Constant(c)) => c == "DESC",
-                    _ => return Value::Expr(Expr::Hole("the direction of an order".into())),
-                };
-                let value = exprs.get(1).cloned().unwrap_or(Expr::Nothing);
-                Value::Expr(Expr::Order {
-                    value: Box::new(value),
-                    descending,
-                    nulls_first: None,
+            "OrderSpecifier" if args.len() >= 2 => {
+                let value = self.to_expr(&args[1].1);
+                let direction = args[0].1.clone();
+                self.each(direction, &mut |me, direction| {
+                    let order = |descending| {
+                        Value::Expr(Expr::Order {
+                            value: Box::new(value.clone()),
+                            descending,
+                            nulls_first: None,
+                        })
+                    };
+                    match &direction {
+                        Value::Constant(name, _) => order(name == "DESC"),
+                        Value::Symbol(_) | Value::Object(_) => {
+                            let desc = Guard::atom(me.text(&direction), Test::Is("DESC".into()));
+                            choice(desc, order(true), order(false))
+                        }
+                        _ => unknown("the direction of an order"),
+                    }
                 })
             }
-            "CaseBuilder" => Value::Expr(Expr::Hole("a case expression".into())),
+            "CaseBuilder" => Value::Expr(Expr::Case {
+                of_value: false,
+                branches: vec![],
+                waiting: None,
+                otherwise: None,
+            }),
             "PathBuilder" | "PathBuilderFactory" => {
                 Value::Expr(Expr::Hole("a path made from text".into()))
             }
@@ -1016,6 +1157,21 @@ fn when(guard: &Guard, e: Expr) -> Expr {
     Expr::Choice(vec![(guard.clone(), e), (Guard::ALWAYS, Expr::Nothing)])
 }
 
+/// A condition or an order is never a plain value, so one that looks like it was not
+/// understood.
+fn known(e: Expr) -> Expr {
+    match e {
+        Expr::Param(text) => Expr::Hole(format!("what {text} is")),
+        Expr::Choice(items) => Expr::Choice(
+            items
+                .into_iter()
+                .map(|(guard, e)| (guard, known(e)))
+                .collect(),
+        ),
+        e => e,
+    }
+}
+
 fn short(e: &Expr) -> &'static str {
     match e {
         Expr::Path(..) => "of a path",
@@ -1025,30 +1181,41 @@ fn short(e: &Expr) -> &'static str {
 
 /// `select count(...)` for the same rows.
 fn counting(query: &Query, span: Span) -> Query {
-    let mut selected = None;
-    let mut distinct = false;
+    let (mut selected, mut root) = (vec![], None);
+    let (mut groups, mut distinct, mut having) = (vec![], false, false);
     for clause in &query.clauses {
         match &clause.kind {
-            ClauseKind::Select(items) => selected = items.first().cloned(),
-            ClauseKind::From(e) if selected.is_none() => selected = Some(e.clone()),
+            ClauseKind::Select(items) => selected = items.clone(),
+            ClauseKind::From(e) => root = root.or(Some(e.clone())),
+            ClauseKind::GroupBy(items) => groups.extend(items.clone()),
+            ClauseKind::Having(_) => having = true,
             ClauseKind::Distinct => distinct = true,
             _ => {}
         }
     }
-    let op = if distinct {
-        Op::CountDistinct
-    } else {
-        Op::Count
+    // Of several values, or of an object made from them, it counts the rows.
+    let counted = match &selected[..] {
+        [one] if !matches!(one, Expr::Tuple(_)) => Some(one.clone()),
+        _ => root,
     };
-    let grouped = query
-        .clauses
-        .iter()
-        .any(|c| matches!(c.kind, ClauseKind::GroupBy(_)));
+    let kind = match (&groups[..], having) {
+        ([], _) => {
+            let op = if distinct {
+                Op::CountDistinct
+            } else {
+                Op::Count
+            };
+            ClauseKind::Select(vec![call(op, counted.into_iter().collect())])
+        }
+        ([group], false) => ClauseKind::Select(vec![call(Op::CountDistinct, vec![group.clone()])]),
+        _ => ClauseKind::Hole("a count of groups".into()),
+    };
     let keep = |c: &&Clause| {
         !matches!(
             c.kind,
             ClauseKind::Select(_)
                 | ClauseKind::Distinct
+                | ClauseKind::GroupBy(_)
                 | ClauseKind::OrderBy(_)
                 | ClauseKind::Limit(_)
                 | ClauseKind::Offset(_)
@@ -1056,11 +1223,6 @@ fn counting(query: &Query, span: Span) -> Query {
         )
     };
     let mut clauses: Vec<Clause> = query.clauses.iter().filter(keep).cloned().collect();
-    let kind = if grouped {
-        ClauseKind::Hole("a count of groups".into())
-    } else {
-        ClauseKind::Select(vec![call(op, selected.into_iter().collect())])
-    };
     clauses.push(Clause {
         guard: Guard::ALWAYS,
         kind,
@@ -1072,46 +1234,15 @@ fn counting(query: &Query, span: Span) -> Query {
     }
 }
 
-/// `"function('name', {0}, {1})"` or `"name({0}, {1})"`.
+/// A template with its arguments in place.
 fn template(args: &Args, exprs: Vec<Expr>) -> Expr {
-    let at = args
-        .iter()
-        .position(|(_, v)| matches!(v, Value::Literal(Literal::Text(_))));
-    let Some(at) = at else {
+    let text = args.iter().enumerate().find_map(|(i, (_, v))| match v {
+        Value::Literal(Literal::Text(text)) => Some((i, text)),
+        _ => None,
+    });
+    let Some((at, text)) = text else {
         return Expr::Hole("a template that is not constant".into());
     };
-    let Value::Literal(Literal::Text(text)) = &args[at].1 else {
-        return Expr::Hole("a template that is not constant".into());
-    };
-    let hole = || Expr::Hole(format!("the template {text:?}"));
-    let values = &exprs[at + 1..];
-    let Some((name, inside)) = text
-        .trim()
-        .strip_suffix(')')
-        .and_then(|t| t.split_once('('))
-    else {
-        return hole();
-    };
-    let mut parts: Vec<&str> = inside.split(',').map(str::trim).collect();
-    let mut name = name.trim();
-    if name.eq_ignore_ascii_case("function") {
-        name = parts.remove(0).trim_matches('\'');
-    }
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        return hole();
-    }
-    let mut out = vec![];
-    for part in parts.into_iter().filter(|p| !p.is_empty()) {
-        let index = part.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
-        let quoted = part.strip_prefix('\'').and_then(|p| p.strip_suffix('\''));
-        out.push(
-            match (index.and_then(|i| i.parse::<usize>().ok()), quoted) {
-                (Some(i), _) if i < values.len() => values[i].clone(),
-                (_, Some(text)) if !text.contains('\'') => Expr::Inline(Literal::Text(text.into())),
-                _ if part.parse::<f64>().is_ok() => Expr::Inline(Literal::Number(part.into())),
-                _ => return hole(),
-            },
-        );
-    }
-    Expr::Function(name.to_lowercase(), out)
+    crate::template::parse(text, &exprs[at + 1..])
+        .unwrap_or_else(|| Expr::Hole(format!("the template {text:?}")))
 }

@@ -11,6 +11,10 @@ public class Customer extends BaseEntity {
     boolean active;
     @Embedded
     Address home;
+    @Embedded
+    @AttributeOverride(name = "zipCode", column = @Column(name = "work_zip"))
+    @AttributeOverride(name = "city", column = @Column(name = "work_city"))
+    Address work;
     @Transient
     int visits;
 }

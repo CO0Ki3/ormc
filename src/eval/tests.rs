@@ -1,0 +1,193 @@
+use crate::frontend::parse;
+use crate::jpa::Model;
+use crate::program::{FileId, Program};
+use crate::report::variants;
+use crate::sql::Dialect;
+
+const MODEL: &str = "package shop;
+    @Entity class Item { @Id Long id; String name; int price; @ManyToOne Shop shop; }
+    @Entity class Shop { @Id Long id; String city; }";
+
+/// Every statement of the queries in some files, with its condition.
+fn statements(files: &[(&str, &str)]) -> Vec<String> {
+    let mut program = Program::default();
+    for (path, text) in [("Model.java", MODEL)].iter().chain(files) {
+        let id = FileId(program.files.len() as u32);
+        let file = parse(path, text, id).unwrap();
+        assert_eq!(file.errors, [], "{path}");
+        program.files.push(file);
+    }
+    let model = Model::new(&program);
+    let mut out = vec![];
+    for sent in super::interpret(&program, &model) {
+        for variant in variants(&sent, &model, Dialect::MySql).0 {
+            let sql = variant.statement.sql;
+            let sql = sql.replace(
+                "select i1_0.id,i1_0.name,i1_0.price,i1_0.shop_id from item i1_0",
+                "ITEM",
+            );
+            out.push(match variant.when.is_empty() {
+                true => sql,
+                false => format!("{}: {sql}", variant.when),
+            });
+        }
+    }
+    out
+}
+
+fn java(members: &str) -> Vec<String> {
+    let text = format!(
+        "package shop; import static shop.QItem.*; import com.querydsl.core.types.Projections;
+         class Items {{ JPAQueryFactory query; {members} }}"
+    );
+    statements(&[("Items.java", &text)])
+}
+
+fn kotlin(members: &str) -> Vec<String> {
+    let text = format!(
+        "package shop\nimport shop.QItem.item\nimport com.querydsl.core.types.Order\n
+         class Items(val query: JPAQueryFactory) {{\n{members}\n}}"
+    );
+    statements(&[("Items.kt", &text)])
+}
+
+#[test]
+fn conditions_from_outside_are_not_understood() {
+    for parameter in [
+        "List<BooleanExpression> all",
+        "BooleanExpression... all",
+        "Predicate all",
+    ] {
+        let found = java(&format!(
+            "void f({parameter}) {{ query.selectFrom(item).where(all).fetch(); }}"
+        ));
+        assert_eq!(
+            found,
+            ["ITEM where /* unknown: all comes from the caller */"]
+        );
+    }
+}
+
+#[test]
+fn a_plain_value_is_no_condition() {
+    let found =
+        java("void f(Thing x) { query.selectFrom(item).where(x.y()).orderBy(x.z()).fetch(); }");
+    assert_eq!(
+        found,
+        ["ITEM where /* unknown: what x.y() is */ order by /* unknown: what x.z() is */"]
+    );
+}
+
+#[test]
+fn objects_keep_what_they_were_made_with() {
+    let builder = "package shop; import static shop.QItem.item;
+        class Orders {
+            private final List<OrderSpecifier<?>> all = new ArrayList<>();
+            Orders by(boolean cheap) { if (cheap) { all.add(item.price.asc()); } all.add(item.id.desc()); return this; }
+            OrderSpecifier<?>[] build() { return all.toArray(new OrderSpecifier[0]); }
+        }";
+    let items = "package shop; import static shop.QItem.item;
+        class Items { JPAQueryFactory query;
+            void f(boolean cheap) { query.selectFrom(item).orderBy(new Orders().by(cheap).build()).fetch(); } }";
+    let found = statements(&[("Items.java", items), ("Orders.java", builder)]);
+    assert_eq!(
+        found,
+        [
+            "!cheap: ITEM order by i1_0.id desc",
+            "cheap: ITEM order by i1_0.price,i1_0.id desc"
+        ]
+    );
+}
+
+#[test]
+fn a_wildcard_import_only_names_the_default_variable() {
+    let found = java(
+        "void f() { query.select(Projections.constructor(Dto.class, item.name)).from(item)
+             .where(item.name.eq(Kind.DELETE.name())).fetch(); }",
+    );
+    assert_eq!(found, ["select i1_0.name from item i1_0 where i1_0.name=?"]);
+}
+
+#[test]
+fn a_dto_with_the_name_of_an_entity() {
+    let dto = "package shop.dto; class Item { String other; }";
+    let items = "package shop; import static shop.QItem.item;
+        class Items { JPAQueryFactory query; void f() { query.selectFrom(item).fetch(); } }";
+    assert_eq!(
+        statements(&[("Dto.java", dto), ("Items.java", items)]),
+        ["ITEM"]
+    );
+}
+
+#[test]
+fn a_branch_that_sends_has_its_condition() {
+    let found = kotlin(
+        "fun f(sort: Sort) {
+            val q = query.selectFrom(item)
+            val sorted = when (sort) { Sort.NEW -> q.orderBy(item.id.desc())
+                Sort.CHEAP -> q.orderBy(item.price.asc()) }
+            sorted.fetch()
+        }
+        enum class Sort { NEW, CHEAP }",
+    );
+    assert_eq!(
+        found,
+        [
+            "sort == NEW: ITEM order by i1_0.id desc",
+            "sort == CHEAP: ITEM order by i1_0.price"
+        ]
+    );
+}
+
+#[test]
+fn early_return() {
+    let found = java(
+        "void f(Long id) { if (id == null) return; query.selectFrom(item).where(item.id.eq(id)).fetch(); }",
+    );
+    assert_eq!(found, ["id != null: ITEM where i1_0.id=?"]);
+}
+
+#[test]
+fn an_order_with_an_unknown_direction() {
+    let found = kotlin(
+        "fun f(direction: Order) = query.selectFrom(item).orderBy(OrderSpecifier(direction, item.name)).fetch()",
+    );
+    assert_eq!(
+        found,
+        [
+            "direction != DESC: ITEM order by i1_0.name",
+            "direction == DESC: ITEM order by i1_0.name desc"
+        ]
+    );
+}
+
+#[test]
+fn loops_leave_a_hole() {
+    let found = java(
+        "void f(List<String> names) { BooleanBuilder b = new BooleanBuilder(item.id.gt(1L));
+             for (String name : names) { b.or(item.name.eq(name)); }
+             query.selectFrom(item).where(b).fetch(); }",
+    );
+    assert_eq!(
+        found,
+        ["ITEM where i1_0.id>? or /* unknown: a loop adds to it */"]
+    );
+}
+
+#[test]
+fn private_functions_are_reported_with_their_callers() {
+    let found = java(
+        "void a() { page(item.id.gt(1L)); } void b() { page(item.name.isNull()); }
+         private void page(BooleanExpression e) { query.selectFrom(item).where(e).fetch(); }",
+    );
+    assert_eq!(
+        found,
+        ["ITEM where i1_0.id>?", "ITEM where i1_0.name is null"]
+    );
+}
+
+#[test]
+fn a_query_that_starts_somewhere_unknown_does_not_vanish() {
+    let found = java("void f(JPAQuery<Item> q) { q.where(item.id.eq(1L)).fetch(); }");
+    assert_eq!(found, ["select  /* unknown: q comes from the caller */"]);
+}

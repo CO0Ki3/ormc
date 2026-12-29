@@ -142,6 +142,8 @@ pub struct Interpreter<'p> {
     /// Objects older than these change in a loop with an unknown number of rounds.
     pub loops: Vec<(usize, usize, usize)>,
     function: String,
+    /// What holds because the code would fail otherwise.
+    given: Guard,
     /// Files that can make a part of a query, by their address.
     relevant: HashSet<*const File>,
     depth: usize,
@@ -162,6 +164,7 @@ pub fn interpret<'p>(program: &'p Program, model: &'p Model) -> Vec<Sent> {
         path: Guard::ALWAYS,
         loops: vec![],
         function: String::new(),
+        given: Guard::ALWAYS,
         relevant: HashSet::new(),
         depth: 0,
         steps: 0,
@@ -278,6 +281,7 @@ impl<'p> Interpreter<'p> {
         self.lists.clear();
         self.loops.clear();
         self.path = Guard::ALWAYS;
+        self.given = Guard::ALWAYS;
         self.steps = 0;
         self.limit = STEPS;
         self.function = match owner {
@@ -353,7 +357,8 @@ impl<'p> Interpreter<'p> {
             let name = text.into();
             return Value::Expr(query::Expr::Var(Var { entity, name }));
         }
-        if is_query_type(name) {
+        let parts = std::iter::once(ty).chain(&ty.args);
+        if parts.map(|t| last(&t.name)).any(is_query_type) {
             return unknown(format!("{text} comes from the caller"));
         }
         if let Some(ty) = self.names.type_named(file, name)
@@ -1227,6 +1232,7 @@ impl<'p> Interpreter<'p> {
             }
             ExprKind::Block(stmts) => {
                 let inner = self.nested(scope, Kind::Block);
+                self.exhaustive(stmts, &inner);
                 let last = self.block_value(stmts, &inner);
                 let mut returns = inner.frame.returns.take();
                 if returns.is_empty() {
@@ -1278,6 +1284,33 @@ impl<'p> Interpreter<'p> {
                 Value::Unit
             }
             ExprKind::Unknown(what) => unknown(what),
+        }
+    }
+
+    /// A `when` or `switch` with a value and without `else` names all cases there are.
+    fn exhaustive(&mut self, stmts: &'p [Stmt], scope: &Rc<Scope<'p>>) {
+        let Some(mut last) = stmts.last() else {
+            return;
+        };
+        let mut none = Guard::ALWAYS;
+        while let StmtKind::If {
+            cond, otherwise, ..
+        } = &last.kind
+        {
+            // A subject that is computed first gets its name later.
+            if stmts.len() > 1 {
+                return;
+            }
+            let cond = self.eval(cond, scope);
+            none = none.and(self.truth(&cond).negate());
+            match otherwise.last() {
+                Some(next) => last = next,
+                None => {
+                    let failed = self.path.clone().and(none);
+                    self.given = self.given.clone().and(failed.negate());
+                    return;
+                }
+            }
         }
     }
 
@@ -1508,19 +1541,15 @@ impl<'p> Interpreter<'p> {
             // The generated types of some processors have a companion.
             let of = parent(&i.path);
             let of = of.strip_suffix(".Companion").unwrap_or(of);
-            (last(of), last(&i.path))
+            (last(of), last(&i.path), true)
         });
         let wildcard = file.imports.iter().filter(|i| i.wildcard);
-        let candidates: Vec<(&str, &str)> = direct
-            .chain(wildcard.map(|i| (last(&i.path), name)))
+        let candidates: Vec<(&str, &str, bool)> = direct
+            .chain(wildcard.map(|i| (last(&i.path), name, false)))
             .collect();
-        for (of, member) in candidates {
+        for (of, member, direct) in candidates {
             if let Some(entity) = self.q_type(file, of) {
                 let default = lower_first(&entity);
-                let direct = file
-                    .imports
-                    .iter()
-                    .any(|i| !i.wildcard && last(&i.path) == member);
                 if direct || member == default || member == format!("{default}1") {
                     let name = member.into();
                     return Some(Value::Expr(query::Expr::Var(Var { entity, name })));
@@ -1869,6 +1898,15 @@ impl<'p> Interpreter<'p> {
             nullable: false,
             fields: Rc::default(),
         };
+        for owner in self.names.lineage(ty) {
+            for field in owner.decl.fields.iter().filter(|f| !f.is_static) {
+                if field.init.is_some() && field.getter.is_none() {
+                    let value = self.field_value(field, owner.file, Some(owner), &field.name);
+                    let mut fields = object.fields.borrow_mut();
+                    fields.entry(field.name.clone()).or_insert(value);
+                }
+            }
+        }
         let fits = |f: &&Function| f.params.len() == args.len();
         let constructors = &ty.decl.constructors;
         if let Some(constructor) = constructors.iter().find(fits).or(constructors.first()) {
@@ -1958,7 +1996,7 @@ impl<'p> Interpreter<'p> {
             self.sent.push(Sent {
                 function: self.function.clone(),
                 span,
-                guard: self.path.clone(),
+                guard: self.path.clone().and(self.given.clone()),
                 query,
             });
         }
@@ -2022,3 +2060,6 @@ pub fn lower_first(name: &str) -> String {
         c.to_lowercase().collect::<String>() + chars.as_str()
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -42,14 +42,15 @@ with `cargo build --release`.
 
 ## How far to trust it
 
-- [tests/hibernate](tests/hibernate) calls 112 queries with all combinations of
+- [tests/hibernate](tests/hibernate) calls 150 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
-- In 522 public repositories it finds 10,463 queries and understands 71% of them
-  in full. The rest have a part marked `/* unknown: ... */` in the statement, with
-  the reason below it.
-- Understood does not have to mean right. Please open an issue for a statement that
-  differs from what your application sends.
+- In 522 public repositories it finds about 10,500 queries and understands 83% of
+  them in full. The rest have a part marked `/* unknown: ... */` in the statement,
+  with the reason below it.
+- Understood does not have to mean right. Of 40 such queries drawn at random and
+  compared with their source, 3 were wrong. Those are fixed, others will be there.
+  Please open an issue for a statement that differs from what your application sends.
 
 It assumes the naming strategy of Spring Boot. Queries of Spring Data by method name
 or `@Query`, and statements that Hibernate sends on its own, are not covered. A value

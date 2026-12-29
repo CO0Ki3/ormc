@@ -58,6 +58,8 @@ pub fn write(query: &Query, model: &Model, dialect: Dialect) -> Statement {
 type On = Box<dyn Fn(&str) -> String>;
 
 struct Source {
+    /// What `@SQLRestriction` asks for.
+    restriction: Option<String>,
     alias: String,
     entity: String,
     var: Option<Var>,
@@ -215,7 +217,7 @@ impl<'m> Writer<'m> {
                 _ => {}
             }
         }
-        let wheres = self.condition(&Expr::Call(Op::And, wheres));
+        let wheres = self.logic(&Expr::Call(Op::And, wheres));
         let havings = self.condition(&Expr::Call(Op::And, havings));
         self.optional = true;
         for clause in clauses {
@@ -251,8 +253,20 @@ impl<'m> Writer<'m> {
                 sql.push_str(&format!("delete {of}from {tables}"));
             }
         }
-        if let Some(wheres) = wheres {
-            sql.push_str(&format!(" where {wheres}"));
+        let roots = self.sources().iter().filter(|s| s.join.is_none());
+        let mut all: Vec<String> = roots.filter_map(|s| s.restriction.clone()).collect();
+        if let Some((text, tight)) = wheres {
+            let alone = all.is_empty() || tight > Tight::Or;
+            let text = if alone { text } else { format!("({text})") };
+            let first = if query.verb == Verb::Select {
+                all.len()
+            } else {
+                0
+            };
+            all.insert(first, text);
+        }
+        if !all.is_empty() {
+            sql.push_str(&format!(" where {}", all.join(" and ")));
         }
         if !groups.is_empty() {
             sql.push_str(&format!(" group by {}", groups.join(",")));
@@ -346,6 +360,71 @@ impl<'m> Writer<'m> {
         out
     }
 
+    /// A condition in SQL with the alias in front of its columns.
+    fn restrict(&mut self, sql: &str, alias: &str) -> String {
+        const WORDS: [&str; 22] = [
+            "and",
+            "or",
+            "not",
+            "is",
+            "null",
+            "in",
+            "like",
+            "between",
+            "case",
+            "when",
+            "then",
+            "else",
+            "end",
+            "escape",
+            "exists",
+            "current_date",
+            "current_timestamp",
+            "interval",
+            "day",
+            "distinct",
+            "true",
+            "false",
+        ];
+        if sql.to_lowercase().contains("select") {
+            return self.hole(format!("the restriction {sql:?}"));
+        }
+        let mut out = String::new();
+        let mut rest = sql;
+        while let Some(c) = rest.chars().next() {
+            if c == '\'' {
+                let end = rest[1..].find('\'').map_or(rest.len(), |e| e + 2);
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            } else if c.is_alphabetic() || c == '_' || c == '`' {
+                let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '`');
+                let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
+                let (word, after) = rest.split_at(end);
+                let lower = word.to_lowercase();
+                let known = WORDS.contains(&&*lower) || after.trim_start().starts_with('(');
+                match (&*lower, self.dialect) {
+                    ("true", Dialect::MySql) => out.push('1'),
+                    ("false", Dialect::MySql) => out.push('0'),
+                    _ if known || out.ends_with('.') || after.starts_with('.') => {
+                        out.push_str(word)
+                    }
+                    _ => out.push_str(&format!("{alias}.{word}")),
+                }
+                rest = after;
+            } else if c.is_ascii_digit() {
+                let end = rest
+                    .find(|c: char| !c.is_alphanumeric())
+                    .unwrap_or(rest.len());
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            } else {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        format!("({out})")
+    }
+
     fn root(&mut self, e: &Expr, extra: &mut Vec<String>) {
         let Expr::Var(var) = e else {
             let hole = match e {
@@ -379,13 +458,21 @@ impl<'m> Writer<'m> {
             let hole = self.hole(why);
             extra.push(hole);
         }
+        let restriction = known.and_then(|e| e.restriction.as_ref());
+        let restriction = restriction.map(|sql| self.restrict(sql, &alias));
+        // A join of an entity has it first, one along an association last.
+        let on = match (&from, &join) {
+            (None, Some(_)) => restriction.iter().cloned().collect(),
+            _ => vec![],
+        };
         self.sources().push(Source {
+            restriction,
             alias,
             entity,
             var,
             from,
             join,
-            on: vec![],
+            on,
             fetched: false,
             implicit: false,
         });
@@ -473,7 +560,9 @@ impl<'m> Writer<'m> {
         let own = self.levels.split_off(level + 1);
         let new = self.add(target, var, Some((owner, name.into())), Some(kind), extra);
         let on = on(&self.levels[level][new].alias);
-        self.levels[level][new].on.push(on);
+        let source = &mut self.levels[level][new];
+        source.on.push(on);
+        source.on.extend(source.restriction.clone());
         self.levels.extend(own);
         debug_assert_eq!(here, self.levels.len() - 1);
         Ok(new)
@@ -789,7 +878,10 @@ impl<'m> Writer<'m> {
                 };
                 Some((text, Tight::Whole))
             }
-            Expr::Call(op, items) => Some((self.compare(*op, items, ""), Tight::Whole)),
+            Expr::Call(op, items) => match self.any(e) {
+                Some(text) => Some((text, Tight::Whole)),
+                None => Some((self.compare(*op, items, ""), Tight::Whole)),
+            },
             Expr::Function(name, items) if name == "isEmpty" => {
                 let text = self.empty(items.first()?, true);
                 Some((text, Tight::Whole))
@@ -816,6 +908,16 @@ impl<'m> Writer<'m> {
 
     /// A query for the elements of a collection.
     fn elements(&mut self, e: &Expr, what: &str) -> Option<String> {
+        self.elements_with(e, None, &mut |_, _| Some(what.into()))
+    }
+
+    /// `write` gives what is selected, for the alias of the elements.
+    fn elements_with(
+        &mut self,
+        e: &Expr,
+        var: Option<Var>,
+        write: &mut dyn FnMut(&mut Self, &str) -> Option<String>,
+    ) -> Option<String> {
         let Some(PropertyKind::Inverse { entity, mapped_by }) = self.property(e).map(|p| &p.kind)
         else {
             return None;
@@ -823,13 +925,60 @@ impl<'m> Writer<'m> {
         let Expr::Path(object, name) = e else {
             return None;
         };
-        let column = self.foreign_key(entity, mapped_by).ok()?;
-        let table = &self.entity(entity)?.table;
+        let key = self.foreign_key(entity, mapped_by).ok()?;
+        let known = self.entity(entity)?;
         let id = self.value(object);
         let alias = self.alias(name);
+        let restriction = known
+            .restriction
+            .as_ref()
+            .map(|sql| self.restrict(sql, &alias));
+        self.levels.push(vec![Source {
+            restriction: None,
+            alias: alias.clone(),
+            entity: entity.clone(),
+            var,
+            from: None,
+            join: None,
+            on: vec![],
+            fetched: false,
+            implicit: false,
+        }]);
+        let what = write(self, &alias);
+        let tables = self.tables();
+        self.levels.pop();
+        // A condition on the elements comes with its own `where`.
+        let what = what?;
+        let (what, first) = match what.split_once('\u{3}') {
+            Some((what, condition)) => (what, format!("{condition} and ")),
+            None => (&*what, String::new()),
+        };
+        let last = restriction.map_or(String::new(), |r| format!(" and {r}"));
         Some(format!(
-            "select {what} from {table} {alias} where {id}={alias}.{column}"
+            "select {what} from {tables} where {first}{id}={alias}.{key}{last}"
         ))
+    }
+
+    /// A comparison with `collection.any()`: some element fits.
+    fn any(&mut self, e: &Expr) -> Option<String> {
+        let collection = find_any(e)?;
+        let Some(PropertyKind::Inverse { entity, .. }) =
+            self.property(&collection).map(|p| &p.kind)
+        else {
+            return Some(self.hole("any() of a collection"));
+        };
+        let var = Var {
+            entity: entity.clone(),
+            name: format!("(any {})", self.levels.len()),
+        };
+        let inner = replace_any(e, &Expr::Var(var.clone()));
+        let query = self.elements_with(&collection, Some(var), &mut |me, _| {
+            Some(format!("1\u{3}{}", me.condition(&inner)?))
+        });
+        Some(match query {
+            Some(query) => format!("exists({query})"),
+            None => self.hole("any() of a collection"),
+        })
     }
 
     fn compare(&mut self, op: Op, items: &[Expr], not: &str) -> String {
@@ -858,15 +1007,45 @@ impl<'m> Writer<'m> {
                     (self.value(get(0)), self.value(get(1)), self.value(get(2)));
                 format!("{value} {not}between {low} and {high}")
             }
+            Op::Contains
+                if matches!(
+                    self.property(get(0)).map(|p| &p.kind),
+                    Some(PropertyKind::Inverse { .. })
+                ) =>
+            {
+                let id = |me: &mut Self, alias: &str| {
+                    let entity = me.entity_of(get(0))?;
+                    Some(me.column(alias, entity.id()?))
+                };
+                let element = self.value(get(1));
+                match self.elements_with(get(0), None, &mut { id }) {
+                    Some(query) => format!("{element} {not}in ({query})"),
+                    None => self.hole("contains() of a collection"),
+                }
+            }
             Op::Like | Op::Contains | Op::StartsWith | Op::EndsWith => {
                 let value = self.value(get(0));
                 let pattern = match (op, get(1)) {
                     (_, Expr::Hole(why)) => self.hole(why),
                     (Op::Like, e) => self.value(e),
-                    (_, e @ (Expr::Var(_) | Expr::Path(..) | Expr::Call(Op::Lower, _)))
-                        if !is_fixed(e) =>
-                    {
-                        self.hole("a pattern made from a column")
+                    (op, e) if !is_fixed(e) => {
+                        let mut pattern = vec![];
+                        if op != Op::StartsWith {
+                            pattern.push(Expr::Param("%".into()));
+                        }
+                        pattern.push(e.clone());
+                        let start = Expr::Function("concat".into(), pattern);
+                        let start = if op == Op::StartsWith {
+                            e.clone()
+                        } else {
+                            start
+                        };
+                        self.value(&if op == Op::EndsWith {
+                            start
+                        } else {
+                            let end = Expr::Param("%".into());
+                            Expr::Function("concat".into(), vec![start, end])
+                        })
                     }
                     (_, e) => {
                         let text = describe(e);
@@ -939,7 +1118,8 @@ impl<'m> Writer<'m> {
             }
             Expr::Inline(Literal::Text(text)) => format!("'{}'", text.replace('\'', "''")),
             Expr::Inline(Literal::Number(n)) => n.clone(),
-            Expr::Inline(literal) => format!("{literal:?}").to_lowercase(),
+            Expr::Inline(Literal::Bool(b)) => b.to_string(),
+            Expr::Inline(Literal::Null) => "null".into(),
             Expr::Call(
                 Op::And
                 | Op::Or
@@ -994,6 +1174,30 @@ impl<'m> Writer<'m> {
                 format!("{name}({distinct}{})", self.values(items).join(","))
             }
             Expr::Function(name, items) => self.function(name, items),
+            Expr::Case {
+                of_value,
+                branches,
+                otherwise,
+                ..
+            } => {
+                let mut sql = String::from("case");
+                for (cond, value) in branches {
+                    let cond = match self.condition(cond) {
+                        Some(cond) if *of_value => cond,
+                        Some(cond) => format!("({cond})"),
+                        None => self.hole("a case without a condition"),
+                    };
+                    let value = match value {
+                        Expr::Nothing => "null".into(),
+                        value => self.value(value),
+                    };
+                    sql.push_str(&format!(" when {cond} then {value}"));
+                }
+                if let Some(last) = otherwise {
+                    sql.push_str(&format!(" else {}", self.value(last)));
+                }
+                sql + " end"
+            }
             Expr::Query(query) => format!("({})", self.query(query)),
             Expr::Tuple(items) => format!("({})", self.values(items).join(",")),
             Expr::Order { value, .. } => self.value(value),
@@ -1017,16 +1221,66 @@ impl<'m> Writer<'m> {
                 None => self.hole("isEmpty() of nothing"),
             };
         }
+        let postgres = self.dialect == Dialect::PostgreSql;
+        if name == "substring" {
+            // Java counts from zero and gives the end, SQL counts from one and wants the length.
+            let index = |i: usize| match items.get(i) {
+                Some(Expr::Literal(Literal::Number(n))) => n.parse::<i64>().ok(),
+                _ => None,
+            };
+            let (Some(text), Some(start)) = (items.first(), index(1)) else {
+                return self.hole("where a substring starts");
+            };
+            let text = self.value(text);
+            let name = if postgres { "substr" } else { "substring" };
+            return match (items.len(), index(2)) {
+                (2, _) => format!("{name}({text},{})", start + 1),
+                (_, Some(end)) => format!("{name}({text},{},{})", start + 1, end - start),
+                _ => self.hole("where a substring ends"),
+            };
+        }
+        if name == "cast int"
+            && let Some(property) = items.first().and_then(|e| self.property(e))
+            && matches!(&*property.ty, "int" | "Integer" | "Int")
+        {
+            return self.value(&items[0]);
+        }
         let values = self.values(items);
         let all = values.join(",");
-        let postgres = self.dialect == Dialect::PostgreSql;
         match name {
             "negate" => format!("-{all}"),
             "trim" => format!("trim(BOTH from {all})"),
             "length" => format!("character_length({all})"),
             "concat" if postgres => format!("({})", values.join("||")),
             "year" | "month" | "day" | "hour" if postgres => format!("extract({name} from {all})"),
-            "current_timestamp" | "current_date" if values.is_empty() => name.into(),
+            "minute" | "second" if postgres => format!("extract({name} from {all})"),
+            "second" => format!("(second({all})+microsecond({all})/1e6)"),
+            "yearMonth" if postgres => {
+                format!("((extract(year from {all})*100)+extract(month from {all}))")
+            }
+            "yearMonth" => format!("((year({all})*100)+month({all}))"),
+            "dayOfWeek" => format!("dayofweek({all})"),
+            "mod" if postgres => format!("({})", values.join("%")),
+            "indexOf" if values.len() == 2 && postgres => {
+                format!("(position({} in {})-1)", values[1], values[0])
+            }
+            "indexOf" if values.len() == 2 => format!("(locate({},{})-1)", values[1], values[0]),
+            "cast string" => format!("cast({all} as {})", if postgres { "text" } else { "char" }),
+            "cast long" => format!(
+                "cast({all} as {})",
+                if postgres { "bigint" } else { "signed" }
+            ),
+            "cast int" => format!(
+                "cast({all} as {})",
+                if postgres { "integer" } else { "signed" }
+            ),
+            "cast double" if postgres => format!("cast({all} as float(53))"),
+            "cast double" => format!("cast({all} as decimal(53,20))"),
+            "local timestamp" if postgres => "localtimestamp".into(),
+            "current timestamp" if postgres => "current_timestamp".into(),
+            "local timestamp" | "current timestamp" => "current_timestamp(6)".into(),
+            "current_date" if values.is_empty() => name.into(),
+            "any" => self.hole("any() outside of a comparison"),
             _ => format!("{name}({all})"),
         }
     }
@@ -1088,6 +1342,30 @@ impl<'m> Writer<'m> {
             }
             None => self.hole(format!("where {name} comes from")),
         }
+    }
+}
+
+/// The collection in `collection.any()`, if there is one in a comparison.
+fn find_any(e: &Expr) -> Option<Expr> {
+    match e {
+        Expr::Function(name, items) if name == "any" => items.first().cloned(),
+        Expr::Function(_, items) | Expr::Call(_, items) | Expr::Tuple(items) => {
+            items.iter().find_map(find_any)
+        }
+        Expr::Path(object, _) => find_any(object),
+        _ => None,
+    }
+}
+
+fn replace_any(e: &Expr, by: &Expr) -> Expr {
+    let all = |items: &[Expr]| items.iter().map(|e| replace_any(e, by)).collect();
+    match e {
+        Expr::Function(name, _) if name == "any" => by.clone(),
+        Expr::Function(name, items) => Expr::Function(name.clone(), all(items)),
+        Expr::Call(op, items) => Expr::Call(*op, all(items)),
+        Expr::Tuple(items) => Expr::Tuple(all(items)),
+        Expr::Path(object, name) => Expr::Path(Box::new(replace_any(object, by)), name.clone()),
+        e => e.clone(),
     }
 }
 

@@ -14,6 +14,8 @@ pub struct Entity {
     pub table: String,
     /// The id first, the others by name, which is the order Hibernate selects them in.
     pub properties: Vec<Property>,
+    /// A condition in SQL that every query of the entity gets.
+    pub restriction: Option<String>,
     /// What about the entity ormc does not translate.
     pub holes: Vec<String>,
 }
@@ -22,6 +24,8 @@ pub struct Entity {
 pub struct Property {
     pub name: String,
     pub id: bool,
+    /// The name of its type in the source, if it is there.
+    pub ty: String,
     pub kind: PropertyKind,
 }
 
@@ -42,7 +46,39 @@ pub enum PropertyKind {
     Hole(String),
 }
 
+/// Properties with `@MapsId`, and the part of the id they stand for.
+fn shared_ids(decl: &TypeDecl) -> Vec<(String, String)> {
+    let shared = decl.fields.iter().filter_map(|f| {
+        let maps = annotation(&f.annotations, "MapsId")?;
+        Some((
+            f.name.clone(),
+            text(Some(maps), "value").unwrap_or_default(),
+        ))
+    });
+    shared.collect()
+}
+
 impl Entity {
+    /// The id has the column of the foreign key.
+    fn share_id(&mut self, property: &str, part: &str) {
+        let Some(PropertyKind::ToOne { column, .. }) = self.property(property).map(|p| &p.kind)
+        else {
+            return;
+        };
+        let column = column.clone();
+        let Some(id) = self.properties.iter_mut().find(|p| p.id) else {
+            return;
+        };
+        match &mut id.kind {
+            PropertyKind::Embedded(parts) => {
+                if let Some(part) = parts.iter_mut().find(|p| p.name == part) {
+                    part.kind = PropertyKind::Column(column);
+                }
+            }
+            kind => *kind = PropertyKind::Column(column),
+        }
+    }
+
     pub fn property(&self, name: &str) -> Option<&Property> {
         self.properties.iter().find(|p| p.name == name)
     }
@@ -97,12 +133,14 @@ impl Model {
             collect(&file.types, &mut types);
         }
         let mut model = Model::default();
+        let mut shares = vec![];
         for decl in types.values() {
             if let Some(entity) = annotation(&decl.annotations, "Entity") {
                 let mut entity = Entity {
                     name: text(Some(entity), "name").unwrap_or_else(|| decl.name.clone()),
                     table: String::new(),
                     properties: vec![],
+                    restriction: None,
                     holes: vec![],
                 };
                 let table = annotation(&decl.annotations, "Table");
@@ -111,10 +149,20 @@ impl Model {
                 entity
                     .properties
                     .sort_by(|a, b| (!a.id, &a.name).cmp(&(!b.id, &b.name)));
+                shares.extend(
+                    shared_ids(decl)
+                        .into_iter()
+                        .map(|(p, part)| (decl.name.clone(), p, part)),
+                );
                 model.entities.insert(decl.name.clone(), entity);
             }
         }
         model.name_foreign_keys();
+        for (entity, property, part) in shares {
+            if let Some(entity) = model.entities.get_mut(&entity) {
+                entity.share_id(&property, &part);
+            }
+        }
         model
     }
 
@@ -156,21 +204,31 @@ type Types<'a> = BTreeMap<String, &'a TypeDecl>;
 
 fn collect<'a>(decls: &'a [TypeDecl], out: &mut Types<'a>) {
     for decl in decls {
-        out.insert(decl.name.clone(), decl);
+        // A DTO may have the name of an entity.
+        let mapped = |d: &TypeDecl| {
+            ["Entity", "Embeddable", "MappedSuperclass"]
+                .iter()
+                .any(|name| annotation(&d.annotations, name).is_some())
+        };
+        if mapped(decl) || !out.get(&decl.name).is_some_and(|d| mapped(d)) {
+            out.insert(decl.name.clone(), decl);
+        }
         collect(&decl.types, out);
     }
 }
 
 fn add_type(decl: &TypeDecl, types: &Types, entity: &mut Entity) {
-    for name in [
-        "Inheritance",
-        "SQLRestriction",
-        "Where",
-        "Filter",
-        "SecondaryTable",
-    ] {
+    for name in ["Inheritance", "SecondaryTable"] {
         if annotation(&decl.annotations, name).is_some() {
             entity.holes.push(format!("@{name} on {}", decl.name));
+        }
+    }
+    for (name, argument) in [("SQLRestriction", "value"), ("Where", "clause")] {
+        if let Some(found) = annotation(&decl.annotations, name) {
+            match text(Some(found), argument) {
+                Some(sql) => entity.restriction = Some(sql),
+                None => entity.holes.push(format!("@{name} on {}", decl.name)),
+            }
         }
     }
     for parent in &decl.supers {
@@ -186,7 +244,21 @@ fn add_type(decl: &TypeDecl, types: &Types, entity: &mut Entity) {
             ));
         }
     }
-    entity.properties.extend(properties(decl, types));
+    for property in properties(decl, types) {
+        match entity
+            .properties
+            .iter_mut()
+            .find(|p| p.name == property.name)
+        {
+            // `override val id` repeats what the superclass maps.
+            Some(old) => {
+                if !old.id {
+                    *old = property;
+                }
+            }
+            None => entity.properties.push(property),
+        }
+    }
 }
 
 fn properties(decl: &TypeDecl, types: &Types) -> Vec<Property> {
@@ -194,14 +266,82 @@ fn properties(decl: &TypeDecl, types: &Types) -> Vec<Property> {
         !f.is_static && f.getter.is_none() && annotation(&f.annotations, "Transient").is_none()
     };
     let fields = decl.fields.iter().filter(persistent);
-    let mut all: Vec<_> = fields.map(|f| property(f, types)).collect();
+    let mut all: Vec<_> = fields.map(|f| property(f, decl, types)).collect();
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all
 }
 
-fn property(field: &Field, types: &Types) -> Property {
+/// The columns of an embedded value under other names.
+fn override_columns(properties: &mut [Property], annotation: &Annotation) {
+    let (Some(path), Some(column)) = (text(Some(annotation), "name"), value(annotation, "column"))
+    else {
+        return;
+    };
+    let args = match column {
+        ExprKind::New { args, .. } | ExprKind::Call { args, .. } => args.clone(),
+        _ => return,
+    };
+    let column = Annotation {
+        name: "Column".into(),
+        args,
+    };
+    let Some(name) = text(Some(&column), "name") else {
+        return;
+    };
+    let mut names = path.split('.');
+    let mut at = properties;
+    while let Some(property) = names
+        .next()
+        .and_then(|n| at.iter_mut().find(|p| p.name == n))
+    {
+        match &mut property.kind {
+            PropertyKind::Embedded(inner) => at = inner,
+            PropertyKind::Column(column) => {
+                *column = snake_case(&name);
+                return;
+            }
+            _ => return,
+        }
+    }
+}
+
+/// `AttributeOverride`s, alone or in a list.
+fn overrides(list: &[Annotation]) -> Vec<Annotation> {
+    let mut out: Vec<_> = list
+        .iter()
+        .filter(|a| short(&a.name) == "AttributeOverride")
+        .cloned()
+        .collect();
+    if let Some(all) = annotation(list, "AttributeOverrides") {
+        let items = all.args.iter().flat_map(|a| match &a.value.kind {
+            ExprKind::Array(items) => items.clone(),
+            _ => vec![a.value.clone()],
+        });
+        out.extend(items.filter_map(|item| match item.kind {
+            ExprKind::New { args, .. } | ExprKind::Call { args, .. } => Some(Annotation {
+                name: "AttributeOverride".into(),
+                args,
+            }),
+            _ => None,
+        }));
+    }
+    out
+}
+
+fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
     let has = |name: &str| annotation(&field.annotations, name);
-    let ty = field.ty.as_ref();
+    // `var order = order` in Kotlin has the type of the parameter.
+    let inherited = match &field.init {
+        Some(Expr {
+            kind: ExprKind::Name(name),
+            ..
+        }) => decl
+            .constructors
+            .first()
+            .and_then(|c| c.params.iter().find(|p| p.name == *name)),
+        _ => None,
+    };
+    let ty = field.ty.as_ref().or(inherited.and_then(|p| p.ty.as_ref()));
     let target = |many: bool| {
         let ty = if many {
             ty.and_then(|t| t.args.last())
@@ -216,10 +356,7 @@ fn property(field: &Field, types: &Types) -> Property {
                 entity: target(false),
                 mapped_by,
             }
-        } else if has("JoinTable").is_some()
-            || has("JoinColumns").is_some()
-            || has("MapsId").is_some()
-        {
+        } else if has("JoinTable").is_some() || has("JoinColumns").is_some() {
             PropertyKind::Hole(format!("how {} is joined", field.name))
         } else {
             PropertyKind::ToOne {
@@ -244,14 +381,13 @@ fn property(field: &Field, types: &Types) -> Property {
             .and_then(|t| types.get(short(&t.name)))
             .filter(|t| annotation(&t.annotations, "Embeddable").is_some());
         match embedded {
-            Some(_)
-                if has("AttributeOverride")
-                    .or(has("AttributeOverrides"))
-                    .is_some() =>
-            {
-                PropertyKind::Hole(format!("the overrides of {}", field.name))
+            Some(decl) => {
+                let mut inner = properties(decl, types);
+                for one in overrides(&field.annotations) {
+                    override_columns(&mut inner, &one);
+                }
+                PropertyKind::Embedded(inner)
             }
-            Some(decl) => PropertyKind::Embedded(properties(decl, types)),
             None => {
                 let name = text(has("Column"), "name").unwrap_or_else(|| field.name.clone());
                 PropertyKind::Column(snake_case(&name))
@@ -261,6 +397,7 @@ fn property(field: &Field, types: &Types) -> Property {
     Property {
         name: field.name.clone(),
         id: has("Id").or(has("EmbeddedId")).is_some(),
+        ty: ty.map_or(String::new(), |t| short(&t.name).to_string()),
         kind,
     }
 }

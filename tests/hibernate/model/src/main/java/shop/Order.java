@@ -17,4 +17,6 @@ public class Order extends BaseEntity {
     LocalDateTime placedAt;
     @OneToMany(mappedBy = "order")
     List<OrderLine> lines = new ArrayList<>();
+    @OneToMany(mappedBy = "order")
+    List<Review> reviews = new ArrayList<>();
 }

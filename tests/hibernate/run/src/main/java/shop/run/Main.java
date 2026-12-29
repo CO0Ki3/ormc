@@ -19,6 +19,8 @@ import shop.KotlinSearch;
 import shop.Order;
 import shop.OrderLine;
 import shop.OrderStatus;
+import shop.Profile;
+import shop.Review;
 import shop.Search;
 import shop.Shapes;
 
@@ -33,6 +35,8 @@ public class Main {
             .addAnnotatedClass(Customer.class)
             .addAnnotatedClass(Order.class)
             .addAnnotatedClass(OrderLine.class)
+            .addAnnotatedClass(Profile.class)
+            .addAnnotatedClass(Review.class)
             .setPhysicalNamingStrategy(new CamelCaseToUnderscoresNamingStrategy())
             .setProperty("hibernate.dialect", "org.hibernate.dialect." + database + "Dialect")
             // Hibernate writes for the other database. What H2 thinks of it does not matter.

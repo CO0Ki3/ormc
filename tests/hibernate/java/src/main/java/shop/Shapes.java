@@ -5,17 +5,24 @@ import static com.querydsl.core.group.GroupBy.list;
 import static shop.QCustomer.customer;
 import static shop.QOrder.order;
 import static shop.QOrderLine.orderLine;
+import static shop.QProfile.profile;
+import static shop.QReview.review;
 
+import com.querydsl.core.types.Projections;
+import com.querydsl.core.types.dsl.CaseBuilder;
+import com.querydsl.core.types.dsl.DateTimeExpression;
 import com.querydsl.core.types.dsl.Expressions;
 import com.querydsl.core.types.dsl.Wildcard;
 import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import jakarta.persistence.LockModeType;
+import java.time.LocalDateTime;
 
 /** One query for every way to write one. */
 public class Shapes {
     private final JPAQueryFactory q;
     private final QOrder other = new QOrder("other");
+    private final QReview answered = new QReview("answered");
 
     public Shapes(JPAQueryFactory q) {
         this.q = q;
@@ -497,5 +504,207 @@ public class Shapes {
 
     public void deleteWithJoin() {
         q.delete(orderLine).where(orderLine.order.status.eq(OrderStatus.PAID)).execute();
+    }
+
+    public void restricted() {
+        q.selectFrom(review).where(review.stars.gt(3)).fetch();
+    }
+
+    public void restrictedOnly() {
+        q.selectFrom(review).fetch();
+    }
+
+    public void restrictedOr() {
+        q.select(review.id).from(review).where(review.stars.gt(3).or(review.stars.eq(1))).fetch();
+    }
+
+    public void restrictedCollection() {
+        q.select(order.id).from(order).leftJoin(order.reviews, review).fetch();
+    }
+
+    public void restrictedEntityJoin() {
+        q.select(order.id).from(order).leftJoin(review).on(review.order.eq(order)).fetch();
+    }
+
+    public void restrictedAssociation() {
+        q.select(review.id)
+            .from(review)
+            .join(review.answerTo, answered)
+            .where(answered.stars.gt(3))
+            .fetch();
+    }
+
+    public void restrictedImplicit() {
+        q.select(review.id).from(review).where(review.answerTo.stars.gt(3)).fetch();
+    }
+
+    public void restrictedInside() {
+        q.select(order.id)
+            .from(order)
+            .where(JPAExpressions.selectOne()
+            .from(review)
+            .where(review.order.eq(order)).exists())
+            .fetch();
+    }
+
+    public void restrictedEmpty() {
+        q.select(order.id).from(order).where(order.reviews.isEmpty()).fetch();
+    }
+
+    public void restrictedUpdate() {
+        q.update(review).set(review.stars, 1).where(review.id.eq(1L)).execute();
+    }
+
+    public void restrictedDelete() {
+        q.delete(review).where(review.id.eq(1L)).execute();
+    }
+
+    public void overridden() {
+        q.select(customer.work.city).from(customer).where(customer.work.zipCode.eq("1")).fetch();
+    }
+
+    public void sharedId() {
+        q.selectFrom(profile).where(profile.customer.id.eq(1L), profile.id.eq(2L)).fetch();
+    }
+
+    public void sharedIdJoin() {
+        q.select(profile.motto).from(profile).where(profile.customer.name.eq("a")).fetch();
+    }
+
+    public void caseText() {
+        q.select(new CaseBuilder().when(order.id.gt(1L)).then("a").otherwise("b"))
+            .from(order)
+            .fetch();
+    }
+
+    public void caseNumbers() {
+        q.select(order.id)
+            .from(order)
+            .orderBy(new CaseBuilder().when(order.id.gt(5L)).then(1).when(order.id.gt(1L)).then(2).otherwise(3).asc())
+            .fetch();
+    }
+
+    public void caseSum() {
+        q.select(new CaseBuilder().when(orderLine.sku.eq("a")).then(orderLine.quantity).otherwise(0).sum())
+            .from(orderLine)
+            .fetch();
+    }
+
+    public void caseOfPath() {
+        q.select(order.status.when(OrderStatus.PAID).then(1).when(OrderStatus.PLACED).then(2).otherwise(0))
+            .from(order)
+            .fetch();
+    }
+
+    public void caseNull() {
+        q.select(new CaseBuilder().when(order.id.gt(1L)).then(order.id).otherwise((Long) null))
+            .from(order)
+            .fetch();
+    }
+
+    public void caseTwoConditions() {
+        q.select(new CaseBuilder().when(order.id.gt(1L).and(order.status.isNull())).then(1).otherwise(0))
+            .from(order)
+            .fetch();
+    }
+
+    public void casts() {
+        q.select(orderLine.quantity.stringValue(), orderLine.quantity.longValue(), orderLine.quantity.intValue(), orderLine.quantity.doubleValue(), orderLine.quantity.castToNum(Long.class))
+            .from(orderLine)
+            .fetch();
+    }
+
+    public void templatePlus() {
+        q.select(Expressions.numberTemplate(Integer.class, "{0} + {1}", orderLine.quantity, 1))
+            .from(orderLine)
+            .fetch();
+    }
+
+    public void templateDirect() {
+        q.select(Expressions.stringTemplate("date_format({0}, {1})", order.placedAt, "%Y"))
+            .from(order)
+            .fetch();
+    }
+
+    public void templateCondition() {
+        q.select(order.id)
+            .from(order)
+            .where(Expressions.booleanTemplate("function('json_contains', {0}, {1}) > 0", order.status, "x"))
+            .fetch();
+    }
+
+    public void templateNoArguments() {
+        q.select(order.id)
+            .from(order)
+            .orderBy(Expressions.numberTemplate(Double.class, "function('rand')").asc())
+            .fetch();
+    }
+
+    public void templateGroupConcat() {
+        q.select(Expressions.stringTemplate("group_concat({0})", orderLine.sku))
+            .from(orderLine)
+            .groupBy(orderLine.order.id)
+            .fetch();
+    }
+
+    public void mathFunctions() {
+        q.select(orderLine.quantity.mod(2), orderLine.quantity.abs(), orderLine.unitPrice.floor(), orderLine.unitPrice.ceil(), orderLine.unitPrice.round(), orderLine.quantity.sqrt())
+            .from(orderLine)
+            .fetch();
+    }
+
+    public void moreText() {
+        q.select(customer.name.substring(1), customer.name.substring(1, 3), customer.name.indexOf("a"), customer.name.nullif("x"), customer.name.coalesce("x"), customer.name.coalesce(customer.email))
+            .from(customer)
+            .fetch();
+    }
+
+    public void moreDates() {
+        q.select(order.placedAt.yearMonth(), order.placedAt.dayOfWeek(), order.placedAt.minute(), order.placedAt.second())
+            .from(order)
+            .fetch();
+    }
+
+    public void now() {
+        q.select(order.id)
+            .from(order)
+            .where(order.placedAt.before(DateTimeExpression.currentTimestamp(LocalDateTime.class)))
+            .fetch();
+    }
+
+    public void anyElement() {
+        q.selectFrom(order).where(order.lines.any().sku.eq("a")).fetch();
+    }
+
+    public void containsElement() {
+        q.select(order.id).from(order, orderLine).where(order.lines.contains(orderLine)).fetch();
+    }
+
+    public void startsWithPath() {
+        q.selectFrom(customer)
+            .where(customer.email.startsWith(customer.name), customer.email.contains(customer.name))
+            .fetch();
+    }
+
+    public void minus() {
+        q.select(orderLine.quantity.divide(2), orderLine.quantity.subtract(orderLine.unitPrice))
+            .from(orderLine)
+            .fetch();
+    }
+
+    public void countOfProjection() {
+        q.select(Projections.tuple(order.id, order.status)).from(order).fetchCount();
+    }
+
+    public void countOfTwo() {
+        q.select(order.status, order.id).from(order).fetchCount();
+    }
+
+    public void countOfOne() {
+        q.select(order.status).from(order).fetchCount();
+    }
+
+    public void countOfGroups() {
+        q.select(order.status).from(order).groupBy(order.status).fetchCount();
     }
 }

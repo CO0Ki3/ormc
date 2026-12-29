@@ -51,7 +51,7 @@ pub fn variants(sent: &Sent, model: &Model, dialect: Dialect) -> (Vec<Variant>, 
         add(BTreeSet::new());
         add(atoms.clone());
     }
-    let single = found.len() == 1;
+    let single = found.len() == 1 && sent.guard == Guard::ALWAYS;
     let variants = found.into_iter().map(|(guard, statement)| Variant {
         when: if single {
             String::new()
