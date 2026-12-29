@@ -182,3 +182,20 @@ a second reader, and a count in the 522 public repositories say otherwise for mo
   to statements that are certain would make all of them doubtful.
 - **What really ran can help, if it is there.** SQL from a log could fill a hole with
   "seen", as an option. A file with source code has to stay enough.
+
+## The order that callers ask for
+
+A repository method with a `Pageable` had a hole for its order, and that was the most
+common hole of all. `orders.rs` goes back from the parameter to the calls of the method.
+
+- **It goes backwards from the parameter** and does not follow the program from its start.
+  Only the few values that can end up in the order matter, so it needs no conditions and
+  adds no time worth measuring.
+- **All that could be a call counts.** The type of the variable decides whether a call by
+  that name is meant. If the source does not say it, the order stays open. So do a request,
+  a method that is passed on as a value, and an overload.
+- **Each order is a case with a name**, such as `the order asked for == placedAt desc`.
+  With more than eight of them it is one hole again.
+
+It settled the order of 394 of the 1,190 queries that had this hole. Nothing that was
+understood before was lost, and 87% of all queries are understood.

@@ -11,8 +11,12 @@ const MODEL: &str = "package shop;
 
 /// Every statement of the methods in an interface, with its condition.
 fn statements(path: &str, text: &str) -> Vec<String> {
+    together(&[(path, text)])
+}
+
+fn together(files: &[(&str, &str)]) -> Vec<String> {
     let mut program = Program::default();
-    for (path, text) in [("Model.java", MODEL), (path, text)] {
+    for (path, text) in [("Model.java", MODEL)].iter().chain(files) {
         let id = FileId(program.files.len() as u32);
         let file = parse(path, text, id).unwrap();
         assert_eq!(file.errors, [], "{path}");
@@ -177,4 +181,67 @@ fn native_queries_keep_their_text() {
         ),
         ["select id::text, ':x' from item where name = ?"]
     );
+}
+
+/// What the callers of `ItemRepository.findByPrice(price, sort)` make of its order.
+fn orders(caller: &str) -> Vec<String> {
+    let repository = "package shop; import org.springframework.data.domain.*;
+        interface ItemRepository extends JpaRepository<Item, Long> { List<Item> findByPrice(int price, Sort sort); }";
+    let text = format!(
+        "package shop; import org.springframework.data.domain.*;
+         class Items {{ private final ItemRepository items; {caller} }}"
+    );
+    let all = together(&[("ItemRepository.java", repository), ("Items.java", &text)]);
+    let order = |sql: &String| {
+        sql.split_once(" order by ")
+            .map_or("none", |(_, o)| o)
+            .to_string()
+    };
+    all.iter().map(order).collect()
+}
+
+#[test]
+fn callers_settle_the_order() {
+    let known = [
+        (
+            "void a() { items.findByPrice(1, Sort.by(\"price\")); }",
+            vec!["i1_0.price"],
+        ),
+        (
+            "void a() { items.findByPrice(1, Sort.unsorted()); }",
+            vec!["none"],
+        ),
+        // Through a method that passes it on.
+        (
+            "void a() { b(Sort.by(\"price\").descending()); } private void b(Sort s) { items.findByPrice(1, s); }",
+            vec!["i1_0.price desc"],
+        ),
+        // From a method that makes it.
+        (
+            "void a() { items.findByPrice(1, by(\"price\")); } private Sort by(String name) { return Sort.by(name); }",
+            vec!["i1_0.price"],
+        ),
+    ];
+    for (caller, want) in known {
+        assert_eq!(orders(caller), want, "{caller}");
+    }
+}
+
+#[test]
+fn an_order_stays_open_if_a_caller_is_not_understood() {
+    let settled = "void a() { items.findByPrice(1, Sort.by(\"price\")); }";
+    for other in [
+        "@GetMapping void b(Sort s) { items.findByPrice(1, s); }",
+        "void b(Sort s) { items.findByPrice(1, s); }",
+        "void b(String name) { items.findByPrice(1, Sort.by(name)); }",
+        "void b() { var other = find(); other.findByPrice(1, Sort.by(\"id\")); }",
+        "void b(List<Integer> all) { each(all, items::findByPrice); }",
+        "void b() { Sort s = Sort.by(\"id\"); for (Sort t : sorts()) { s = t; } items.findByPrice(1, s); }",
+    ] {
+        let found = orders(&format!("{settled} {other}"));
+        assert!(
+            found.iter().any(|o| o.contains("unknown")),
+            "{other}: {found:?}"
+        );
+    }
 }

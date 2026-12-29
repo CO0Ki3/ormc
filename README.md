@@ -42,15 +42,19 @@ with `cargo build --release`.
 
 ## How far to trust it
 
-- [tests/hibernate](tests/hibernate) calls 361 queries with all combinations of
+- [tests/hibernate](tests/hibernate) calls 384 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
-- In 522 public repositories it finds about 26,000 queries and understands 85% of
+- In 522 public repositories it finds about 26,000 queries and understands 87% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.
 - Understood does not have to mean right. Of 120 such queries drawn at random and
   compared with their source, 10 were wrong. Those are fixed, others will be there.
   Please open an issue for a statement that differs from what your application sends.
+
+The order that a `Pageable` or a `Sort` asks for comes from its callers in the given
+files, without those in tests. Callers elsewhere are not known, such as requests to a
+repository that Spring Data REST publishes.
 
 It assumes the naming strategy of Spring Boot. Statements that Hibernate sends on its
 own are not covered: those of `save` and `findById`, and what loads an association later. A value
