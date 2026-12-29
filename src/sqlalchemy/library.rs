@@ -823,12 +823,12 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
     fn gave_up(me: &mut Me<'p>, callee: Callee<'p>) {
         // Only of a function that says itself that it leaves something for others to write.
         let text = callee.function.to_string();
-        let leaves = ["session.add", "db.add", "Session.add"]
-            .iter()
-            .any(|c| text.contains(c));
-        // What it adds after a `flush()` still waits.
+        let adds = ["session.add", "db.add", "Session.add"];
+        let last = |all: &[&str]| all.iter().filter_map(|c| text.rfind(c)).max();
         let ends = ["commit()", "__enter__()"];
-        if leaves && !ends.iter().any(|c| text.contains(c)) {
+        // What it adds after a `flush()` still waits.
+        let leaves = last(&adds) > last(&["flush("]) && last(&ends).is_none();
+        if leaves {
             me.lose(&callee.function.name);
         }
     }
