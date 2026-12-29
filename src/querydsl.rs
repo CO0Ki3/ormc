@@ -3,7 +3,7 @@
 use crate::eval::{Interpreter, Value, choice, symbol, unknown};
 use crate::guard::{Guard, Test};
 use crate::program::{BinaryOp, Literal, Span};
-use crate::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Verb};
+use crate::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 
 type Args<'p> = Vec<(Option<String>, Value<'p>)>;
 
@@ -58,7 +58,8 @@ const QUERY: [&str; 40] = [
     "fetchAll",
 ];
 
-const EXPR: [&str; 101] = [
+const EXPR: [&str; 102] = [
+    "instanceOf",
     "eq",
     "ne",
     "lt",
@@ -574,6 +575,12 @@ impl<'p> Interpreter<'p> {
         };
         Value::Expr(match name {
             "eq" => with(Op::Eq),
+            "instanceOf" => match class {
+                Some(class) => {
+                    Expr::Function("instanceOf".into(), vec![e.clone(), Expr::Param(class)])
+                }
+                None => Expr::Hole("the class of instanceOf()".into()),
+            },
             "ne" => with(Op::Ne),
             "lt" | "before" => with(Op::Lt),
             "loe" => with(Op::Le),
@@ -782,6 +789,26 @@ impl<'p> Interpreter<'p> {
             }
         }
         let exprs = self.exprs(&args);
+        let text = match args.last() {
+            Some((_, Value::Literal(Literal::Text(text)))) => Some(text.clone()),
+            _ => None,
+        };
+        // `Expressions.stringPath("name")` is a variable, with a parent it is a property.
+        if ty == "Expressions"
+            && (name.ends_with("Path") || name == "path")
+            && let Some(text) = text
+        {
+            let parent = exprs
+                .iter()
+                .find(|e| matches!(e, Expr::Var(_) | Expr::Path(..)));
+            return Value::Expr(match parent {
+                Some(parent) => Expr::Path(Box::new(parent.clone()), text),
+                None => Expr::Var(Var {
+                    entity: String::new(),
+                    name: text,
+                }),
+            });
+        }
         match (ty, name) {
             ("JPAExpressions" | "SQLExpressions", _) => return self.make(name, &args, span),
             ("Projections" | "GroupBy", "map") => return unknown("a projection to a map"),

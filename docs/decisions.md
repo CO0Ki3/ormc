@@ -105,3 +105,5 @@ does, they count as well, and they are harder than most: 9,175 of 11,954 queries
 are understood. If every repository counts the same it is still 78%. Of the query
 methods that the script with regular expressions had found, ormc reports a query for
 99%.
+
+Join tables and inheritance brought it to 9,711 of 11,954 (81%).

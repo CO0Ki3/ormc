@@ -1550,12 +1550,15 @@ impl<'p> Interpreter<'p> {
             query::Expr::Path(object, name) => {
                 let entity = self.entity_of(object)?;
                 match &self.model.entities.get(&entity)?.property(name)?.kind {
-                    PropertyKind::ToOne { entity, .. } | PropertyKind::Inverse { entity, .. } => {
-                        self.model
-                            .entities
-                            .contains_key(entity)
-                            .then(|| entity.clone())
-                    }
+                    PropertyKind::ToOne { entity, .. }
+                    | PropertyKind::Inverse { entity, .. }
+                    | PropertyKind::Many { entity, .. }
+                    | PropertyKind::Link { entity, .. }
+                    | PropertyKind::LinkInverse { entity, .. } => self
+                        .model
+                        .entities
+                        .contains_key(entity)
+                        .then(|| entity.clone()),
                     _ => None,
                 }
             }

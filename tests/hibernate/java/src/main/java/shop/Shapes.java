@@ -2,16 +2,24 @@ package shop;
 
 import static com.querydsl.core.group.GroupBy.groupBy;
 import static com.querydsl.core.group.GroupBy.list;
+import static shop.QBankPayment.bankPayment;
+import static shop.QCardPayment.cardPayment;
+import static shop.QColdParcel.coldParcel;
 import static shop.QCustomer.customer;
+import static shop.QGiftParcel.giftParcel;
 import static shop.QOrder.order;
 import static shop.QOrderLine.orderLine;
+import static shop.QParcel.parcel;
+import static shop.QPayment.payment;
 import static shop.QProfile.profile;
 import static shop.QReview.review;
+import static shop.QTag.tag;
 
 import com.querydsl.core.types.Projections;
 import com.querydsl.core.types.dsl.CaseBuilder;
 import com.querydsl.core.types.dsl.DateTimeExpression;
 import com.querydsl.core.types.dsl.Expressions;
+import com.querydsl.core.types.dsl.StringPath;
 import com.querydsl.core.types.dsl.Wildcard;
 import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQueryFactory;
@@ -22,6 +30,8 @@ import java.time.LocalDateTime;
 public class Shapes {
     private final JPAQueryFactory q;
     private final QOrder other = new QOrder("other");
+    private final QTag otherTag = new QTag("otherTag");
+    private final StringPath note = Expressions.stringPath("note");
     private final QReview answered = new QReview("answered");
 
     public Shapes(JPAQueryFactory q) {
@@ -706,5 +716,315 @@ public class Shapes {
 
     public void countOfGroups() {
         q.select(order.status).from(order).groupBy(order.status).fetchCount();
+    }
+
+    public void manyToManyJoin() {
+        q.select(order.id).from(order).join(order.tags, tag).where(tag.label.eq("a")).fetch();
+    }
+
+    public void manyToManyLeftJoin() {
+        q.select(order.id).from(order).leftJoin(order.tags, tag).fetch();
+    }
+
+    public void manyToManyOn() {
+        q.select(order.id).from(order).leftJoin(order.tags, tag).on(tag.label.eq("a")).fetch();
+    }
+
+    public void manyToManyInverse() {
+        q.select(tag.id).from(tag).join(tag.orders, order).where(order.status.isNull()).fetch();
+    }
+
+    public void manyToManyOwnTable() {
+        q.select(order.id)
+            .from(order)
+            .join(order.watchers, customer)
+            .where(customer.name.eq("a"))
+            .fetch();
+    }
+
+    public void manyToManyId() {
+        q.select(order.id).from(order).join(order.tags, tag).where(tag.id.eq(1L)).fetch();
+    }
+
+    public void manyToManyFetch() {
+        q.selectFrom(order).leftJoin(order.tags, tag).fetchJoin().fetch();
+    }
+
+    public void manyToManyAny() {
+        q.select(order.id).from(order).where(order.tags.any().label.eq("a")).fetch();
+    }
+
+    public void manyToManyContains() {
+        q.select(order.id).from(order, tag).where(order.tags.contains(tag)).fetch();
+    }
+
+    public void manyToManyEmpty() {
+        q.select(order.id).from(order).where(order.tags.isEmpty()).fetch();
+    }
+
+    public void manyToManySize() {
+        q.select(order.id).from(order).where(order.tags.size().gt(1)).fetch();
+    }
+
+    public void oneToManyColumn() {
+        q.select(order.id)
+            .from(order)
+            .join(order.payments, payment)
+            .where(payment.amount.gt(1L))
+            .fetch();
+    }
+
+    public void oneToManyTable() {
+        q.select(order.id)
+            .from(order)
+            .leftJoin(order.parcels, parcel)
+            .where(parcel.weight.gt(1))
+            .fetch();
+    }
+
+    public void elements() {
+        q.select(order.id, note).from(order).join(order.notes, note).where(note.eq("a")).fetch();
+    }
+
+    public void elementsContain() {
+        q.select(order.id).from(order).where(order.codes.contains("a")).fetch();
+    }
+
+    public void elementsAny() {
+        q.select(order.id).from(order).where(order.codes.any().eq("a")).fetch();
+    }
+
+    public void elementsEmpty() {
+        q.select(order.id).from(order).where(order.codes.isNotEmpty()).fetch();
+    }
+
+    public void singleTable() {
+        q.selectFrom(payment).where(payment.amount.gt(1L)).fetch();
+    }
+
+    public void singleTableChild() {
+        q.selectFrom(cardPayment).where(cardPayment.cardNumber.eq("a")).fetch();
+    }
+
+    public void singleTableChildColumn() {
+        q.select(cardPayment.amount).from(cardPayment).fetch();
+    }
+
+    public void singleTableOther() {
+        q.select(bankPayment.id).from(bankPayment).where(bankPayment.payer.name.eq("a")).fetch();
+    }
+
+    public void singleTableEntityJoin() {
+        q.select(order.id)
+            .from(order)
+            .leftJoin(cardPayment).on(cardPayment.id.eq(order.id))
+            .fetch();
+    }
+
+    public void singleTableType() {
+        q.select(payment.id).from(payment).where(payment.instanceOf(CardPayment.class)).fetch();
+    }
+
+    public void singleTableAs() {
+        q.select(payment.id)
+            .from(payment)
+            .where(payment.as(QCardPayment.class).cardNumber.eq("a"))
+            .fetch();
+    }
+
+    public void singleTableUpdate() {
+        q.update(cardPayment).set(cardPayment.amount, 1L).where(cardPayment.id.eq(1L)).execute();
+    }
+
+    public void singleTableDelete() {
+        q.delete(cardPayment).where(cardPayment.amount.eq(1L)).execute();
+    }
+
+    public void joined() {
+        q.selectFrom(parcel).where(parcel.weight.gt(1)).fetch();
+    }
+
+    public void joinedColumn() {
+        q.select(parcel.weight).from(parcel).fetch();
+    }
+
+    public void joinedChild() {
+        q.selectFrom(coldParcel)
+            .where(coldParcel.temperature.lt(1), coldParcel.weight.gt(1))
+            .fetch();
+    }
+
+    public void joinedChildColumn() {
+        q.select(coldParcel.temperature).from(coldParcel).fetch();
+    }
+
+    public void joinedChildParent() {
+        q.select(coldParcel.weight, coldParcel.id)
+            .from(coldParcel)
+            .orderBy(coldParcel.createdAt.desc())
+            .fetch();
+    }
+
+    public void joinedChildCount() {
+        q.select(coldParcel.count()).from(coldParcel).fetch();
+    }
+
+    public void joinedChildJoin() {
+        q.select(order.id)
+            .from(order)
+            .leftJoin(giftParcel).on(giftParcel.id.eq(order.id))
+            .where(giftParcel.ribbon.eq("a"))
+            .fetch();
+    }
+
+    public void joinedAssociation() {
+        q.select(order.id).from(order).join(order.parcels, parcel).where(parcel.id.eq(1L)).fetch();
+    }
+
+    public void templateNow() {
+        q.update(order).set(order.placedAt, Expressions.dateTimeTemplate(LocalDateTime.class, "CURRENT_TIMESTAMP"))
+            .execute();
+    }
+
+    public void idOfIn() {
+        q.select(order.id)
+            .from(order)
+            .where(order.customer.in(JPAExpressions.selectFrom(customer)
+            .where(customer.active.isTrue())))
+            .fetch();
+    }
+
+    public void childOfOneTable() {
+        q.select(profile.motto)
+            .from(profile)
+            .leftJoin(profile.lastCard, cardPayment)
+            .where(cardPayment.amount.gt(1L))
+            .fetch();
+    }
+
+    public void childOfOneTableImplicit() {
+        q.select(profile.motto).from(profile).where(profile.lastCard.cardNumber.eq("a")).fetch();
+    }
+
+    public void childOfOneTableFetch() {
+        q.selectFrom(profile).join(profile.lastCard, cardPayment).fetchJoin().fetch();
+    }
+
+    public void childOfTables() {
+        q.select(profile.motto)
+            .from(profile)
+            .leftJoin(profile.lastGift, giftParcel)
+            .where(giftParcel.weight.gt(1))
+            .fetch();
+    }
+
+    public void childOfTablesInner() {
+        q.select(profile.motto)
+            .from(profile)
+            .join(profile.lastGift, giftParcel)
+            .where(giftParcel.weight.gt(1), giftParcel.ribbon.eq("a"))
+            .fetch();
+    }
+
+    public void childOfTablesOn() {
+        q.select(profile.motto)
+            .from(profile)
+            .leftJoin(profile.lastGift, giftParcel).on(giftParcel.weight.gt(1))
+            .fetch();
+    }
+
+    public void childOfTablesImplicit() {
+        q.select(profile.motto).from(profile).where(profile.lastGift.weight.gt(1)).fetch();
+    }
+
+    public void childOfTablesEntityJoin() {
+        q.select(profile.motto)
+            .from(profile)
+            .leftJoin(giftParcel).on(giftParcel.id.eq(profile.lastGift.id))
+            .where(giftParcel.weight.gt(1))
+            .fetch();
+    }
+
+    public void childOfTablesUnused() {
+        q.select(profile.motto).from(profile).leftJoin(profile.lastGift, giftParcel).fetch();
+    }
+
+    public void childOfTablesFetch() {
+        q.selectFrom(profile).leftJoin(profile.lastGift, giftParcel).fetchJoin().fetch();
+    }
+
+    public void parentOfTables() {
+        q.select(profile.motto)
+            .from(profile)
+            .leftJoin(profile.lastParcel, parcel)
+            .where(parcel.weight.gt(1))
+            .fetch();
+    }
+
+    public void linkInner() {
+        q.select(order.id).from(order).join(order.tags, tag).on(tag.label.eq("a")).fetch();
+    }
+
+    public void linkInSubquery() {
+        q.select(tag.id)
+            .from(tag)
+            .where(JPAExpressions.selectOne()
+            .from(order)
+            .join(order.tags, otherTag)
+            .where(otherTag.eq(tag)).exists())
+            .fetch();
+    }
+
+    public void linkThenJoin() {
+        q.select(tag.id)
+            .from(tag)
+            .join(tag.orders, order)
+            .join(order.customer, customer)
+            .where(customer.name.eq("a"))
+            .fetch();
+    }
+
+    public void leftJoinUnused() {
+        q.selectFrom(order).leftJoin(order.customer, customer).fetch();
+    }
+
+    public void leftJoinUnusedCount() {
+        q.select(order.count()).from(order).leftJoin(order.customer, customer).fetch();
+    }
+
+    public void leftJoinOnlyId() {
+        q.select(customer.id).from(order).leftJoin(order.customer, customer).fetch();
+    }
+
+    public void leftJoinOnlyOn() {
+        q.select(order.id).from(order).leftJoin(order.customer, customer).on(customer.active.isTrue()).fetch();
+    }
+
+    public void leftJoinUnusedThenJoin() {
+        q.select(orderLine.id).from(orderLine).leftJoin(orderLine.order, order).leftJoin(order.customer, customer).where(customer.name.eq("a")).fetch();
+    }
+
+    public void leftJoinUnusedEntity() {
+        q.select(order.id).from(order).leftJoin(customer).on(customer.id.eq(order.customer.id)).fetch();
+    }
+
+    public void leftJoinUnusedCollection() {
+        q.select(order.id).from(order).leftJoin(order.lines, orderLine).fetch();
+    }
+
+    public void leftJoinTwoUnused() {
+        q.select(orderLine.id).from(orderLine).leftJoin(orderLine.order, order).leftJoin(order.customer, customer).fetch();
+    }
+
+    public void existsEntity() {
+        q.select(order.id).from(order).where(JPAExpressions.selectFrom(customer).where(customer.eq(order.customer)).exists()).fetch();
+    }
+
+    public void eqEntityQuery() {
+        q.select(order.id).from(order).where(order.customer.eq(JPAExpressions.selectFrom(customer).where(customer.id.eq(1L)))).fetch();
+    }
+
+    public void restrictedChild() {
+        q.select(order.id).from(order).join(order.payments, payment).join(profile).on(profile.lastCard.id.eq(payment.id)).fetch();
     }
 }

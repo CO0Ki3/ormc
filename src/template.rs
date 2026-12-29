@@ -141,7 +141,9 @@ impl<'a> Parser<'a> {
         }
         self.rest = &self.rest.trim_start()[word.len()..];
         if !self.sign("(") {
-            return None;
+            return word
+                .eq_ignore_ascii_case("current_timestamp")
+                .then(|| Expr::Function("local timestamp".into(), vec![]));
         }
         let mut args = vec![];
         if !self.sign(")") {

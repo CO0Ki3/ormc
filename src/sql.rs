@@ -3,7 +3,7 @@
 use crate::jpa::{Entity, Model, Property, PropertyKind};
 use crate::program::{Literal, Span};
 use crate::query::{ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -57,9 +57,58 @@ pub fn write(query: &Query, model: &Model, dialect: Dialect) -> Statement {
 /// Writes the condition of a join for the alias of the new table.
 type On = Box<dyn Fn(&str) -> String>;
 
+/// What a property leads to, if that can be many.
+enum Many {
+    /// The other table has the key.
+    Key { entity: String, column: String },
+    Link {
+        entity: String,
+        table: String,
+        owner: String,
+        target: String,
+    },
+    Elements {
+        table: String,
+        owner: String,
+        column: String,
+    },
+}
+
+impl Many {
+    fn owner(&self) -> &str {
+        match self {
+            Many::Key { column, .. } => column,
+            Many::Link { owner, .. } | Many::Elements { owner, .. } => owner,
+        }
+    }
+}
+
+/// The table between two entities, which has the first number of the alias.
+struct Link {
+    table: String,
+    target: String,
+}
+
+#[derive(Default)]
 struct Source {
+    /// The alias without the number of the table.
+    base: String,
+    link: Option<Link>,
+    /// The tables that columns come from: 0 is the one of the entity, others are those
+    /// above it. The one of the entity is always there, unless there is a link.
+    needed: BTreeSet<usize>,
+    /// With the tables of the entities that inherit from it.
+    below: bool,
+    /// Something refers to it, so it cannot be left out.
+    used: bool,
+    /// Leads to one row at most.
+    single: bool,
+    /// A table of plain values, and its column.
+    values: Option<(String, String)>,
     /// What `@SQLRestriction` asks for.
     restriction: Option<String>,
+    /// What keeps rows of other entities in the same table out.
+    kind: Option<String>,
     alias: String,
     entity: String,
     var: Option<Var>,
@@ -133,7 +182,7 @@ impl<'m> Writer<'m> {
         let start = upper_letters(name);
         let count = self.aliases.entry(start.clone()).or_default();
         *count += 1;
-        format!("{start}{count}_0")
+        format!("{start}{count}")
     }
 
     // ---- queries
@@ -265,6 +314,7 @@ impl<'m> Writer<'m> {
             };
             all.insert(first, text);
         }
+        all.extend(self.sources().iter().filter_map(|s| s.kind.clone()));
         if !all.is_empty() {
             sql.push_str(&format!(" where {}", all.join(" and ")));
         }
@@ -343,18 +393,12 @@ impl<'m> Writer<'m> {
             }
             for i in group {
                 let source = &sources[*i];
-                let table = self.model.entities.get(&source.entity);
-                let table = table.map_or("?", |e| &e.table);
-                let word = match source.join {
-                    None => "",
-                    Some(JoinKind::Inner) => " join ",
-                    Some(JoinKind::Left) => " left join ",
-                    Some(JoinKind::Right) => " right join ",
-                };
-                out.push_str(&format!("{word}{table} {}", source.alias));
-                if source.join.is_some() && !source.on.is_empty() {
-                    out.push_str(&format!(" on {}", source.on.join(" and ")));
+                // It neither adds nor removes rows, so Hibernate leaves it out.
+                let left = source.join == Some(JoinKind::Left) && source.on.len() == 1;
+                if left && source.single && !source.used && !source.fetched {
+                    continue;
                 }
+                out.push_str(&self.table(source));
             }
         }
         out
@@ -425,6 +469,102 @@ impl<'m> Writer<'m> {
         format!("({out})")
     }
 
+    /// One source with all tables it needs.
+    fn table(&self, source: &Source) -> String {
+        let Source { base, alias, .. } = source;
+        let entity = self.model.entities.get(&source.entity);
+        let mut own = entity.map_or("?".to_string(), |e| e.table.clone());
+        if let Some((table, _)) = &source.values {
+            own = table.clone();
+        }
+        // Rows of other kinds must not end the join of a row.
+        if let Some(kind) = entity.and_then(only)
+            && source.join.is_some()
+            && !source.implicit
+        {
+            own = format!("(select * from {own} t where t.{kind})");
+        }
+        let id = entity.and_then(|e| match &e.id()?.kind {
+            PropertyKind::Column(column) => Some(&**column),
+            _ => None,
+        });
+        let id = id.unwrap_or("?");
+        // (table, alias, condition), of which the first has the condition of the join.
+        let mut tables = vec![];
+        let mut first = 0;
+        if let Some(link) = &source.link {
+            tables.push((link.table.clone(), format!("{base}_0"), String::new()));
+            first = 1;
+            if !source.needed.is_empty() || source.below {
+                let on = format!("{alias}.{id}={base}_0.{}", link.target);
+                tables.push((own, alias.clone(), on));
+            }
+        } else {
+            tables.push((own, alias.clone(), String::new()));
+        }
+        let above = entity.map_or(&[][..], |e| &e.family.above);
+        for (n, table) in above.iter().enumerate() {
+            if source.needed.contains(&(n + 1)) {
+                let other = format!("{base}_{}", first + n + 1);
+                let on = format!("{alias}.{id}={other}.{id}");
+                tables.push((table.clone(), other, on));
+            }
+        }
+        let words = |kind: JoinKind| match kind {
+            JoinKind::Inner => " join ",
+            JoinKind::Left => " left join ",
+            JoinKind::Right => " right join ",
+        };
+        let show = |(table, alias, _): &(String, String, String)| format!("{table} {alias}");
+        let mut out = String::new();
+        let own_join = source.join.unwrap_or(JoinKind::Inner);
+        let conditions = source.on.join(" and ");
+        if source.join.is_none() {
+            out.push_str(&show(&tables[0]));
+            for table in &tables[1..] {
+                out.push_str(&format!(" join {} on {}", show(table), table.2));
+            }
+        } else if tables.len() > 1 && source.on.len() > 1 && own_join != JoinKind::Inner {
+            // The condition needs all of them before a row counts as missing.
+            let inner = tables[1..].iter();
+            let inner: String = inner
+                .map(|t| format!(" join {} on {}", show(t), t.2))
+                .collect();
+            let word = words(own_join);
+            out.push_str(&format!(
+                "{word}({}{inner}) on {conditions}",
+                show(&tables[0])
+            ));
+        } else {
+            let word = words(own_join);
+            let (key, rest) = match (tables.len(), source.on.split_first()) {
+                (2.., Some((key, rest))) => (key.clone(), rest.join(" and ")),
+                _ => (conditions, String::new()),
+            };
+            out.push_str(&format!("{word}{}", show(&tables[0])));
+            if !key.is_empty() {
+                out.push_str(&format!(" on {key}"));
+            }
+            for (i, table) in tables[1..].iter().enumerate() {
+                out.push_str(&format!("{word}{} on {}", show(table), table.2));
+                if i + 2 == tables.len() && !rest.is_empty() {
+                    out.push_str(&format!(" and {rest}"));
+                }
+            }
+        }
+        if source.below {
+            let below = entity.map_or(&[][..], |e| &e.family.below);
+            for (n, name) in below.iter().enumerate() {
+                let table = self.model.entities.get(name).map_or("?", |e| &e.table);
+                let other = format!("{base}_{}", first + n + 1);
+                out.push_str(&format!(
+                    " left join {table} {other} on {alias}.{id}={other}.{id}"
+                ));
+            }
+        }
+        out
+    }
+
     fn root(&mut self, e: &Expr, extra: &mut Vec<String>) {
         let Expr::Var(var) = e else {
             let hole = match e {
@@ -437,7 +577,14 @@ impl<'m> Writer<'m> {
         if self.sources().iter().any(|s| s.var.as_ref() == Some(var)) {
             return;
         }
-        self.add(var.entity.clone(), Some(var.clone()), None, None, extra);
+        self.add(
+            var.entity.clone(),
+            Some(var.clone()),
+            None,
+            None,
+            None,
+            extra,
+        );
     }
 
     fn add(
@@ -446,6 +593,7 @@ impl<'m> Writer<'m> {
         var: Option<Var>,
         from: Option<(String, String)>,
         join: Option<JoinKind>,
+        link: Option<Link>,
         extra: &mut Vec<String>,
     ) -> usize {
         let known = self.entity(&entity);
@@ -453,13 +601,20 @@ impl<'m> Writer<'m> {
             Some((_, property)) => property.clone(),
             None => known.map_or(entity.clone(), |e| e.name.clone()),
         };
-        let alias = self.alias(&start);
+        let base = self.alias(&start);
+        let alias = format!("{base}_{}", link.is_some() as usize);
         for why in known.map_or(&[][..], |e| &e.holes) {
             let hole = self.hole(why);
             extra.push(hole);
         }
         let restriction = known.and_then(|e| e.restriction.as_ref());
         let restriction = restriction.map(|sql| self.restrict(sql, &alias));
+        if link.is_some() && restriction.is_some() {
+            let hole = self.hole("a restriction behind a join table");
+            extra.push(hole);
+        }
+        let kind = known.and_then(only).filter(|_| join.is_none());
+        let kind = kind.map(|kind| format!("{alias}.{kind}"));
         // A join of an entity has it first, one along an association last.
         let on = match (&from, &join) {
             (None, Some(_)) => restriction.iter().cloned().collect(),
@@ -467,14 +622,16 @@ impl<'m> Writer<'m> {
         };
         self.sources().push(Source {
             restriction,
+            kind,
+            base,
+            link,
             alias,
             entity,
             var,
             from,
             join,
             on,
-            fetched: false,
-            implicit: false,
+            ..Source::default()
         });
         self.sources().len() - 1
     }
@@ -494,6 +651,7 @@ impl<'m> Writer<'m> {
                     Some(var.clone()),
                     None,
                     Some(kind),
+                    None,
                     extra,
                 );
             }
@@ -534,31 +692,62 @@ impl<'m> Writer<'m> {
         let Some(property) = property else {
             return Err(format!("the property {name} of {from}"));
         };
-        let id = |entity: &str| match &self.entity(entity)?.id()?.kind {
+        let model = self.model;
+        let id = |entity: &str| match &model.entities.get(entity)?.id()?.kind {
             PropertyKind::Column(column) => Some(column.clone()),
             _ => None,
         };
-        let (target, on): (String, On) = match &property.kind {
-            PropertyKind::ToOne { entity, column, .. } => {
+        let many = self.many(&from, property)?;
+        let own_id = || id(&from).ok_or(format!("the id of {from}"));
+        let mut link = None;
+        let mut values = None;
+        let (target, on): (String, On) = match (&property.kind, many) {
+            (PropertyKind::ToOne { entity, column, .. }, _) => {
                 let id = id(entity).ok_or(format!("the id of {entity}"))?;
-                let on = format!("{owner}.{column}");
+                let on = format!("{}.{column}", self.reach(&owner, property.above));
                 (entity.clone(), Box::new(move |a| format!("{a}.{id}={on}")))
             }
-            PropertyKind::Inverse { entity, mapped_by } => {
-                let column = self.foreign_key(entity, mapped_by)?;
-                let id = id(&from).ok_or(format!("the id of {from}"))?;
-                let on = format!("{owner}.{id}");
-                (
-                    entity.clone(),
-                    Box::new(move |a| format!("{on}={a}.{column}")),
-                )
+            (_, Some(many)) => {
+                let on = format!("{}.{}", self.reach(&owner, 0), own_id()?);
+                let column = many.owner().to_string();
+                let entity = match many {
+                    Many::Key { entity, .. } => entity,
+                    Many::Link {
+                        entity,
+                        table,
+                        target,
+                        ..
+                    } => {
+                        link = Some(Link { table, target });
+                        entity
+                    }
+                    Many::Elements { table, column, .. } => {
+                        values = Some((table, column));
+                        String::new()
+                    }
+                };
+                // The key is in the table between them, if there is one.
+                let on = move |a: &str| {
+                    let base = a.rsplit_once('_').map_or(a, |(base, _)| base);
+                    format!("{on}={base}_0.{column}")
+                };
+                (entity, Box::new(on))
             }
-            PropertyKind::Hole(why) => return Err(why.clone()),
+            (PropertyKind::Hole(why), _) => return Err(why.clone()),
             _ => return Err(format!("a join with {name}, which is no entity")),
         };
         let here = self.levels.len() - 1;
         let own = self.levels.split_off(level + 1);
-        let new = self.add(target, var, Some((owner, name.into())), Some(kind), extra);
+        let new = self.add(
+            target,
+            var,
+            Some((owner, name.into())),
+            Some(kind),
+            link,
+            extra,
+        );
+        self.levels[level][new].values = values;
+        self.levels[level][new].single = matches!(property.kind, PropertyKind::ToOne { .. });
         let on = on(&self.levels[level][new].alias);
         let source = &mut self.levels[level][new];
         source.on.push(on);
@@ -566,6 +755,76 @@ impl<'m> Writer<'m> {
         self.levels.extend(own);
         debug_assert_eq!(here, self.levels.len() - 1);
         Ok(new)
+    }
+
+    /// How a property leads to many, or `None` if it does not.
+    fn many(&self, owner: &str, property: &Property) -> Result<Option<Many>, String> {
+        Ok(Some(match &property.kind {
+            PropertyKind::Inverse { entity, mapped_by } => Many::Key {
+                entity: entity.clone(),
+                column: self.foreign_key(entity, mapped_by)?,
+            },
+            PropertyKind::Many { entity, column } => Many::Key {
+                entity: entity.clone(),
+                column: column.clone(),
+            },
+            PropertyKind::Link {
+                entity,
+                table,
+                owner,
+                target,
+            } => Many::Link {
+                entity: entity.clone(),
+                table: table.clone(),
+                owner: owner.clone(),
+                target: target.clone(),
+            },
+            PropertyKind::LinkInverse { entity, mapped_by } => {
+                let other = self.entity(entity).and_then(|e| e.property(mapped_by));
+                match other.map(|p| &p.kind) {
+                    Some(PropertyKind::Link {
+                        table,
+                        owner,
+                        target,
+                        ..
+                    }) => Many::Link {
+                        entity: entity.clone(),
+                        table: table.clone(),
+                        owner: target.clone(),
+                        target: owner.clone(),
+                    },
+                    _ => return Err(format!("the other side of {owner}.{}", property.name)),
+                }
+            }
+            PropertyKind::Elements {
+                table,
+                owner,
+                column,
+            } => Many::Elements {
+                table: table.clone(),
+                owner: owner.clone(),
+                column: column.clone(),
+            },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// The alias of the table with a column, which has to be there from now on.
+    fn reach(&mut self, alias: &str, above: usize) -> String {
+        for source in self.levels.iter_mut().flatten() {
+            if source.alias == alias {
+                source.used = true;
+                if above > 0 || source.link.is_some() {
+                    source.needed.insert(above);
+                    if source.link.is_some() {
+                        source.needed.insert(0);
+                    }
+                }
+                let first = source.link.is_some() as usize;
+                return format!("{}_{}", source.base, first + above);
+            }
+        }
+        alias.into()
     }
 
     fn foreign_key(&self, entity: &str, mapped_by: &str) -> Result<String, String> {
@@ -682,6 +941,8 @@ impl<'m> Writer<'m> {
             Expr::Tuple(items) => items.iter().for_each(|e| self.selected(e, out)),
             // QueryDSL fills in what it knows without the database.
             Expr::Literal(_) | Expr::Param(_) | Expr::Constant(_) | Expr::Nothing => {}
+            // A query inside of another one gives single values.
+            Expr::Var(_) | Expr::Path(..) if self.levels.len() > 1 => out.push(self.value(e)),
             Expr::Var(_) | Expr::Path(..) if self.is_entity(e) => match self.source(e) {
                 Some((level, index)) => self.columns(level, index, None, out),
                 None => out.push(self.hole("the entity that is selected")),
@@ -692,10 +953,16 @@ impl<'m> Writer<'m> {
 
     fn is_entity(&self, e: &Expr) -> bool {
         match e {
-            Expr::Var(_) => true,
+            Expr::Var(var) => !var.entity.is_empty(),
             Expr::Path(..) => matches!(
                 self.property(e).map(|p| &p.kind),
-                Some(PropertyKind::ToOne { .. } | PropertyKind::Inverse { .. })
+                Some(
+                    PropertyKind::ToOne { .. }
+                        | PropertyKind::Inverse { .. }
+                        | PropertyKind::Many { .. }
+                        | PropertyKind::Link { .. }
+                        | PropertyKind::LinkInverse { .. }
+                )
             ),
             _ => false,
         }
@@ -705,9 +972,11 @@ impl<'m> Writer<'m> {
         match e {
             Expr::Var(var) => self.entity(&var.entity),
             Expr::Path(..) => match &self.property(e)?.kind {
-                PropertyKind::ToOne { entity, .. } | PropertyKind::Inverse { entity, .. } => {
-                    self.entity(entity)
-                }
+                PropertyKind::ToOne { entity, .. }
+                | PropertyKind::Inverse { entity, .. }
+                | PropertyKind::Many { entity, .. }
+                | PropertyKind::Link { entity, .. }
+                | PropertyKind::LinkInverse { entity, .. } => self.entity(entity),
                 _ => None,
             },
             _ => None,
@@ -719,7 +988,14 @@ impl<'m> Writer<'m> {
             return None;
         };
         if let Some(entity) = self.entity_of(object) {
-            return entity.property(name);
+            // `payment.as(QCardPayment.class).cardNumber`
+            let below = entity
+                .family
+                .below
+                .iter()
+                .filter(|_| entity.family.kind.is_some());
+            let below = || below.clone().find_map(|n| self.entity(n)?.property(name));
+            return entity.property(name).or_else(below);
         }
         match &self.property(object)?.kind {
             PropertyKind::Embedded(inner) => inner.iter().find(|p| p.name == *name),
@@ -734,25 +1010,87 @@ impl<'m> Writer<'m> {
         let Some(entity) = self.entity(&name) else {
             return;
         };
-        for property in &entity.properties {
-            match (&property.kind, self.joined(level, index, &property.name)) {
+        for (n, property) in entity.properties.iter().enumerate() {
+            if n == 1 {
+                self.kind_column(level, index, entity, out);
+            }
+            let joined = self.joined(level, index, &property.name);
+            let joined = joined.filter(|j| self.levels[level][*j].fetched);
+            match (&property.kind, joined) {
                 // The way back to the entity that this was fetched for.
                 (PropertyKind::ToOne { .. }, _) if parent == Some(&*property.name) => {}
-                (PropertyKind::ToOne { .. }, Some(joined))
-                    if self.levels[level][joined].fetched =>
-                {
+                (PropertyKind::ToOne { .. }, Some(joined)) => {
                     self.columns(level, joined, None, out);
                 }
-                (PropertyKind::Inverse { entity, mapped_by }, Some(joined))
-                    if self.levels[level][joined].fetched =>
-                {
-                    if let Ok(column) = self.foreign_key(entity, mapped_by) {
-                        let alias = &self.levels[level][joined].alias;
-                        out.push(format!("{alias}.{column}"));
+                (kind, Some(joined)) => {
+                    if let Ok(Some(many)) = self.many(&name, property) {
+                        let base = &self.levels[level][joined].base;
+                        out.push(format!("{base}_0.{}", many.owner()));
                     }
-                    self.columns(level, joined, Some(mapped_by), out);
+                    let back = match kind {
+                        PropertyKind::Inverse { mapped_by, .. } => Some(&**mapped_by),
+                        _ => None,
+                    };
+                    self.columns(level, joined, back, out);
                 }
-                (kind, _) => self.property_columns(&alias, kind, out),
+                (kind, None) => {
+                    let alias = self.reach(&alias, property.above);
+                    self.property_columns(&alias, kind, out);
+                }
+            }
+        }
+        self.columns_below(level, index, entity, out);
+    }
+
+    /// What tells the entity of a row, right after its id.
+    fn kind_column(&mut self, level: usize, index: usize, entity: &Entity, out: &mut Vec<String>) {
+        let family = &entity.family;
+        if family.below.is_empty() || !family.only.is_empty() {
+            return;
+        }
+        let source = &self.levels[level][index];
+        let (alias, base) = (source.alias.clone(), source.base.clone());
+        let first = source.link.is_some() as usize;
+        if let Some(kind) = &family.kind {
+            return out.push(format!("{alias}.{kind}"));
+        }
+        let Some(PropertyKind::Column(id)) = entity.id().map(|p| &p.kind) else {
+            return;
+        };
+        self.levels[level][index].below = true;
+        let cases = (1..=family.below.len())
+            .map(|n| format!(" when {base}_{}.{id} is not null then {n}", first + n));
+        let cases: String = cases.collect();
+        out.push(format!(
+            "case{cases} when {alias}.{id} is not null then 0 end"
+        ));
+    }
+
+    fn columns_below(
+        &mut self,
+        level: usize,
+        index: usize,
+        entity: &Entity,
+        out: &mut Vec<String>,
+    ) {
+        if !entity.family.only.is_empty() {
+            return;
+        }
+        let source = &self.levels[level][index];
+        let (alias, base) = (source.alias.clone(), source.base.clone());
+        let first = source.link.is_some() as usize;
+        for (n, name) in entity.family.below.iter().enumerate() {
+            let Some(child) = self.entity(name) else {
+                continue;
+            };
+            let alias = match entity.family.kind {
+                Some(_) => alias.clone(),
+                None => format!("{base}_{}", first + n + 1),
+            };
+            for property in &child.properties {
+                if entity.property(&property.name).is_none() {
+                    self.property_columns(&alias, &property.kind, out);
+                }
             }
         }
     }
@@ -767,13 +1105,12 @@ impl<'m> Writer<'m> {
                     .iter()
                     .for_each(|p| self.property_columns(alias, &p.kind, out));
             }
-            // Collections are read when they are used.
-            PropertyKind::Inverse { .. } => {}
-            PropertyKind::Hole(why) if why.starts_with("the collection") => {}
-            PropertyKind::Hole(why) => {
+            PropertyKind::Hole(why) if !why.starts_with("the collection") => {
                 let hole = self.hole(why);
                 out.push(hole);
             }
+            // Collections are read when they are used.
+            _ => {}
         }
     }
 
@@ -892,7 +1229,7 @@ impl<'m> Writer<'m> {
 
     /// `isEmpty()` of a text or of a collection.
     fn empty(&mut self, e: &Expr, empty: bool) -> String {
-        if let Some(PropertyKind::Inverse { .. }) = self.property(e).map(|p| &p.kind) {
+        if self.collection(e).is_some() {
             let not = if empty { "not " } else { "" };
             return match self.elements(e, "1") {
                 Some(query) => format!("{not}exists({query})"),
@@ -904,6 +1241,15 @@ impl<'m> Writer<'m> {
             "character_length({value}){}0",
             if empty { "=" } else { "<>" }
         )
+    }
+
+    /// How a path leads to a collection, if it does.
+    fn collection(&self, e: &Expr) -> Option<Many> {
+        let Expr::Path(object, _) = e else {
+            return None;
+        };
+        let owner = self.entity_of(object).map_or("", |e| &e.name);
+        self.many(owner, self.property(e)?).ok()?
     }
 
     /// A query for the elements of a collection.
@@ -918,31 +1264,38 @@ impl<'m> Writer<'m> {
         var: Option<Var>,
         write: &mut dyn FnMut(&mut Self, &str) -> Option<String>,
     ) -> Option<String> {
-        let Some(PropertyKind::Inverse { entity, mapped_by }) = self.property(e).map(|p| &p.kind)
-        else {
-            return None;
-        };
+        let many = self.collection(e)?;
         let Expr::Path(object, name) = e else {
             return None;
         };
-        let key = self.foreign_key(entity, mapped_by).ok()?;
-        let known = self.entity(entity)?;
+        let key = many.owner().to_string();
         let id = self.value(object);
-        let alias = self.alias(name);
-        let restriction = known
-            .restriction
-            .as_ref()
-            .map(|sql| self.restrict(sql, &alias));
+        let base = self.alias(name);
+        let (entity, link, values) = match many {
+            Many::Key { entity, .. } => (entity, None, None),
+            Many::Link {
+                entity,
+                table,
+                target,
+                ..
+            } => (entity, Some(Link { table, target }), None),
+            Many::Elements { table, column, .. } => (String::new(), None, Some((table, column))),
+        };
+        let alias = format!("{base}_{}", link.is_some() as usize);
+        let known = self.entity(&entity);
+        let restriction = known.and_then(|e| e.restriction.as_ref());
+        let restriction = restriction.map(|sql| self.restrict(sql, &alias));
+        if link.is_some() && restriction.is_some() || known.is_some_and(|e| !e.holes.is_empty()) {
+            return None;
+        }
         self.levels.push(vec![Source {
-            restriction: None,
+            base: base.clone(),
             alias: alias.clone(),
-            entity: entity.clone(),
+            entity,
+            link,
+            values,
             var,
-            from: None,
-            join: None,
-            on: vec![],
-            fetched: false,
-            implicit: false,
+            ..Source::default()
         }]);
         let what = write(self, &alias);
         let tables = self.tables();
@@ -955,20 +1308,64 @@ impl<'m> Writer<'m> {
         };
         let last = restriction.map_or(String::new(), |r| format!(" and {r}"));
         Some(format!(
-            "select {what} from {tables} where {first}{id}={alias}.{key}{last}"
+            "select {what} from {tables} where {first}{id}={base}_0.{key}{last}"
         ))
+    }
+
+    /// `any()` of plain values, for which Hibernate reads the entity once more.
+    fn any_value(
+        &mut self,
+        e: &Expr,
+        collection: &Expr,
+        (table, owner, column): (String, String, String),
+    ) -> String {
+        let Expr::Path(object, name) = collection else {
+            return self.hole("any() of a collection");
+        };
+        let entity = self.entity_of(object);
+        let id = entity.and_then(|e| match &e.id()?.kind {
+            PropertyKind::Column(id) => Some(id.clone()),
+            _ => None,
+        });
+        let (Some(entity), Some(id)) = (entity, id) else {
+            return self.hole("any() of a collection");
+        };
+        let outer = self.value(object);
+        let var = Var {
+            entity: String::new(),
+            name: format!("(any {})", self.levels.len()),
+        };
+        let inner = replace_any(e, &Expr::Var(var.clone()));
+        let (first, second) = (self.alias(&entity.name), self.alias(name));
+        self.levels.push(vec![Source {
+            base: second.clone(),
+            alias: format!("{second}_0"),
+            values: Some((table.clone(), column)),
+            var: Some(var),
+            ..Source::default()
+        }]);
+        let condition = self.condition(&inner).unwrap_or_default();
+        self.levels.pop();
+        format!(
+            "exists(select 1 from {} {first}_0 join {table} {second}_0 on {first}_0.{id}={second}_0.{owner} where {first}_0.{id}={outer} and {condition})",
+            entity.table
+        )
     }
 
     /// A comparison with `collection.any()`: some element fits.
     fn any(&mut self, e: &Expr) -> Option<String> {
         let collection = find_any(e)?;
-        let Some(PropertyKind::Inverse { entity, .. }) =
-            self.property(&collection).map(|p| &p.kind)
-        else {
-            return Some(self.hole("any() of a collection"));
+        let entity = match self.collection(&collection) {
+            Some(Many::Key { entity, .. } | Many::Link { entity, .. }) => entity,
+            Some(Many::Elements {
+                table,
+                owner,
+                column,
+            }) => return Some(self.any_value(e, &collection, (table, owner, column))),
+            _ => return Some(self.hole("any() of a collection")),
         };
         let var = Var {
-            entity: entity.clone(),
+            entity,
             name: format!("(any {})", self.levels.len()),
         };
         let inner = replace_any(e, &Expr::Var(var.clone()));
@@ -1007,13 +1404,15 @@ impl<'m> Writer<'m> {
                     (self.value(get(0)), self.value(get(1)), self.value(get(2)));
                 format!("{value} {not}between {low} and {high}")
             }
-            Op::Contains
-                if matches!(
-                    self.property(get(0)).map(|p| &p.kind),
-                    Some(PropertyKind::Inverse { .. })
-                ) =>
-            {
+            Op::Contains if self.collection(get(0)).is_some() => {
                 let id = |me: &mut Self, alias: &str| {
+                    let source = me.levels.last()?.last()?;
+                    if let Some(link) = &source.link {
+                        return Some(format!("{}_0.{}", source.base, link.target));
+                    }
+                    if let Some((_, column)) = &source.values {
+                        return Some(format!("{alias}.{column}"));
+                    }
                     let entity = me.entity_of(get(0))?;
                     Some(me.column(alias, entity.id()?))
                 };
@@ -1082,7 +1481,17 @@ impl<'m> Writer<'m> {
                 }
             }
             Op::Exists => match get(0) {
-                Expr::Query(query) => format!("{not}exists({})", self.query(query)),
+                Expr::Query(query) => {
+                    let mut query = query.clone();
+                    for clause in &mut query.clauses {
+                        if let ClauseKind::Select(items) = &mut clause.kind
+                            && matches!(&items[..], [one] if self.is_entity(one))
+                        {
+                            *items = vec![Expr::Inline(Literal::Number("1".into()))];
+                        }
+                    }
+                    format!("{not}exists({})", self.query(&query))
+                }
                 _ => self.hole("exists() without a query"),
             },
             _ => self.value(&Expr::Call(op, items.to_vec())),
@@ -1095,19 +1504,21 @@ impl<'m> Writer<'m> {
 
     fn value(&mut self, e: &Expr) -> String {
         match e {
-            Expr::Var(_) => match (self.source(e), self.entity_of(e).and_then(Entity::id)) {
-                (Some((level, index)), Some(id)) => {
-                    let alias = self.levels[level][index].alias.clone();
-                    self.column(&alias, id)
+            Expr::Var(var) => match (self.source(e), self.entity_of(e).and_then(Entity::id)) {
+                (Some((level, index)), id) => {
+                    let source = &mut self.levels[level][index];
+                    source.used = true;
+                    let alias = source.alias.clone();
+                    match (&source.values, id) {
+                        (Some((_, column)), _) => format!("{alias}.{column}"),
+                        (None, Some(id)) => {
+                            let alias = self.reach(&alias, 0);
+                            self.column(&alias, id)
+                        }
+                        _ => self.hole("an entity without a known id"),
+                    }
                 }
-                (None, _) => {
-                    let name = match e {
-                        Expr::Var(var) => &*var.name,
-                        _ => "",
-                    };
-                    self.hole(format!("{name} is not in the query"))
-                }
-                _ => self.hole("an entity without a known id"),
+                (None, _) => self.hole(format!("{} is not in the query", var.name)),
             },
             Expr::Path(object, name) => self.path(e, object, name),
             Expr::Param(_) | Expr::Literal(_) | Expr::Constant(_) => {
@@ -1248,6 +1659,16 @@ impl<'m> Writer<'m> {
         let values = self.values(items);
         let all = values.join(",");
         match name {
+            "instanceOf" => {
+                let kind = items.first().and_then(|e| self.entity_of(e));
+                match kind.and_then(|e| e.family.kind.as_ref()) {
+                    Some(kind) => {
+                        let alias = values[0].rsplit_once('.').map_or("", |(alias, _)| alias);
+                        format!("{alias}.{kind}={}", values[1])
+                    }
+                    None => self.hole("the entity of a row"),
+                }
+            }
             "negate" => format!("-{all}"),
             "trim" => format!("trim(BOTH from {all})"),
             "length" => format!("character_length({all})"),
@@ -1293,10 +1714,8 @@ impl<'m> Writer<'m> {
             PropertyKind::Embedded(_) => {
                 self.hole(format!("the columns of {} as one value", property.name))
             }
-            PropertyKind::Inverse { .. } => {
-                self.hole(format!("the collection {} as a value", property.name))
-            }
             PropertyKind::Hole(why) => self.hole(why),
+            _ => self.hole(format!("the collection {} as a value", property.name)),
         }
     }
 
@@ -1326,6 +1745,7 @@ impl<'m> Writer<'m> {
             && let Some(id) = self.entity(entity).and_then(Entity::id)
         {
             let alias = self.levels[level][joined].alias.clone();
+            let alias = self.reach(&alias, 0);
             return self.column(&alias, id);
         }
         let mut owner = object;
@@ -1337,7 +1757,18 @@ impl<'m> Writer<'m> {
         }
         match self.source(owner) {
             Some((level, index)) => {
-                let alias = self.levels[level][index].alias.clone();
+                let source = &mut self.levels[level][index];
+                source.used = true;
+                // The table between has the id of the other side as well.
+                if let (true, Some(link)) = (property.id, &source.link) {
+                    return format!("{}_0.{}", source.base, link.target);
+                }
+                let alias = source.alias.clone();
+                let above = match self.property(owner_path(e, owner)) {
+                    Some(p) => p.above,
+                    None => property.above,
+                };
+                let alias = self.reach(&alias, above);
                 self.column(&alias, property)
             }
             None => self.hole(format!("where {name} comes from")),
@@ -1367,6 +1798,25 @@ fn replace_any(e: &Expr, by: &Expr) -> Expr {
         Expr::Path(object, name) => Expr::Path(Box::new(replace_any(object, by)), name.clone()),
         e => e.clone(),
     }
+}
+
+/// The part of a path that is a property of the entity itself.
+fn owner_path<'e>(e: &'e Expr, owner: &Expr) -> &'e Expr {
+    let mut at = e;
+    while let Expr::Path(object, _) = at
+        && !std::ptr::eq(&**object, owner)
+        && matches!(**object, Expr::Path(..))
+    {
+        at = object;
+    }
+    at
+}
+
+/// The rows of one table that are of this entity.
+fn only(entity: &Entity) -> Option<String> {
+    let value = entity.family.only.first()?;
+    let kind = entity.family.kind.as_ref()?;
+    Some(format!("{kind}='{}'", value.replace('\'', "''")))
 }
 
 /// The opposite of a comparison.

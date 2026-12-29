@@ -193,7 +193,39 @@ mod tests {
         while sql.contains("(?,?") {
             sql = sql.replace("(?,?", "(?");
         }
-        sql
+        renumbered(&sql)
+    }
+
+    /// With the aliases counted in the order in which they stand. Hibernate also counts
+    /// joins that it leaves out later.
+    fn renumbered(sql: &str) -> String {
+        let (mut out, mut known) = (String::new(), vec![]);
+        let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let mut rest = sql;
+        while let Some(start) = rest.find(part) {
+            out.push_str(&rest[..start]);
+            rest = &rest[start..];
+            let (word, after) = rest.split_at(rest.find(|c| !part(c)).unwrap_or(rest.len()));
+            let alias = word.split_once('_').filter(|(name, number)| {
+                name.ends_with(|c: char| c.is_ascii_digit())
+                    && name.starts_with(|c: char| c.is_ascii_lowercase())
+                    && !number.is_empty()
+                    && number.chars().all(|c| c.is_ascii_digit())
+            });
+            match alias {
+                Some((name, number)) => {
+                    let at = known.iter().position(|k| *k == name).unwrap_or_else(|| {
+                        known.push(name);
+                        known.len() - 1
+                    });
+                    let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
+                    out.push_str(&format!("{letters}{}_{number}", at + 1));
+                }
+                None => out.push_str(word),
+            }
+            rest = after;
+        }
+        out + rest
     }
 
     fn compare(dialect: Dialect, hibernate: &str, unsupported: &[&str]) {

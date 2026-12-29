@@ -11,4 +11,10 @@ public class Profile {
     @JoinColumn(name = "customer_id")
     Customer customer;
     String motto;
+    @ManyToOne(fetch = FetchType.LAZY)
+    CardPayment lastCard;
+    @ManyToOne(fetch = FetchType.LAZY)
+    GiftParcel lastGift;
+    @ManyToOne(fetch = FetchType.LAZY)
+    Parcel lastParcel;
 }

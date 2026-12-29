@@ -16,8 +16,26 @@ pub struct Entity {
     pub properties: Vec<Property>,
     /// A condition in SQL that every query of the entity gets.
     pub restriction: Option<String>,
+    pub family: Family,
     /// What about the entity ormc does not translate.
     pub holes: Vec<String>,
+}
+
+/// How an entity shares its tables with those it inherits from.
+#[derive(Debug, Default)]
+pub struct Family {
+    parent: Option<String>,
+    strategy: Option<String>,
+    discriminator: Option<String>,
+    value: Option<String>,
+    /// The column that says which entity a row is, if one table has several.
+    pub kind: Option<String>,
+    /// The kinds that belong to this entity, unless all do.
+    pub only: Vec<String>,
+    /// The table of the entity it inherits from, if that has its own.
+    pub above: Vec<String>,
+    /// The entities that inherit from it, by name.
+    pub below: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -26,6 +44,8 @@ pub struct Property {
     pub id: bool,
     /// The name of its type in the source, if it is there.
     pub ty: String,
+    /// 0 if it is in the table of its entity, or how far up the table with it is.
+    pub above: usize,
     pub kind: PropertyKind,
 }
 
@@ -41,6 +61,30 @@ pub enum PropertyKind {
     Inverse {
         entity: String,
         mapped_by: String,
+    },
+    /// The other side has the foreign key, and does not know about it.
+    Many {
+        entity: String,
+        column: String,
+    },
+    /// A table between the two has the foreign keys.
+    Link {
+        entity: String,
+        table: String,
+        /// Leads to the entity with the property.
+        owner: String,
+        target: String,
+    },
+    /// The other side of a link, in the property of this name.
+    LinkInverse {
+        entity: String,
+        mapped_by: String,
+    },
+    /// A table of plain values.
+    Elements {
+        table: String,
+        owner: String,
+        column: String,
     },
     Embedded(Vec<Property>),
     Hole(String),
@@ -141,9 +185,26 @@ impl Model {
                     table: String::new(),
                     properties: vec![],
                     restriction: None,
+                    family: Family::default(),
                     holes: vec![],
                 };
-                let table = annotation(&decl.annotations, "Table");
+                let find = |name: &str| annotation(&decl.annotations, name);
+                if let Some(ExprKind::Member { name, .. } | ExprKind::Name(name)) =
+                    find("Inheritance").and_then(|a| value(a, "strategy"))
+                {
+                    entity.family.strategy = Some(name.clone());
+                }
+                let column = text(find("DiscriminatorColumn"), "name");
+                entity.family.discriminator = column.map(|n| snake_case(&n));
+                entity.family.value = text(find("DiscriminatorValue"), "value");
+                let other_type =
+                    find("DiscriminatorColumn").and_then(|a| value(a, "discriminatorType"));
+                if other_type.is_some_and(|t| !format!("{t:?}").contains("STRING")) {
+                    entity
+                        .holes
+                        .push(format!("the kind of {} is no text", decl.name));
+                }
+                let table = find("Table");
                 entity.table = snake_case(&text(table, "name").unwrap_or(entity.name.clone()));
                 add_type(decl, &types, &mut entity);
                 entity
@@ -157,13 +218,189 @@ impl Model {
                 model.entities.insert(decl.name.clone(), entity);
             }
         }
+        model.inherit();
         model.name_foreign_keys();
+        model.name_links();
         for (entity, property, part) in shares {
             if let Some(entity) = model.entities.get_mut(&entity) {
                 entity.share_id(&property, &part);
             }
         }
         model
+    }
+
+    /// Entities get the properties of those they inherit from.
+    fn inherit(&mut self) {
+        let names: Vec<String> = self.entities.keys().cloned().collect();
+        let mut plans = vec![];
+        for name in &names {
+            // The entity itself, then what it inherits from.
+            let mut line = vec![name.clone()];
+            while let Some(parent) = &self.entities[&line[line.len() - 1]].family.parent
+                && self.entities.contains_key(parent)
+                && !line.contains(parent)
+            {
+                line.push(parent.clone());
+            }
+            plans.push(line);
+        }
+        let mut below: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for line in &plans {
+            for parent in &line[1..] {
+                below
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(line[0].clone());
+            }
+        }
+        let mut changes = vec![];
+        for line in plans {
+            let children = below.get(&line[0]).cloned().unwrap_or_default();
+            if line.len() == 1 && children.is_empty() {
+                continue;
+            }
+            let root = &self.entities[&line[line.len() - 1]];
+            let strategy = root.family.strategy.as_deref().unwrap_or("SINGLE_TABLE");
+            let me = &self.entities[&line[0]];
+            let mut holes = me.holes.clone();
+            let mut family = Family {
+                below: children.clone(),
+                ..Family::default()
+            };
+            let mut table = me.table.clone();
+            // Each property with the distance to where it is declared.
+            let mut properties: Vec<Property> = vec![];
+            for (above, name) in line.iter().enumerate().rev() {
+                for property in &self.entities[name].properties {
+                    if properties.iter().all(|p| p.name != property.name) {
+                        let mut property = property.clone();
+                        if strategy == "JOINED" && !property.id {
+                            property.above = above;
+                        }
+                        properties.push(property);
+                    }
+                }
+            }
+            properties.sort_by_key(|p| !p.id);
+            match strategy {
+                "SINGLE_TABLE" => {
+                    table = root.table.clone();
+                    let kind = root.family.discriminator.clone();
+                    family.kind = Some(kind.unwrap_or_else(|| "dtype".into()));
+                    if line.len() > 1 {
+                        let value = me.family.value.clone();
+                        family.only.push(value.unwrap_or_else(|| me.name.clone()));
+                        if !children.is_empty() {
+                            holes.push(format!("{} between two entities", line[0]));
+                        }
+                    }
+                }
+                "JOINED" => {
+                    let tables = line[1..].iter().map(|n| self.entities[n].table.clone());
+                    family.above = tables.collect();
+                    if line.len() > 1 && !children.is_empty() || line.len() > 2 {
+                        holes.push(format!("{} inherits over several tables", line[0]));
+                    }
+                }
+                other => holes.push(format!("the inheritance {other} of {}", line[0])),
+            }
+            changes.push((line[0].clone(), table, properties, family, holes));
+        }
+        for (name, table, properties, family, holes) in changes {
+            if let Some(entity) = self.entities.get_mut(&name) {
+                entity.table = table;
+                entity.properties = properties;
+                entity.family = family;
+                entity.holes = holes;
+            }
+        }
+    }
+
+    /// The default names of tables between two entities have those of both in them.
+    fn name_links(&mut self) {
+        let mut names = vec![];
+        for (key, entity) in &self.entities {
+            for property in &entity.properties {
+                let PropertyKind::Link {
+                    entity: other,
+                    table,
+                    owner,
+                    target,
+                } = &property.kind
+                else {
+                    continue;
+                };
+                let id = |entity: &Entity| match &entity.id()?.kind {
+                    PropertyKind::Column(column) => Some(column.clone()),
+                    _ => None,
+                };
+                let found = self.entities.get(other);
+                let (Some(found), Some(own_id)) = (found, id(entity)) else {
+                    names.push((key.clone(), property.name.clone(), None));
+                    continue;
+                };
+                let Some(other_id) = id(found) else {
+                    names.push((key.clone(), property.name.clone(), None));
+                    continue;
+                };
+                // Both sides may know each other, and then the other one names the key.
+                let back = found.properties.iter().find(|p| {
+                    matches!(&p.kind, PropertyKind::LinkInverse { entity, mapped_by }
+                        if entity == key && *mapped_by == property.name)
+                });
+                let back = back.map_or(&entity.name, |p| &p.name);
+                let or = |given: &String, default: String| match given.is_empty() {
+                    true => default,
+                    false => given.clone(),
+                };
+                let table = or(table, format!("{}_{}", entity.table, found.table));
+                let owner = or(owner, format!("{}_{own_id}", snake_case(back)));
+                let target = or(target, format!("{}_{other_id}", snake_case(&property.name)));
+                names.push((
+                    key.clone(),
+                    property.name.clone(),
+                    Some((table, owner, target)),
+                ));
+            }
+        }
+        for (key, name, new) in names {
+            let entity = self.entities.get_mut(&key);
+            let property = entity.and_then(|e| e.properties.iter_mut().find(|p| p.name == name));
+            let Some(property) = property else { continue };
+            match (&mut property.kind, new) {
+                (
+                    PropertyKind::Link {
+                        table,
+                        owner,
+                        target,
+                        ..
+                    },
+                    Some(new),
+                ) => (*table, *owner, *target) = new,
+                (kind, _) => *kind = PropertyKind::Hole(format!("the collection {name}")),
+            }
+        }
+        // The key of plain values has the name of the entity as well.
+        for entity in self.entities.values_mut() {
+            let id = match entity.id().map(|p| &p.kind) {
+                Some(PropertyKind::Column(column)) => Some(column.clone()),
+                _ => None,
+            };
+            let name = entity.name.clone();
+            for property in &mut entity.properties {
+                if let PropertyKind::Elements { owner, .. } = &mut property.kind
+                    && owner.is_empty()
+                {
+                    match &id {
+                        Some(id) => *owner = format!("{}_{id}", snake_case(&name)),
+                        None => {
+                            let why = format!("the collection {}", property.name);
+                            property.kind = PropertyKind::Hole(why);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The default name of a foreign key has the id column of the other side in it.
@@ -218,10 +455,10 @@ fn collect<'a>(decls: &'a [TypeDecl], out: &mut Types<'a>) {
 }
 
 fn add_type(decl: &TypeDecl, types: &Types, entity: &mut Entity) {
-    for name in ["Inheritance", "SecondaryTable"] {
-        if annotation(&decl.annotations, name).is_some() {
-            entity.holes.push(format!("@{name} on {}", decl.name));
-        }
+    if annotation(&decl.annotations, "SecondaryTable").is_some() {
+        entity
+            .holes
+            .push(format!("@SecondaryTable on {}", decl.name));
     }
     for (name, argument) in [("SQLRestriction", "value"), ("Where", "clause")] {
         if let Some(found) = annotation(&decl.annotations, name) {
@@ -238,10 +475,7 @@ fn add_type(decl: &TypeDecl, types: &Types, entity: &mut Entity) {
         if annotation(&parent.annotations, "MappedSuperclass").is_some() {
             add_type(parent, types, entity);
         } else if annotation(&parent.annotations, "Entity").is_some() {
-            entity.holes.push(format!(
-                "{} inherits from the entity {}",
-                decl.name, parent.name
-            ));
+            entity.family.parent = Some(parent.name.clone());
         }
     }
     for property in properties(decl, types) {
@@ -296,6 +530,41 @@ fn properties(decl: &TypeDecl, types: &Types) -> Vec<Property> {
     let mut all: Vec<_> = fields.map(|f| property(f, decl, types)).collect();
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all
+}
+
+/// The name in `@JoinColumn(name = "...")`, alone or as the only one in a list.
+fn key_name(column: &ExprKind) -> Option<String> {
+    match column {
+        ExprKind::Array(items) => match &items[..] {
+            [one] => key_name(&one.kind),
+            _ => None,
+        },
+        ExprKind::New { args, .. } | ExprKind::Call { args, .. } => {
+            let annotation = Annotation {
+                name: String::new(),
+                args: args.clone(),
+            };
+            Some(text(Some(&annotation), "name").map_or(String::new(), |n| snake_case(&n)))
+        }
+        _ => None,
+    }
+}
+
+/// Without names where the annotation has none.
+fn link(entity: String, table: Option<&Annotation>) -> PropertyKind {
+    let key = |name: &str| match table.and_then(|t| value(t, name)) {
+        Some(column) => key_name(column),
+        None => Some(String::new()),
+    };
+    match (key("joinColumns"), key("inverseJoinColumns")) {
+        (Some(owner), Some(target)) => PropertyKind::Link {
+            entity,
+            table: text(table, "name").map_or(String::new(), |n| snake_case(&n)),
+            owner,
+            target,
+        },
+        _ => PropertyKind::Hole("the collection with several keys".into()),
+    }
 }
 
 /// The columns of an embedded value under other names.
@@ -397,10 +666,43 @@ fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
                 entity: target(true),
                 mapped_by,
             },
-            None => PropertyKind::Hole(format!("{} has no mappedBy", field.name)),
+            None => match (has("JoinColumn"), has("JoinTable")) {
+                (Some(column), _) => match text(Some(column), "name") {
+                    Some(column) => PropertyKind::Many {
+                        entity: target(true),
+                        column: snake_case(&column),
+                    },
+                    None => PropertyKind::Hole(format!("the key of {}", field.name)),
+                },
+                (None, table) => link(target(true), table),
+            },
         }
-    } else if has("ManyToMany").is_some() || has("ElementCollection").is_some() {
-        PropertyKind::Hole(format!("the collection {}", field.name))
+    } else if let Some(many) = has("ManyToMany") {
+        match text(Some(many), "mappedBy") {
+            Some(mapped_by) => PropertyKind::LinkInverse {
+                entity: target(true),
+                mapped_by,
+            },
+            None => link(target(true), has("JoinTable")),
+        }
+    } else if has("ElementCollection").is_some() {
+        let embedded = types
+            .get(&target(true))
+            .is_some_and(|t| annotation(&t.annotations, "Embeddable").is_some());
+        let table = has("CollectionTable");
+        let keys = table.and_then(|t| value(t, "joinColumns"));
+        let table = text(table, "name").unwrap_or_else(|| format!("{}_{}", decl.name, field.name));
+        let owner = keys.map_or(Some(String::new()), key_name);
+        match owner {
+            Some(owner) if !embedded => PropertyKind::Elements {
+                table: snake_case(&table),
+                owner,
+                column: snake_case(
+                    &text(has("Column"), "name").unwrap_or_else(|| field.name.clone()),
+                ),
+            },
+            _ => PropertyKind::Hole(format!("the collection {}", field.name)),
+        }
     } else if has("Formula").is_some() {
         PropertyKind::Hole(format!("the formula of {}", field.name))
     } else {
@@ -425,6 +727,7 @@ fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
         name: field.name.clone(),
         id: has("Id").or(has("EmbeddedId")).is_some(),
         ty: ty.map_or(String::new(), |t| short(&t.name).to_string()),
+        above: 0,
         kind,
     }
 }
@@ -445,8 +748,14 @@ mod tests {
             PropertyKind::Column(c) => vec![c.clone()],
             PropertyKind::ToOne { column, .. } => vec![column.clone()],
             PropertyKind::Embedded(inner) => columns(inner),
-            PropertyKind::Inverse { .. } => vec![],
+            PropertyKind::Link {
+                table,
+                owner,
+                target,
+                ..
+            } => vec![format!("{table}({owner},{target})")],
             PropertyKind::Hole(why) => vec![format!("<{why}>")],
+            _ => vec![],
         };
         properties.iter().flat_map(column).collect()
     }
@@ -478,7 +787,7 @@ mod tests {
                  @ManyToOne(optional = false) @JoinColumn(name = \"clerk\") Customer soldBy;
                  @OneToMany(mappedBy = \"order\") List<Line> lines;
                  @Transient int total; static int n;
-                 @ManyToMany List<Tag> tags;
+                 @ManyToMany List<Tag> tags; @ManyToMany List<Customer> watchers;
              }",
         );
         let customer = &model.entities["Customer"];
@@ -496,7 +805,8 @@ mod tests {
                 "created_at",
                 "customer_id",
                 "clerk",
-                "<the collection tags>"
+                "<the collection tags>",
+                "orders_customer(order_id,watchers_id)"
             ]
         );
     }

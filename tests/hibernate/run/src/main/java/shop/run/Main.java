@@ -14,15 +14,22 @@ import java.util.logging.LogManager;
 import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
+import shop.BankPayment;
+import shop.CardPayment;
+import shop.ColdParcel;
 import shop.Customer;
+import shop.GiftParcel;
 import shop.KotlinSearch;
 import shop.Order;
 import shop.OrderLine;
 import shop.OrderStatus;
+import shop.Parcel;
+import shop.Payment;
 import shop.Profile;
 import shop.Review;
 import shop.Search;
 import shop.Shapes;
+import shop.Tag;
 
 /** Calls every query with every combination of arguments, and prints the SQL that Hibernate sends. */
 public class Main {
@@ -37,6 +44,13 @@ public class Main {
             .addAnnotatedClass(OrderLine.class)
             .addAnnotatedClass(Profile.class)
             .addAnnotatedClass(Review.class)
+            .addAnnotatedClass(BankPayment.class)
+            .addAnnotatedClass(CardPayment.class)
+            .addAnnotatedClass(ColdParcel.class)
+            .addAnnotatedClass(GiftParcel.class)
+            .addAnnotatedClass(Parcel.class)
+            .addAnnotatedClass(Payment.class)
+            .addAnnotatedClass(Tag.class)
             .setPhysicalNamingStrategy(new CamelCaseToUnderscoresNamingStrategy())
             .setProperty("hibernate.dialect", "org.hibernate.dialect." + database + "Dialect")
             // Hibernate writes for the other database. What H2 thinks of it does not matter.
