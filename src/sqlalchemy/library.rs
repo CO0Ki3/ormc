@@ -826,7 +826,8 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
         let leaves = ["session.add", "db.add", "Session.add"]
             .iter()
             .any(|c| text.contains(c));
-        let ends = ["commit()", "flush(", "__enter__()"];
+        // What it adds after a `flush()` still waits.
+        let ends = ["commit()", "__enter__()"];
         if leaves && !ends.iter().any(|c| text.contains(c)) {
             me.lose(&callee.function.name);
         }

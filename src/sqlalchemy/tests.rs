@@ -447,3 +447,27 @@ fn a_row_that_a_try_finds_can_be_changed_after_it() {
     let update = "UPDATE orders SET status=? WHERE orders.id = ?".to_string();
     assert!(all.contains(&update), "{all:?}");
 }
+
+#[test]
+fn another_function_makes_the_session() {
+    let text = format!(
+        "{MODELS}
+from sqlalchemy.orm import sessionmaker
+Session = None
+def configure(url):
+    global Session
+    Session = sessionmaker(bind=create_engine(url))
+def f():
+    session = Session()
+    session.add(Order(total=1))
+    session.commit()
+"
+    );
+    let ours = ours(&program(&[("shop.py".into(), text)]), Dialect::MySql);
+    assert!(
+        ours["shop.f"]
+            .iter()
+            .any(|sql| sql.starts_with("INSERT INTO orders")),
+        "{ours:?}"
+    );
+}
