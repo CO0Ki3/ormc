@@ -6,6 +6,7 @@ mod hibernate;
 mod jvm;
 mod names;
 mod program;
+mod project;
 mod python;
 mod report;
 mod sqlalchemy;
@@ -94,74 +95,9 @@ fn read(paths: &[String]) -> Result<Program, String> {
         let file = frontend::parse(&path.to_string_lossy(), &text, id);
         program.files.extend(file);
     }
-    program.builds = builds(paths);
-    program.settings = settings(paths);
+    program.builds = project::builds(paths);
+    program.settings = project::settings(paths);
     Ok(program)
-}
-
-const BUILDS: [&str; 5] = [
-    "build.gradle",
-    "build.gradle.kts",
-    "gradle.properties",
-    "pom.xml",
-    "libs.versions.toml",
-];
-
-/// The build files in the folders and, since those may be `src/main`, a bit above them.
-fn builds(paths: &[String]) -> Vec<String> {
-    let mut found = vec![];
-    for path in paths {
-        let Ok(path) = std::fs::canonicalize(path) else {
-            continue;
-        };
-        for above in path.ancestors().skip(1).take(3) {
-            found.extend(BUILDS.map(|name| above.join(name)));
-        }
-        let _ = find(&path, &mut found);
-    }
-    let is_build = |name: &str| BUILDS.contains(&name) || name.ends_with(".gradle.kts");
-    texts(found, is_build)
-}
-
-/// The files that configure the program, without those for tests. They are in a folder
-/// next to the code, so it is looked for above the given folders as well.
-fn settings(paths: &[String]) -> Vec<String> {
-    let mut found = vec![];
-    for path in paths {
-        let Ok(path) = std::fs::canonicalize(path) else {
-            continue;
-        };
-        let above = path.ancestors().skip(1).take(10);
-        let mut folders = above.map(|above| std::fs::read_dir(above.join("resources")));
-        if let Some(Ok(files)) = folders.find(|files| files.is_ok()) {
-            found.extend(files.flatten().map(|f| f.path()));
-        }
-        let mut inside = vec![];
-        let _ = find(&path, &mut inside);
-        let is_test = |p: &PathBuf| {
-            let inner = p.strip_prefix(&path).unwrap_or(p);
-            inner.components().any(|part| part.as_os_str() == "test")
-        };
-        found.extend(inside.into_iter().filter(|p| !is_test(p)));
-    }
-    texts(found, |name| {
-        let ends = [".yml", ".yaml", ".properties"];
-        name.starts_with("application") && ends.iter().any(|end| name.ends_with(end))
-            || name == "persistence.xml"
-            || name == "hibernate.properties"
-    })
-}
-
-/// What is in the files whose name is wanted.
-fn texts(mut files: Vec<PathBuf>, wanted: impl Fn(&str) -> bool) -> Vec<String> {
-    let name = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(&wanted);
-    files.retain(name);
-    files.sort();
-    files.dedup();
-    let texts = files.iter().filter_map(|p| std::fs::read(p).ok());
-    texts
-        .map(|t| String::from_utf8_lossy(&t).into_owned())
-        .collect()
 }
 
 fn find(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {

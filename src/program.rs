@@ -26,8 +26,15 @@ pub struct Program {
     pub files: Vec<File>,
     /// Files that say how the program is built, and which libraries it uses.
     pub builds: Vec<String>,
-    /// Files that configure it, such as `application.yml`.
-    pub settings: Vec<String>,
+    pub settings: Settings,
+}
+
+/// What is known from files such as `application.yml`. They often have passwords in them,
+/// so none of their text is kept.
+#[derive(Debug, Default)]
+pub struct Settings {
+    /// Hibernate loads several of whatever it loads at a time.
+    pub batches: bool,
 }
 
 #[derive(Debug)]

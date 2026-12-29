@@ -234,7 +234,8 @@ rows for 125 queries, and a recording of its own.
   give it, which leaves a hole.
 - **Batches have two forms.** With `@BatchSize` or the setting for all, several keys go
   into one statement, but the last one that is left alone gets the plain form. 18 of 89
-  repositories with a config file turn it on, so config files are read as well.
+  repositories with a config file turn it on, so config files are read as well. They often
+  have passwords in them, so only the answer is kept, and never their text.
 - **An entity graph turns the rest off.** What `@EntityGraph` does not name is loaded later
   even if it is `EAGER`, unless the graph has the type `LOAD`.
 - **`mappedBy` has no batches.** One row after the other is asked for, whatever the setting.

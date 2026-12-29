@@ -547,7 +547,7 @@ impl Model {
         }
         let mut model = Model {
             entities,
-            batches: batches(&program.settings),
+            batches: program.settings.batches,
             index,
         };
         model.inherit();
@@ -989,21 +989,6 @@ fn loading(annotations: &[Annotation], ty: Option<&TypeRef>, file: &File) -> Opt
         holds,
         refers_to: text(has("JoinColumn"), "referencedColumnName").map(|n| snake_case(&n)),
         order,
-    })
-}
-
-/// Whether a setting turns batches on for everything.
-fn batches(settings: &[String]) -> bool {
-    settings.iter().flat_map(|text| text.lines()).any(|line| {
-        let line = line.replace('-', "_");
-        let Some((before, after)) = line.split_once("default_batch_fetch_size") else {
-            return false;
-        };
-        let size = after.trim_start_matches(|c: char| !c.is_ascii_digit() && c != '$');
-        let end = size.find(|c: char| !c.is_ascii_digit());
-        let number = size[..end.unwrap_or(size.len())].parse::<u64>();
-        // `${...}` comes from somewhere else, and nobody writes it to turn this off.
-        !before.contains('#') && !size.is_empty() && number.map_or(true, |n| n > 1)
     })
 }
 
@@ -1470,28 +1455,5 @@ mod tests {
             "kotlin(\"plugin.jpa\")\nimplementation(\"a:jackson-module-kotlin:2.15.2\")";
         assert_eq!(opened(&[elsewhere]), None);
         assert_eq!(opened(&[elsewhere, "kotlinVersion=1.9.25"]), Some(false));
-    }
-
-    #[test]
-    fn a_setting_turns_batches_on() {
-        for (text, is_on) in [
-            ("spring:\n  jpa:\n    default_batch_fetch_size: 100", true),
-            (
-                "spring.jpa.properties.hibernate.default_batch_fetch_size=1",
-                false,
-            ),
-            (
-                "  \"[hibernate.default_batch_fetch_size]\": ${SIZE:100}",
-                true,
-            ),
-            (
-                "<property name=\"hibernate.default_batch_fetch_size\" value=\"50\"/>",
-                true,
-            ),
-            ("# default_batch_fetch_size: 100", false),
-            ("max_fetch_depth: 3", false),
-        ] {
-            assert_eq!(batches(&[text.into()]), is_on, "{text}");
-        }
     }
 }

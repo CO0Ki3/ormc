@@ -100,8 +100,9 @@ Some associations are loaded at once although they are `LAZY`: the side of a `@O
 with `mappedBy`, and any that leads to a final class. The classes of Kotlin are final
 unless a plugin opens them, so ormc looks for that in the build files. It reads
 `default_batch_fetch_size` from `application.yml` and the like, if they are in the given
-folders or in `resources` next to them. If no such file is found, it takes the setting
-for not there. Settings that are made in code, `hibernate.max_fetch_depth` and entities
+folders or in `resources` next to them, and keeps nothing else of these files. It does not
+look above the root of the project. If no such file is found, it takes the setting for not
+there. Settings that are made in code, `hibernate.max_fetch_depth` and entities
 that are enhanced when the project is built are not noticed.
 
 Other statements that Hibernate sends on its own are not covered, and there is no hole for

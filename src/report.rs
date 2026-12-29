@@ -416,7 +416,7 @@ mod tests {
         let mut program = read(&["loads"]);
         program.builds = vec![include_str!("../tests/hibernate/loads/build.gradle.kts").into()];
         if batches {
-            program.settings = vec!["default_batch_fetch_size: 10".into()];
+            program.settings.batches = true;
         }
         let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for sent in find(&program) {
