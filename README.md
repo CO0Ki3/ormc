@@ -50,7 +50,10 @@ Hibernate:
 - [tests/hibernate](tests/hibernate) calls 396 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
-- In 522 public repositories it finds about 26,000 queries and understands 87% of
+- 86 more queries run on tables with rows, since only then Hibernate loads what a query
+  leaves out. ormc predicts what follows 82 of them, for both databases and with batches
+  on or off. It reports the other four as not understood.
+- In 522 public repositories it finds about 26,000 queries and understands 86% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.
 - Understood does not have to mean right. Of 120 such queries drawn at random and
@@ -78,10 +81,32 @@ files, without those in tests. Callers elsewhere are not known. If a build file 
 Spring Data REST, which answers requests with the methods of any repository, the order
 stays unknown.
 
-For Java and Kotlin it assumes the naming strategy of Spring Boot. Statements that
-Hibernate sends on its own are not covered: those of `save` and `findById`, and what loads an association later. A value
+For Java and Kotlin it assumes the naming strategy of Spring Boot. A value
 that is computed in the database is written without the casts that Hibernate puts
 around some parameters.
+
+An association with `FetchType.EAGER` that a query does not fetch is loaded right after
+it, and that is the default of `@ManyToOne` and `@OneToOne`. ormc prints these statements
+below the query, with a count in words since it depends on the rows:
+
+```
+src/main/java/shop/OrderRepository.java:12 OrderRepository.findByStatus
+  select o1_0.id,... from orders o1_0 where o1_0.status=?
+  then for each distinct orders.buyer_id that is not null and not loaded yet
+  select c1_0.id,... from customers c1_0 where c1_0.id=?
+```
+
+Some associations are loaded at once although they are `LAZY`: the side of a `@OneToOne`
+with `mappedBy`, and any that leads to a final class. The classes of Kotlin are final
+unless a plugin opens them, so ormc looks for that in the build files. It reads
+`default_batch_fetch_size` from `application.yml` and the like, if they are in the given
+folders or in `resources` next to them. If no such file is found, it takes the setting
+for not there. Settings that are made in code, `hibernate.max_fetch_depth` and entities
+that are enhanced when the project is built are not noticed.
+
+Other statements that Hibernate sends on its own are not covered, and there is no hole for
+them: those of `save` and `findById`, and an association that is loaded later, when the
+code reads it.
 
 For SQLAlchemy it also reports what a session sends when it stores, changes or deletes
 an object, and what it loads for a relationship or reads again after a commit. A change

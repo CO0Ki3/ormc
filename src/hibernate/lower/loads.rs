@@ -706,7 +706,9 @@ impl<'m> Loader<'m> {
         let source = &self.lowering.levels[0][index];
         let (alias, name) = (source.alias.clone(), source.entity.clone());
         let Some(entity) = self.lowering.entity(&name) else {
-            self.hole(format!("the entity {name}"));
+            if self.holes.is_empty() {
+                self.hole(format!("the entity {name}"));
+            }
             return;
         };
         let mut bags = vec![];

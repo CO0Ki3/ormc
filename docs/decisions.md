@@ -212,6 +212,51 @@ Spring Data REST on the class path, requests reach the repository without any co
 build files are read as well now. In 19 of the repositories they name it, which made 37
 orders open again.
 
+## What is loaded at once
+
+About one in five to-one associations of the 522 repositories is `EAGER`, mostly because
+that is the default. A query does not join it, so Hibernate loads it right after the query.
+What that looks like was not taken from a manual, but asked: `tests/hibernate/loads` has
+rows for 86 queries, and a recording of its own.
+
+- **A load is no query.** It joins what the loaded entity wants at once, and what that
+  wants, until an association comes again or, for MySQL, until two in a row. One list is
+  joined and no second one. What is missing then is loaded next, so the loads of a query
+  are followed until nothing new comes.
+- **How often is said in words.** It depends on the rows: how many keys are different, and
+  which are in the session already. "For each distinct `orders.buyer_id`" is true for all
+  of them, and a number would be a guess.
+- **`LAZY` is not always later.** The side of a one-to-one without the key cannot know
+  whether there is another one, so it asks. For an object of a final class there is no
+  stand-in, so it is loaded as well. In 74 of the 223 repositories with entities in Kotlin
+  nothing opens their classes, so every one of them is final. The plugin for JPA does it
+  only from Kotlin 2.3.20 on, so the version counts. In 14 more the build files do not
+  give it, which leaves a hole.
+- **Batches have two forms.** With `@BatchSize` or the setting for all, several keys go
+  into one statement, but the last one that is left alone gets the plain form. 18 of 89
+  repositories with a config file turn it on, so config files are read as well.
+- **An entity graph turns the rest off.** What `@EntityGraph` does not name is loaded later
+  even if it is `EAGER`, unless the graph has the type `LOAD`.
+- **`mappedBy` has no batches.** One row after the other is asked for, whatever the setting.
+
+In the 522 repositories 2,441 of 27,195 queries got something that follows them, and no
+statement from before changed. For 475 of the 2,441 there is only something because the
+classes of Kotlin are final. 163 queries that were understood have a hole now, most of them
+for a formula, for one kind of inheritance, or because nobody knows whether a class is open.
+Without the tests, 85.9% of the queries are understood, after 86.5%. The new ones were
+silent before.
+
+Twelve of them, drawn at random with at most one per repository, were compared with their
+source, and all were right. One of them has a hole. The one who wrote the code did it, so it
+says less than the check of another reader. The comparison with Hibernate showed mistakes in
+queries that were there before. They are not fixed yet:
+
+- `join fetch` leaves out the column of the key if the association is required, has one too
+  many for a one-to-one with `mappedBy`, and leaves out the order of `@OrderBy`,
+- `@EntityGraph` is ignored next to `@Query`,
+- a `@ManyToOne` in an embedded value has no name for its key unless `@JoinColumn` gives it,
+  and one to an entity with `@MapsId` has a wrong one.
+
 ## SQLAlchemy
 
 SQLAlchemy has its own query values, expression tree and SQL tree, and shares only the

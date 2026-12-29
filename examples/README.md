@@ -6,7 +6,7 @@ Small programs with every step that ormc takes from their code to the SQL. Open 
 | Example | What it shows |
 | --- | --- |
 | [querydsl](querydsl/steps.md) | Java. Two conditions that are only there with a filter, so four statements. |
-| [spring-data](spring-data/steps.md) | Java. A query from the name of a method, and one in JPQL. |
+| [spring-data](spring-data/steps.md) | Java. A query from the name of a method, and one in JPQL. An association that both leave out is loaded right after them. |
 | [kotlin](kotlin/steps.md) | Kotlin. `?.let` and `takeIf` as conditions, a page, and only some columns. |
 | [sqlalchemy](sqlalchemy/steps.md) | Python. A join under a condition, and an `UPDATE` that nobody calls for. |
 

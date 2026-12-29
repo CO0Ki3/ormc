@@ -20,6 +20,10 @@ class Order {
     @ManyToOne(fetch = FetchType.LAZY)
     private Customer customer;
 
+    // Loaded at once, which is the default.
+    @ManyToOne
+    private Courier courier;
+
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 
@@ -33,6 +37,15 @@ class Customer {
     private Long id;
 
     private String email;
+}
+
+@Entity
+class Courier {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String name;
 }
 
 enum OrderStatus {
@@ -69,14 +82,18 @@ file examples/spring-data/Order.java
   6: class Order
     11: field id: Long
     14: field customer: Customer
-    17: field status: OrderStatus
-    19: field placedAt: LocalDateTime
-  22: class Customer
-    26: field id: Long
-    28: field email: String
-  31: enum OrderStatus
-    32: constant PLACED
-    33: constant PAID
+    18: field courier: Courier
+    21: field status: OrderStatus
+    23: field placedAt: LocalDateTime
+  26: class Customer
+    30: field id: Long
+    32: field email: String
+  35: class Courier
+    39: field id: Long
+    41: field name: String
+  44: enum OrderStatus
+    45: constant PLACED
+    46: constant PAID
 file examples/spring-data/OrderRepository.java
   9: interface OrderRepository : JpaRepository<Order, Long>
     10: fn findByStatusAndCustomerEmailContaining(status, email)
@@ -108,6 +125,7 @@ Select(
   Select {
     columns: [
       Column { table: "o1_0", name: "id" }
+      Column { table: "o1_0", name: "courier_id" }
       Column { table: "o1_0", name: "customer_id" }
       Column { table: "o1_0", name: "placed_at" }
       Column { table: "o1_0", name: "status" }
@@ -148,18 +166,26 @@ MySQL:
 
 ```sql
 -- if status != null
-select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status=? and c1_0.email like ? escape '\\';
+select o1_0.id,o1_0.courier_id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status=? and c1_0.email like ? escape '\\';
+-- then for each distinct orders.courier_id that is not null and not loaded yet
+select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?;
 -- if status == null
-select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status is null and c1_0.email like ? escape '\\';
+select o1_0.id,o1_0.courier_id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status is null and c1_0.email like ? escape '\\';
+-- then for each distinct orders.courier_id that is not null and not loaded yet
+select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?;
 ```
 
 PostgreSQL:
 
 ```sql
 -- if status != null
-select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status=? and c1_0.email like ? escape '\';
+select o1_0.id,o1_0.courier_id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status=? and c1_0.email like ? escape '\';
+-- then for each distinct orders.courier_id that is not null and not loaded yet
+select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?;
 -- if status == null
-select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status is null and c1_0.email like ? escape '\';
+select o1_0.id,o1_0.courier_id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status is null and c1_0.email like ? escape '\';
+-- then for each distinct orders.courier_id that is not null and not loaded yet
+select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?;
 ```
 
 ## `OrderRepository.placed`, line 13
@@ -186,6 +212,7 @@ Select(
   Select {
     columns: [
       Column { table: "o1_0", name: "id" }
+      Column { table: "o1_0", name: "courier_id" }
       Column { table: "c1_0", name: "id" }
       Column { table: "c1_0", name: "email" }
       Column { table: "o1_0", name: "placed_at" }
@@ -217,5 +244,7 @@ Select(
 MySQL and PostgreSQL:
 
 ```sql
-select o1_0.id,c1_0.id,c1_0.email,o1_0.placed_at,o1_0.status from orders o1_0 join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.placed_at is not null;
+select o1_0.id,o1_0.courier_id,c1_0.id,c1_0.email,o1_0.placed_at,o1_0.status from orders o1_0 join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.placed_at is not null;
+-- then for each distinct orders.courier_id that is not null and not loaded yet
+select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?;
 ```
