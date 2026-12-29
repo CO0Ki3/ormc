@@ -1874,15 +1874,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             _ if L::assign(self, target, &value, scope) => {}
             ExprKind::Member { object, name, .. } => {
                 let object = self.eval(object, scope);
-                if let Value::Object(object) = self.settle(object) {
-                    L::assigned(self, &object, name, &value);
-                    let old = object.fields.borrow().get(name).cloned();
-                    let new = match old {
-                        Some(old) => choice(self.path.clone(), value, old),
-                        None => value,
-                    };
-                    object.fields.borrow_mut().insert(name.clone(), new);
-                }
+                // `cart` can be one that was found or a new one.
+                self.each(object, &mut |me, object| {
+                    if let Value::Object(object) = object {
+                        L::assigned(me, &object, name, &value);
+                        let old = object.fields.borrow().get(name).cloned();
+                        let new = match old {
+                            Some(old) => choice(me.path.clone(), value.clone(), old),
+                            None => value.clone(),
+                        };
+                        object.fields.borrow_mut().insert(name.clone(), new);
+                    }
+                    Value::Unit
+                });
             }
             ExprKind::Index { object, index } => {
                 let object = self.eval(object, scope);

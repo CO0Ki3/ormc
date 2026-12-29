@@ -66,6 +66,11 @@ UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
 SELECT count(tags.id) AS count_1 FROM tags
+-- flushes.change_one_of_two
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+-- flushes.change_one_of_two a
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
 -- flushes.change_or_query
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 SELECT count(tags.id) AS count_1 FROM tags
@@ -192,6 +197,15 @@ UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
 -- flushes.explicit_flush a b
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
+-- flushes.find_or_make
+-- flushes.find_or_make b
+INSERT INTO tags (label) VALUES (?)
+-- flushes.find_or_make a
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags WHERE tags.id = ?
+UPDATE tags SET label=? WHERE tags.id = ?
+-- flushes.find_or_make a b
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags WHERE tags.id = ?
+UPDATE tags SET label=? WHERE tags.id = ?
 -- flushes.flush_one
 INSERT INTO tags (label) VALUES (?)
 INSERT INTO tags (label) VALUES (?)
@@ -339,6 +353,44 @@ SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status
 -- flushes.read_after_rollback a
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+-- flushes.read_in_each_branch
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+-- flushes.read_in_each_branch b
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+-- flushes.read_in_each_branch a
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+-- flushes.read_in_each_branch a b
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+-- flushes.read_in_one_branch
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+-- flushes.read_in_one_branch b
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT customers.id AS customers_id, customers.full_name AS customers_full_name, customers.email AS customers_email, customers.active AS customers_active, customers.created_at AS customers_created_at, customers.updated_at AS customers_updated_at FROM customers WHERE customers.id = ?
+UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
+-- flushes.read_in_one_branch a
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT customers.id AS customers_id, customers.full_name AS customers_full_name, customers.email AS customers_email, customers.active AS customers_active, customers.created_at AS customers_created_at, customers.updated_at AS customers_updated_at FROM customers WHERE customers.id = ?
+UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
+-- flushes.read_in_one_branch a b
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT customers.id AS customers_id, customers.full_name AS customers_full_name, customers.email AS customers_email, customers.active AS customers_active, customers.created_at AS customers_created_at, customers.updated_at AS customers_updated_at FROM customers WHERE customers.id = ?
+UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
+-- flushes.read_of_one_of_two
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+-- flushes.read_of_one_of_two b
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+-- flushes.read_of_one_of_two a
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+-- flushes.read_of_one_of_two a b
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
 -- flushes.read_twice_after_commit
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?

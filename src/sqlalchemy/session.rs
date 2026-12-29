@@ -850,6 +850,9 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                 let path = std::mem::replace(&mut self.path, again);
                 self.send(Box::new(lazy), span);
                 self.path = path;
+            } else if let Some(read) = self.library.read.get(&text).cloned() {
+                // It was read, but only in another branch.
+                self.load_relation(object, entity, name, &text, read.negate(), span);
             }
             return Some(known);
         }
@@ -859,22 +862,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         let Some(target) = relation.target else {
             return Some(symbol(text));
         };
-        let may = self.may_load(&object.text, &relation.name);
-        if self.path.clone().and(may.clone()).possible() && span != Span::NOWHERE {
-            let question = asks(&format!("{text} is not loaded yet")).and(may);
-            let path = self.path.clone();
-            self.path = path.clone().and(question.clone());
-            self.autoflush(span);
-            self.path = path;
-            let lazy = Lazy {
-                model: model.clone(),
-                entity,
-                relation: name.into(),
-                span,
-            };
-            self.send_if(question, Box::new(lazy), span);
-            self.library.stored.insert(text.clone(), vec![]);
-        }
+        self.load_relation(object, entity, name, &text, Guard::ALWAYS, span);
         let value = match relation.many {
             true => Value::Part(Part::Rows(Rows {
                 entity: Some(target),
@@ -896,6 +884,37 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         drop(fields);
 
         Some(value)
+    }
+
+    /// Reading a relationship asks the database, unless the object has it already.
+    fn load_relation(
+        &mut self,
+        object: &Object<'p, Part>,
+        entity: usize,
+        name: &str,
+        text: &str,
+        when: Guard,
+        span: Span,
+    ) {
+        let may = self.may_load(&object.text, name).and(when);
+        if span == Span::NOWHERE || !self.path.clone().and(may.clone()).possible() {
+            return;
+        }
+        let question = asks(&format!("{text} is not loaded yet")).and(may);
+        let path = self.path.clone();
+        self.path = path.clone().and(question.clone());
+        self.autoflush(span);
+        self.path = path.clone();
+        let lazy = Lazy {
+            model: self.library.model.clone(),
+            entity,
+            relation: name.into(),
+            span,
+        };
+        self.send_if(question, Box::new(lazy), span);
+        self.library.stored.insert(text.into(), vec![]);
+        let read = self.library.read.entry(text.into()).or_insert(Guard::NEVER);
+        *read = read.clone().or(path);
     }
 
     /// Whether the session of a function comes from a generator that commits at the end,

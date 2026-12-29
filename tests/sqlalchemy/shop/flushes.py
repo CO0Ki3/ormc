@@ -452,3 +452,47 @@ def parent_after_commit(session: Session, a: bool):
     if a:
         session.commit()
     return before, line.order.note
+
+
+def change_one_of_two(session: Session, a: bool):
+    order = session.get(Order, 1) if a else None
+    if order is None:
+        order = Order(status="new", total=1)
+        session.add(order)
+    order.note = "x"
+    session.commit()
+
+
+def find_or_make(session: Session, a: bool, b: bool):
+    tag = session.get(Tag, 1) if a else Tag()
+    tag.label = "x"
+    if b:
+        session.add(tag)
+    session.commit()
+
+
+def read_in_each_branch(session: Session, a: bool, b: bool):
+    order = session.get_one(Order, 1)
+    if a:
+        count = len(order.lines)
+    else:
+        count = len(list(order.lines))
+    if b:
+        count += len(order.lines)
+    return count
+
+
+def read_in_one_branch(session: Session, a: bool, b: bool):
+    order = session.get_one(Order, 1)
+    if a:
+        order.note = order.customer.email + "!"
+    if b:
+        order.note = order.customer.email + "!"
+    session.commit()
+
+
+def read_of_one_of_two(session: Session, a: bool, b: bool):
+    order = session.get_one(Order, 1) if a else session.get_one(Order, 2)
+    if b:
+        return len(order.lines)
+    return [line.sku for line in order.lines]

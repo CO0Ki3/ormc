@@ -31,6 +31,8 @@ pub struct SqlAlchemy<'p> {
     names: HashMap<String, usize>,
     /// Objects from the database, and the relationships that came with them.
     pub stored: BTreeMap<String, Vec<String>>,
+    /// When the code has read a relationship, so that the object has it from then on.
+    pub read: BTreeMap<String, Guard>,
     /// The object whose constructor runs.
     pub building: Option<String>,
     /// What the session has not written yet.
@@ -97,6 +99,7 @@ impl<'p> SqlAlchemy<'p> {
             hops: 0,
             names: HashMap::new(),
             stored: BTreeMap::new(),
+            read: BTreeMap::new(),
             building: None,
             work: Work::default(),
             autoflush: true,
@@ -390,6 +393,7 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
         self.python.reset();
         self.names.clear();
         self.stored.clear();
+        self.read.clear();
         self.building = None;
         self.work = Work::default();
     }
@@ -816,6 +820,10 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
 
     fn assigned(me: &mut Me<'p>, object: &Object<'p, Part>, name: &str, value: &V<'p>) {
         if let Some(entity) = me.library.model.of_type(object.ty) {
+            let path = me.path.clone();
+            if let Some(read) = me.library.read.get_mut(&format!("{}.{name}", object.text)) {
+                *read = read.clone().or(path);
+            }
             me.change(object, entity, name, value);
         }
     }
