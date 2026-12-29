@@ -35,7 +35,7 @@ pub struct QueryDsl<'p> {
     pub rows: HashMap<String, String>,
     /// The names of the repositories, and the functions that run in a transaction.
     pub repositories: HashSet<String>,
-    pub transactional: HashSet<*const Function>,
+    pub transactional: HashMap<*const Function, bool>,
     /// The functions with calls of them, and the files that have queries, or inherit some.
     callers: HashSet<*const Function>,
     queries_in: HashSet<*const File>,
@@ -471,9 +471,10 @@ impl<'p> QueryDsl<'p> {
                 classes.entry(key.clone()).or_insert(ty.id);
             }
         }
+        let transactional = super::calls::transactional(&names);
         QueryDsl {
             named: super::mapping::named_queries(&names),
-            callers: super::calls::callers(&names, &repositories, &|id| {
+            callers: super::calls::callers(&names, &model, &transactional, &repositories, &|id| {
                 let ty = names.types[id];
                 let mut lineage = names.lineage(ty).into_iter();
                 lineage.any(|t| {
@@ -488,7 +489,7 @@ impl<'p> QueryDsl<'p> {
             only_calls: false,
             called: String::new(),
             repositories,
-            transactional: super::calls::transactional(&names),
+            transactional,
             kept: vec![],
             rows: HashMap::new(),
             tracked: vec![],
@@ -910,7 +911,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
 
     fn finish(me: &mut Interpreter<'p, Self>, callee: Option<Callee<'p>>, _value: V<'p>) {
         if let Some(callee) = callee {
-            me.tell_changes(callee.function.span);
+            me.tell_changes(callee.function);
         }
     }
 

@@ -336,4 +336,16 @@ public class FlowService {
         Ticket ticket = tickets.findById(id).orElseThrow();
         ticket.setPlace(new Place());
     }
+
+    @Transactional(readOnly = true)
+    public void f48ChangeReadOnly(Long id) {
+        Customer c = load(id);
+        c.setName("new");
+    }
+
+    @Transactional
+    public void f49ChangeFoundByEmail(String email) {
+        Customer c = customers.findByEmail(email).orElseThrow();
+        c.setName("new");
+    }
 }

@@ -194,3 +194,8 @@ select t1_0.id,t1_0.name,t1_0.place_row,t1_0.seat from ticket t1_0 where t1_0.id
 -- FlowService.f47EmptyPlace [filled]
 select t1_0.id,t1_0.name,t1_0.place_row,t1_0.seat from ticket t1_0 where t1_0.id=?
 update ticket set name=?,place_row=?,seat=? where id=?
+-- FlowService.f48ChangeReadOnly [there]
+select c1_0.id,c1_0.created_at,c1_0.email,c1_0.name,c1_0.updated_at from customer c1_0 where c1_0.id=?
+-- FlowService.f49ChangeFoundByEmail [there]
+select c1_0.id,c1_0.created_at,c1_0.email,c1_0.name,c1_0.updated_at from customer c1_0 where c1_0.email=?
+update customer set email=?,name=?,updated_at=? where id=?

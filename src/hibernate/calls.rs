@@ -14,8 +14,10 @@ use crate::eval::{
     Interpreter, MADE, Object, Sent, Statements, Value, choice, lower_first, symbol,
 };
 use crate::guard::{Atom, Guard, Test};
-use crate::names::{Names, last};
-use crate::program::{ExprKind, File, Function, Literal, Node, Span, StmtKind, TypeKind};
+use crate::names::{Names, Type, last};
+use crate::program::{
+    Annotation, Expr, ExprKind, File, Function, Literal, Node, Span, StmtKind, TypeKind,
+};
 use crate::report::{Dialect, Load, Statement};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -330,17 +332,24 @@ impl Statements for ThenRemoved {
     }
 }
 
-/// Functions that run in a transaction, by their address.
-pub fn transactional(names: &Names) -> HashSet<*const Function> {
-    let is_it =
-        |list: &[crate::program::Annotation]| list.iter().any(|a| last(&a.name) == "Transactional");
-    let mut out = HashSet::new();
+/// Functions that run in a transaction, by their address, and whether it only reads. What an
+/// object gets in such a one is never written.
+pub fn transactional(names: &Names) -> HashMap<*const Function, bool> {
+    let of = |list: &[Annotation]| {
+        let one = list.iter().find(|a| last(&a.name) == "Transactional")?;
+        let is_yes = |e: &Expr| matches!(e.kind, ExprKind::Literal(Literal::Bool(true)));
+        let mut args = one.args.iter();
+        Some(args.any(|a| a.name.as_deref() == Some("readOnly") && is_yes(&a.value)))
+    };
+    let mut out = HashMap::new();
     for ty in &names.types {
         let mut lineage = names.lineage(*ty).into_iter();
-        let all = lineage.any(|t| is_it(&t.decl.annotations));
+        let all = lineage.find_map(|t| of(&t.decl.annotations));
         for function in &ty.decl.functions {
-            if all && !function.is_private || is_it(&function.annotations) {
-                out.insert(function as *const Function);
+            // What a function says itself counts first.
+            let all = all.filter(|_| !function.is_private);
+            if let Some(only_reads) = of(&function.annotations).or(all) {
+                out.insert(function as *const Function, only_reads);
             }
         }
     }
@@ -384,6 +393,8 @@ pub fn uses_repository(file: &File, repositories: &HashSet<String>) -> bool {
 /// one of its own type that does.
 pub fn callers(
     names: &Names,
+    model: &Model,
+    transactional: &HashMap<*const Function, bool>,
     repositories: &HashSet<String>,
     is_of_interest: &dyn Fn(usize) -> bool,
 ) -> HashSet<*const Function> {
@@ -490,7 +501,113 @@ pub fn callers(
             found.insert(*function as *const Function);
         }
     }
+    found.extend(changing(
+        names,
+        model,
+        transactional,
+        repositories,
+        &mut looks,
+    ));
     found
+}
+
+/// Functions that load an object and change it in a transaction, by their address. That is
+/// written without any call. The object can come from a method that a repository declares, or
+/// from a function of somebody else.
+fn changing<'p>(
+    names: &Names<'p>,
+    model: &Model,
+    transactional: &HashMap<*const Function, bool>,
+    repositories: &HashSet<String>,
+    looks: &mut HashMap<*const Function, Rc<Look<'p>>>,
+) -> Vec<*const Function> {
+    let is_entity = |ty: &Type| {
+        let is = |a: &Annotation| matches!(last(&a.name), "Embeddable" | "MappedSuperclass");
+        ty.decl.annotations.iter().any(is) || model.find(ty.file, &ty.decl.name).is_some()
+    };
+    let mut look = |f: &'p Function| {
+        let look = looks.entry(f as *const Function);
+        look.or_insert_with(|| Rc::new(Look::at(f))).clone()
+    };
+    // What the methods of entities change, with those that call one that does.
+    let own = names.types.iter().filter(|ty| is_entity(ty));
+    let own = own.flat_map(|ty| &ty.decl.functions);
+    let own: Vec<_> = own.map(|f| (&*f.name, look(f))).collect();
+    let changes_list = |name: &&str| {
+        let all = [
+            "add",
+            "addAll",
+            "remove",
+            "removeIf",
+            "clear",
+            "put",
+            "removeAll",
+        ];
+        all.contains(name)
+    };
+    let mut changers: HashSet<&str> = HashSet::new();
+    loop {
+        let before = changers.len();
+        for (name, look) in &own {
+            let is_one = look.assigns
+                || look.of_others.iter().any(changes_list)
+                || look
+                    .called
+                    .iter()
+                    .any(|n| n != name && changers.contains(n));
+            if is_one {
+                changers.insert(name);
+            }
+        }
+        if changers.len() == before {
+            break;
+        }
+    }
+    let is_setter = |name: &str| {
+        let rest = name.strip_prefix("set");
+        rest.is_some_and(|rest| rest.starts_with(char::is_uppercase))
+    };
+    // What gives rows: methods of repositories, and functions that call one of them.
+    let is_repository = |ty: &&Type| repositories.contains(&ty.decl.name);
+    let declared = names.types.iter().filter(is_repository);
+    let mut loaders: HashSet<&str> = declared
+        .flat_map(|ty| ty.decl.functions.iter().map(|f| &*f.name))
+        .collect();
+    loaders.extend([
+        "findById",
+        "findByIdOrNull",
+        "findAll",
+        "findAllById",
+        "getReferenceById",
+    ]);
+    let with_body = |f: &&'p Function| f.body.is_some();
+    let functions = names.types.iter().filter(|ty| !is_entity(ty));
+    let functions: Vec<_> = functions
+        .flat_map(|ty| ty.decl.functions.iter().filter(with_body))
+        .map(|f| (f, look(f)))
+        .collect();
+    let through: Vec<&str> = functions
+        .iter()
+        .filter(|(f, look)| {
+            f.returns.is_some() && look.of_others.iter().any(|n| loaders.contains(n))
+        })
+        .map(|(f, _)| &*f.name)
+        .collect();
+    loaders.extend(through);
+    let is_one = |(f, look): &&(&Function, Rc<Look>)| {
+        transactional.get(&(*f as *const Function)) == Some(&false)
+            && look
+                .called
+                .iter()
+                .any(|n| *n != f.name && loaders.contains(n))
+            && (look.assigns
+                || look
+                    .of_others
+                    .iter()
+                    .any(|n| changers.contains(n) || is_setter(n)))
+    };
+    let all = functions.iter().filter(is_one);
+    all.map(|(f, _)| *f as *const Function).collect()
 }
 
 /// The names in a function.
@@ -501,6 +618,8 @@ struct Look<'p> {
     /// `save` in `carts.save(cart)` and in `carts::save`.
     of_others: HashSet<&'p str>,
     called: HashSet<&'p str>,
+    /// It gives a field another value.
+    assigns: bool,
 }
 
 impl<'p> Look<'p> {
@@ -516,6 +635,7 @@ impl<'p> Look<'p> {
             let e = match node {
                 Node::Expr(e) => e,
                 Node::Stmt(s) => {
+                    look.assigns |= matches!(s.kind, StmtKind::Assign { .. });
                     if let StmtKind::Let { name, ty, .. } = &s.kind {
                         look.names.insert(name);
                         look.names.extend(ty.iter().map(|ty| last(&ty.name)));
@@ -666,7 +786,11 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     /// Whether all of this happens in one transaction, so that the session stays the same.
     fn is_one_session(&self) -> bool {
         let outer = self.running().first().copied();
-        outer.is_some_and(|f| self.library.transactional.contains(&(f as *const Function)))
+        outer.is_some_and(|f| {
+            self.library
+                .transactional
+                .contains_key(&(f as *const Function))
+        })
     }
 
     fn state_of(&self, object: &Object<'p, Part>, state: &str) -> Guard {
@@ -886,9 +1010,17 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     }
 
     /// Says what the end of the transaction writes, since no call does.
-    pub fn tell_changes(&mut self, span: Span) {
+    pub fn tell_changes(&mut self, function: &Function) {
         let model = self.library.model.clone();
-        for one in std::mem::take(&mut self.library.tracked) {
+        let tracked = std::mem::take(&mut self.library.tracked);
+        let only_reads = self
+            .library
+            .transactional
+            .get(&(function as *const Function));
+        if only_reads == Some(&true) {
+            return;
+        }
+        for one in tracked {
             let Some(entity) = self.entity_of_object(&one.object) else {
                 continue;
             };
@@ -934,7 +1066,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                  end of the transaction"
             );
             let path = std::mem::replace(&mut self.path, when);
-            self.send(Box::new(Note { text }), span);
+            self.send(Box::new(Note { text }), function.span);
             self.path = path;
         }
     }

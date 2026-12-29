@@ -180,5 +180,7 @@ public class Main {
         flow("f46FillPlace", "filled", (s, id) -> s.f46FillPlace(2L));
         flow("f47EmptyPlace", "there", (s, id) -> s.f47EmptyPlace(id));
         flow("f47EmptyPlace", "filled", (s, id) -> s.f47EmptyPlace(2L));
+        flow("f48ChangeReadOnly", "there", (s, id) -> s.f48ChangeReadOnly(id));
+        flow("f49ChangeFoundByEmail", "there", (s, id) -> s.f49ChangeFoundByEmail("e@x"));
     }
 }

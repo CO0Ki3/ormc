@@ -584,6 +584,14 @@ fn compare_flows(dialect: Dialect, hibernate: &str) {
                     let _ = writeln!(wrong, "{function} [{state}] not printed: {line}");
                 }
             }
+            // A note says that something is written, so something has to be.
+            let is_note = |one: &&Sent| one.query.call() == Some(crate::hibernate::NOTE);
+            let is_sure = own
+                .iter()
+                .any(|one| is_note(one) && one.guard == Guard::ALWAYS);
+            if is_sure && !fails && block.lines.iter().all(|l| l.starts_with("select")) {
+                let _ = writeln!(wrong, "{function} [{state}] a note, but nothing is written");
+            }
             for (when, sql) in printed(&own, false, dialect) {
                 // What the session has already is not loaded by its id.
                 let is_there = sql.starts_with("note: ")
@@ -1023,4 +1031,50 @@ fn an_object_that_is_made_under_a_condition_has_no_other_case() {
         of("note").contains("  if a != null && !a.isEmpty()\n"),
         "{text}"
     );
+}
+
+#[test]
+fn a_change_has_a_note_however_the_object_was_found() {
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; String name;
+            void setName(String name) { this.name = name; } String getName() { return name; }
+            void rename(String name) { setName(name); } }
+        interface Carts extends JpaRepository<Cart, Long> { Optional<Cart> findByName(String name);
+            @Query(\"select c from Cart c where c.name = ?1\") List<Cart> named(String name); }
+        @Service class Finder { Carts carts; Cart load(String n) { return carts.findByName(n).orElseThrow(); } }";
+    for (annotation, code, is_there) in [
+        (
+            "",
+            "carts.findByName(n).orElseThrow().setName(\"b\");",
+            true,
+        ),
+        ("", "carts.findByName(n).orElseThrow().rename(\"b\");", true),
+        (
+            "",
+            "for (Cart cart : carts.named(n)) { cart.name = \"b\"; }",
+            true,
+        ),
+        ("", "Cart cart = finder.load(n); cart.setName(\"b\");", true),
+        ("", "Cart cart = own(n); cart.setName(\"b\");", true),
+        ("", "carts.findByName(n).orElseThrow().getName();", false),
+        (
+            "@Transactional(readOnly = true)",
+            "carts.findByName(n).orElseThrow().setName(\"b\");",
+            false,
+        ),
+        (
+            "@Transactional(readOnly = false)",
+            "carts.findByName(n).orElseThrow().setName(\"b\");",
+            true,
+        ),
+    ] {
+        let shop = format!(
+            "package shop; @Transactional class Shop {{ Carts carts; Finder finder;
+                 private Cart own(String n) {{ return carts.findByName(n).orElseThrow(); }}
+                 {annotation} void a(String n) {{ {code} }} }}"
+        );
+        let text = report(&[("Cart.java", model), ("Shop.java", &shop)]);
+        let note = "Shop.a\n  note: it changes name of cart";
+        assert_eq!(text.contains(note), is_there, "{annotation} {code} {text}");
+    }
 }
