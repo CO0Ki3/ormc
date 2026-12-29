@@ -1,0 +1,271 @@
+use crate::frontend::parse;
+use crate::program::{File, FileId, Program};
+use crate::report::{Dialect, find, variants};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+
+type Statements = BTreeMap<String, BTreeSet<String>>;
+
+/// What SQLAlchemy sent for the functions in `tests/sqlalchemy`.
+fn recorded(text: &str) -> Statements {
+    let mut all = Statements::new();
+    let mut name = String::new();
+    for line in text.lines() {
+        match line.strip_prefix("-- ") {
+            Some(title) => name = title.into(),
+            None => {
+                all.entry(name.clone()).or_default().insert(plain(line));
+            }
+        }
+    }
+    all
+}
+
+/// With one parameter for all values of a list or a row, and one row for several, since
+/// the source does not say how many there are.
+fn plain(sql: &str) -> String {
+    let mut sql = sql.to_string();
+    while sql.contains("(?, ?") {
+        sql = sql.replace("(?, ?", "(?");
+    }
+    while sql.contains("VALUES (?), (?)") {
+        sql = sql.replace("VALUES (?), (?)", "VALUES (?)");
+    }
+    sql
+}
+
+fn program(files: &[(String, String)]) -> Program {
+    let files = files.iter().enumerate();
+    let files = files.filter_map(|(i, (path, text))| parse(path, text, FileId(i as u32)));
+    Program {
+        files: files.collect(),
+    }
+}
+
+fn shop() -> Program {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sqlalchemy/shop");
+    let mut files = vec![];
+    crate::find(folder.as_ref(), &mut files).unwrap();
+    files.sort();
+    // Each line of the snippets is a function of its own.
+    let lines = include_str!("../../tests/sqlalchemy/snippets.txt").lines();
+    let lines = lines.enumerate();
+    let lines = lines.filter(|(_, line)| !line.starts_with('#'));
+    let lines = lines.map(|(i, line)| format!("def snippet_{}(session):\n    {line}\n", i + 1));
+    let snippets = [
+        "import sqlalchemy as sa",
+        "from sqlalchemy import *",
+        "from sqlalchemy.orm import *",
+        "from .models import *",
+    ];
+    let snippets = snippets.join("\n") + "\n" + &lines.collect::<String>();
+    let snippets = ("shop/snippets.py".to_string(), snippets);
+    let files = files.iter().map(|path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let text = std::fs::read_to_string(path).unwrap();
+        (format!("shop/{name}"), text)
+    });
+    program(&files.chain([snippets]).collect::<Vec<_>>())
+}
+
+fn ours(program: &Program, dialect: Dialect) -> Statements {
+    let mut all = Statements::new();
+    for sent in find(program) {
+        // A statement can be sent by code in another file than the function.
+        let has = |f: &File| f.functions.iter().any(|f| f.name == sent.function);
+        let own = &program.files[sent.span.file.0 as usize];
+        let file = std::iter::once(own).chain(&program.files).find(|f| has(f));
+        let module = file.map_or("", |f| crate::names::last(&f.package));
+        // The recording names functions by their module, and methods by their class.
+        let name = match sent.function.contains('.') || module == "snippets" {
+            true => sent.function.clone(),
+            false => format!("{module}.{}", sent.function),
+        };
+        let found = all.entry(name).or_default();
+        for variant in variants(&[&sent], dialect).0 {
+            found.insert(plain(&variant.statement.sql));
+        }
+    }
+    all
+}
+
+fn compare(dialect: Dialect, text: &str, unsupported: &[&str]) {
+    let theirs = recorded(text);
+    let all = ours(&shop(), dialect);
+    let mut ours = all.clone();
+    let (mut wrong, mut count) = (String::new(), 0);
+    let mut called = vec![];
+    // The snippets behind the only line with a comment are not understood.
+    let snippets = include_str!("../../tests/sqlalchemy/snippets.txt");
+    let known = snippets.lines().take_while(|l| !l.starts_with('#')).count();
+    for (name, theirs) in &theirs {
+        let ours = ours.remove(name).unwrap_or_default();
+        let number = name.strip_prefix("snippet_").and_then(|n| n.parse().ok());
+        if unsupported.contains(&&**name) || number.is_some_and(|n: usize| n > known) {
+            // It says so, and what it says without a hole is right.
+            let holes = ours.iter().filter(|sql| sql.contains("/* unknown: "));
+            assert!(holes.count() > 0, "{name} has no hole");
+            let whole = ours.iter().filter(|sql| !sql.contains("/* unknown: "));
+            let wrong: Vec<_> = whole.filter(|sql| !theirs.contains(*sql)).collect();
+            assert!(wrong.is_empty(), "{name}: {wrong:?}");
+            continue;
+        }
+        if let Some((_, other)) = ELSEWHERE.iter().find(|(from, _)| from == name) {
+            assert!(ours.is_empty(), "{name}: {ours:?}");
+            assert_eq!(all.get(*other), Some(theirs), "{name}");
+            called.push(*other);
+            continue;
+        }
+        if ours != *theirs {
+            count += 1;
+            let _ = writeln!(wrong, "{name}");
+            for sql in ours.difference(theirs) {
+                let _ = writeln!(wrong, "  ormc       {sql}");
+            }
+            for sql in theirs.difference(&ours) {
+                let _ = writeln!(wrong, "  sqlalchemy {sql}");
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{count} of {} differ\n{wrong}",
+        theirs.len()
+    );
+    // What nobody called in the recording has to need something from its caller.
+    ours.retain(|name, _| !called.contains(&&**name));
+    for (name, statements) in ours {
+        let known = statements.iter().any(|sql| sql.contains("/* unknown: "));
+        assert!(known, "{name} was never sent: {statements:?}");
+    }
+}
+
+/// Functions that only call another public one, for which ormc reports the statements.
+const ELSEWHERE: [(&str, &str); 1] = [("web.by_title", "WishList.find")];
+
+/// What ormc does not follow: as many conditions as a list has elements, objects that are
+/// stored or deleted together with others, and a second query around the first one.
+const UNSUPPORTED: [&str; 8] = [
+    "changes.add_with_children",
+    "changes.merge",
+    "changes.remove_cascade",
+    "changes.remove_with_table",
+    "selects.any_word",
+    "selects.eager_subquery",
+    "selects.order_by_text",
+    "selects.words",
+];
+
+#[test]
+fn same_as_sqlalchemy_for_mysql() {
+    let sql = include_str!("../../tests/sqlalchemy/expected.mysql.sql");
+    compare(Dialect::MySql, sql, &UNSUPPORTED);
+}
+
+#[test]
+fn same_as_sqlalchemy_for_postgresql() {
+    let sql = include_str!("../../tests/sqlalchemy/expected.postgresql.sql");
+    // Several objects at once are one statement here, which casts every value.
+    let mut snippets = include_str!("../../tests/sqlalchemy/snippets.txt").lines();
+    let bulk = snippets.position(|l| l.contains("bulk_insert_mappings"));
+    let bulk = format!("snippet_{}", bulk.unwrap() + 1);
+    let unsupported = [&UNSUPPORTED[..], &["changes.add_all", &bulk]].concat();
+    compare(Dialect::PostgreSql, sql, &unsupported);
+}
+
+#[test]
+fn members_of_a_class_that_are_there_twice_or_not_always() {
+    let model = "
+from sqlalchemy import Column, Integer
+from sqlalchemy.orm import declarative_base
+Base = declarative_base()
+class Product(Base):
+    __tablename__ = 'products'
+    id = Column(Integer, primary_key=True)
+    stock = Column(Integer)
+    price = Column(Integer)
+    stock = Column('in_stock', Integer)
+class Order(Base):
+    __tablename__ = 'orders'
+    id = Column(Integer, primary_key=True)
+    if SHIPS:
+        weight = Column(Integer)
+def products(session):
+    return session.query(Product).all()
+def orders(session):
+    return session.query(Order).all()
+";
+    let program = program(&[("shop.py".into(), model.into())]);
+    let ours = ours(&program, Dialect::MySql);
+    // The last value, in the first place.
+    let sql = "SELECT products.id AS products_id, products.in_stock AS products_in_stock, \
+               products.price AS products_price FROM products";
+    assert!(ours["shop.products"].contains(sql), "{ours:?}");
+    let hole = "/* unknown: the property weight of Order */";
+    assert!(
+        ours["shop.orders"].iter().all(|sql| sql.contains(hole)),
+        "{ours:?}"
+    );
+}
+
+/// Models that every small test here has.
+const MODELS: &str = "
+from sqlalchemy import Column, Integer, String, func, or_, select
+from sqlalchemy.ext.automap import automap_base
+from sqlalchemy.orm import declarative_base
+Base = declarative_base()
+class Order(Base):
+    __tablename__ = 'orders'
+    id = Column(Integer, primary_key=True)
+    total = Column(Integer)
+    status = Column(String)
+Found = automap_base()
+Found.prepare(engine, reflect=True)
+Payment = Found.classes.payments
+";
+
+/// All statements of `def f(session, a, b)` with this body.
+fn sent(body: &str) -> Vec<String> {
+    let text = format!("{MODELS}def f(session, a, b):\n{body}\n");
+    let program = program(&[("shop.py".into(), text)]);
+    let ours = ours(&program, Dialect::MySql);
+    ours["shop.f"].iter().cloned().collect()
+}
+
+#[test]
+fn python_decides_about_and_before_the_database() {
+    // What SQLAlchemy 2.0.59 sends for these, or that it raises an error.
+    let cases = [
+        ("Order.id == a and Order.total == b", "orders.id = ?"),
+        ("Order.id == a or Order.total == b", "orders.total = ?"),
+        ("Order.id != a and Order.total == b", "orders.total = ?"),
+        ("Order.id != a or Order.total == b", "orders.id != ?"),
+        ("not Order.id == a", "true = 1"),
+    ];
+    for (condition, sql) in cases {
+        let ours = sent(&format!(
+            "    session.execute(select(Order.id).where({condition}))"
+        ));
+        assert_eq!(ours, [format!("SELECT orders.id FROM orders WHERE {sql}")]);
+    }
+    for condition in [
+        "Order.id > a and Order.total == b",
+        "Order.id == None and Order.total == b",
+    ] {
+        let ours = sent(&format!(
+            "    session.execute(select(Order.id).where({condition}))"
+        ));
+        let hole = "/* unknown: the truth of a condition */";
+        assert!(ours.iter().all(|sql| sql.contains(hole)), "{ours:?}");
+    }
+}
+
+#[test]
+fn a_model_that_nobody_wrote_is_no_value() {
+    let ours = sent("    session.query(func.min(Payment.sum)).filter(Payment.day >= a).all()");
+    let holes = |sql: &String| sql.matches("/* unknown: what ").count() == 2;
+    assert!(ours.iter().all(holes), "{ours:?}");
+    // A question of the code is one of the code.
+    let ours = sent("    session.query(Order.id).filter(or_(a == 'all', Order.status == a)).all()");
+    assert!(ours.iter().all(|sql| !sql.contains("unknown")), "{ours:?}");
+}

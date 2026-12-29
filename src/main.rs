@@ -6,7 +6,9 @@ mod hibernate;
 mod jvm;
 mod names;
 mod program;
+mod python;
 mod report;
+mod sqlalchemy;
 
 use program::{FileId, Program};
 use report::Dialect;
@@ -16,9 +18,10 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: ormc [--database mysql|postgresql] PATH...
        ormc ir PATH...
 
-Prints the SQL that the QueryDSL queries in the given Java and Kotlin files and
-folders send. The entities have to be among them. `ormc ir` prints what ormc
-reads from the files.";
+Prints the SQL that the queries in the given files and folders send: those of
+QueryDSL, Spring Data and JPA in Java and Kotlin, and those of SQLAlchemy in
+Python. The entities have to be among the files. `ormc ir` prints what ormc
+reads from them.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

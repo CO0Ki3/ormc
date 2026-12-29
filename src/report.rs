@@ -23,7 +23,9 @@ pub struct Statement {
 
 /// All queries of the ORMs that are known.
 pub fn find(program: &Program) -> Vec<Sent> {
-    crate::hibernate::find(program)
+    let mut sent = crate::hibernate::find(program);
+    sent.extend(crate::sqlalchemy::find(program));
+    sent
 }
 
 /// More conditions than this give too many statements to list.
