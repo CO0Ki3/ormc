@@ -237,4 +237,4 @@ fn asks(text: &str) -> Guard {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

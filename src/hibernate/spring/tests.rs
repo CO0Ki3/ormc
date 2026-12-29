@@ -368,7 +368,7 @@ fn a_delete_by_name_does_more_than_select() {
         let id = FileId(program.files.len() as u32);
         program.files.push(parse(path, text, id).unwrap());
     }
-    let report = crate::report::report(&program, Dialect::MySql);
+    let report = crate::report::report(&program, &find(&program), Dialect::MySql);
     let rest =
         "\n  then for each row\n  /* unknown: the deletes of the row and of what belongs to it */";
     assert_eq!(report.matches(rest).count(), 2, "{report}");

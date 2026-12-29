@@ -1,7 +1,7 @@
 //! Prints the statements of every query, with the conditions that lead to them.
 
 use crate::eval::Sent;
-use crate::guard::{Atom, Guard, Test, answers, clash, describe};
+use crate::guard::{Atom, Guard, Test, add_new, answers, clash, describe, in_order};
 use crate::program::{Program, Span};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -29,6 +29,20 @@ pub struct Load {
     pub statement: Statement,
 }
 
+impl Dialect {
+    pub fn named(name: &str) -> Option<Dialect> {
+        let all = [Dialect::MySql, Dialect::PostgreSql];
+        all.into_iter().find(|dialect| dialect.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Dialect::MySql => "mysql",
+            Dialect::PostgreSql => "postgresql",
+        }
+    }
+}
+
 /// All queries of the ORMs that are known.
 pub fn find(program: &Program) -> Vec<Sent> {
     let mut sent = crate::hibernate::find(program);
@@ -47,34 +61,82 @@ const TRY: usize = 8;
 pub struct Variant {
     /// When this statement is sent. Empty if there is only one.
     pub when: String,
+    /// The same as a condition.
+    pub guard: Guard,
     pub statement: Statement,
     /// What follows it, in this order.
     pub then: Vec<Load>,
     pub notes: Vec<String>,
 }
 
-/// The statements that a place in the code can send, and how many conditions they depend
-/// on. A place that is reached in several ways has a query for each.
-pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
+/// What the statements of a place depend on.
+pub struct Asked {
+    /// In the order in which the code asks, or in that of the file.
+    pub atoms: Vec<Atom>,
+    /// There were too many of them to try all cases.
+    pub is_partial: bool,
+}
+
+pub fn is_many(atoms: &[Atom]) -> bool {
+    atoms.len() > TRY
+}
+
+/// The queries by place and function, in the order in which they were found.
+pub fn places(sent: &[Sent]) -> Vec<Vec<&Sent>> {
+    let mut places: Vec<Vec<&Sent>> = vec![];
+    let mut known = HashMap::new();
+    for one in sent {
+        let index = *known
+            .entry((one.span, &one.function))
+            .or_insert(places.len());
+        if index == places.len() {
+            places.push(vec![]);
+        }
+        places[index].push(one);
+    }
+    places
+}
+
+/// The statements that a place in the code can send, and what they depend on. A place that
+/// is reached in several ways has a query for each.
+pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let mut found: Vec<(Guard, Statement)> = vec![];
     let mut then: HashMap<String, Vec<Load>> = HashMap::new();
     let mut notes: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut all = BTreeSet::new();
-    let mut listed = true;
+    // As far as a file says it.
+    let mut order: Vec<Atom> = vec![];
+    let mut is_partial = false;
     for one in sent {
         let mut atoms = BTreeSet::new();
         one.query.atoms(&mut atoms);
         one.guard.atoms(&mut atoms);
+        let mut see = |yes: &BTreeSet<Atom>, when: Guard| {
+            let statement = one.query.write(yes, dialect);
+            then.entry(statement.sql.clone())
+                .or_insert_with(|| one.query.loads(yes, dialect));
+            // The same statement can be a page or not.
+            let own = notes.entry(statement.sql.clone()).or_default();
+            own.extend(one.query.notes(yes, dialect));
+            match found.iter_mut().find(|(_, s)| s.sql == statement.sql) {
+                Some((guard, _)) => *guard = guard.clone().or(when),
+                None => found.push((when, statement)),
+            }
+        };
+        if let Some(text) = one.query.text() {
+            add_new(&mut order, text.order().iter().cloned());
+            is_partial |= text.is_partial();
+            if text.is_whole() && (atoms.len() > KNOT || one.guard.possible()) {
+                // All answers give the same.
+                see(&BTreeSet::new(), one.guard.clone());
+                all.extend(atoms);
+                continue;
+            }
+        }
         let mut add = |yes: BTreeSet<Atom>| {
             if !one.guard.holds(&yes) || !one.query.exists(&yes, dialect) {
                 return;
             }
-            let statement = one.query.write(&yes, dialect);
-            then.entry(statement.sql.clone())
-                .or_insert_with(|| one.query.loads(&yes, dialect));
-            // The same statement can be a page or not.
-            let own = notes.entry(statement.sql.clone()).or_default();
-            own.extend(one.query.notes(&yes, dialect));
             let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
                 let guard = Guard::from(atom.clone());
                 all.and(if yes.contains(atom) {
@@ -83,15 +145,12 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
                     guard.negate()
                 })
             });
-            match found.iter_mut().find(|(_, s)| s.sql == statement.sql) {
-                Some((guard, _)) => *guard = guard.clone().or(when),
-                None => found.push((when, statement)),
-            }
+            see(&yes, when);
         };
         if atoms.len() <= TRY {
             answers(&atoms).for_each(&mut add);
         } else {
-            listed = false;
+            is_partial = true;
             // As little as possible is asked for, or as much.
             for much in [false, true] {
                 add(extreme(&one.guard, &atoms, much));
@@ -101,18 +160,27 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
     }
     let always = |sent: &&Sent| sent.guard == Guard::ALWAYS;
     let single = found.len() == 1 && sent.iter().any(always);
-    let variants = found.into_iter().map(|(guard, statement)| Variant {
-        when: match (single, listed) {
-            (true, _) => String::new(),
-            _ if guard == Guard::ALWAYS => String::new(),
-            (_, true) => simple(&guard, &all),
-            (_, false) => guard.to_string(),
-        },
-        then: then.remove(&statement.sql).unwrap_or_default(),
-        notes: notes.remove(&statement.sql).into_iter().flatten().collect(),
-        statement,
+    add_new(&mut order, in_order(&all));
+    let variants = found.into_iter().map(|(guard, statement)| {
+        let (when, guard) = match single || guard == Guard::ALWAYS {
+            true => (String::new(), Guard::ALWAYS),
+            false if is_many(&order) => (guard.text(&order), guard),
+            false => {
+                let ways = simple(&guard, &all);
+                (describe(&ways), Guard::any(&ways))
+            }
+        };
+        Variant {
+            when,
+            guard,
+            then: then.remove(&statement.sql).unwrap_or_default(),
+            notes: notes.remove(&statement.sql).into_iter().flatten().collect(),
+            statement,
+        }
     });
-    (variants.collect(), all.len())
+    let variants = variants.collect();
+    let atoms = order;
+    (variants, Asked { atoms, is_partial })
 }
 
 /// Answers that do not contradict each other or the condition of the query. What is null
@@ -186,10 +254,7 @@ fn quick(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> Option<BTreeSet<A
 }
 
 /// As few conditions as tell the ways to a statement from all other ways.
-fn simple(guard: &Guard, atoms: &BTreeSet<Atom>) -> String {
-    if atoms.len() > TRY {
-        return guard.to_string();
-    }
+fn simple(guard: &Guard, atoms: &BTreeSet<Atom>) -> Vec<Vec<(Atom, bool)>> {
     let (ways, others): (Vec<_>, Vec<_>) = answers(atoms).partition(|yes| guard.holds(yes));
     let fits = |conditions: &[(&Atom, bool)], yes: &BTreeSet<Atom>| {
         conditions
@@ -219,32 +284,21 @@ fn simple(guard: &Guard, atoms: &BTreeSet<Atom>) -> String {
     }
     let owned =
         |way: Vec<(&Atom, bool)>| way.into_iter().map(|(a, yes)| (a.clone(), yes)).collect();
-    describe(&out.into_iter().map(owned).collect::<Vec<_>>())
+    out.into_iter().map(owned).collect()
 }
 
-pub fn report(program: &Program, dialect: Dialect) -> String {
-    let sent = find(program);
+/// What `ormc` prints. The program says which files there are.
+pub fn report(program: &Program, sent: &[Sent], dialect: Dialect) -> String {
     let mut out = String::new();
     let (mut queries, mut partly) = (0, 0);
     let place = |span: Span| match program.files.get(span.file.0 as usize) {
         Some(file) => format!("{}:{}", file.path, span.line),
         None => "?".into(),
     };
-    // By place and function, in the order in which they were found.
-    let mut places: Vec<Vec<&Sent>> = vec![];
-    let mut known = HashMap::new();
-    for one in &sent {
-        let index = *known
-            .entry((one.span, &one.function))
-            .or_insert(places.len());
-        if index == places.len() {
-            places.push(vec![]);
-        }
-        places[index].push(one);
-    }
-    for all in &places {
+    for all in &places(sent) {
         let one = all[0];
-        let (variants, conditions) = variants(all, dialect);
+        let (variants, asked) = variants(all, dialect);
+        let conditions = asked.atoms.len();
         queries += 1;
         let statements = variants.iter().flat_map(|v| {
             let loads = v.then.iter().map(|load| &load.statement);
@@ -278,7 +332,7 @@ pub fn report(program: &Program, dialect: Dialect) -> String {
         for note in notes {
             let _ = writeln!(out, "  note: {note}");
         }
-        if shown < variants.len() || conditions > TRY {
+        if shown < variants.len() || conditions > TRY || asked.is_partial {
             let _ = writeln!(out, "  and more, depending on {conditions} conditions");
         }
         let mut told = HashSet::new();
@@ -631,7 +685,7 @@ mod tests {
             assert_eq!(file.errors, [], "{path}");
             program.files.push(file);
         }
-        report(&program, Dialect::MySql)
+        report(&program, &find(&program), Dialect::MySql)
     }
 
     const SHOP: &str = "package shop; import jakarta.persistence.*;

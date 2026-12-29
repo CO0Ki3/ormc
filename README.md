@@ -176,6 +176,10 @@ source ─ frontend ─▶ program IR ─ ORM interpreter ─▶ query IR ─ re
 [examples](examples) shows every step for a few small programs, and `ormc steps PATH`
 does it for your own code.
 
+`ormc --emit sql PATH -o shop.oir` writes the statements with their conditions as a file
+that can be read back, and `ormc shop.oir` goes on from there. A tool for an ORM that ormc
+does not know can write such a file as well. [docs/oir.md](docs/oir.md) describes it.
+
 A new language needs a frontend, a new ORM an implementation of `Library` in
 `src/eval.rs`, a new database a renderer. Two rules hold throughout:
 

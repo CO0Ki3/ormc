@@ -37,7 +37,7 @@ pub struct Settings {
     pub batches: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct File {
     pub path: String,
     pub package: String,

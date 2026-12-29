@@ -200,7 +200,14 @@ mod tests {
             let program = crate::read(std::slice::from_ref(&path)).unwrap();
             assert!(program.settings.batches, "{path}");
             assert!(!format!("{program:?}").contains(secret), "{path}");
-            for command in [&[][..], &["ir"], &["steps"], &["--database", "postgresql"]] {
+            let commands = [
+                &[][..],
+                &["ir"],
+                &["steps"],
+                &["--database", "postgresql"],
+                &["--emit", "sql"],
+            ];
+            for command in commands {
                 let mut args: Vec<String> = command.iter().map(|a| a.to_string()).collect();
                 args.push(path.clone());
                 let (Ok(text) | Err(text)) = crate::run(args);

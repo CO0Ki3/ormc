@@ -44,6 +44,11 @@ pub trait Statements {
         String::new()
     }
 
+    /// The statement as a file has it, if it is from one.
+    fn text(&self) -> Option<&crate::oir::sql::Text> {
+        None
+    }
+
     /// The statement if exactly these questions are answered with yes.
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement;
 

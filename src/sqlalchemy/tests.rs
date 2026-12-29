@@ -45,7 +45,7 @@ fn program(files: &[(String, String)]) -> Program {
     }
 }
 
-fn shop() -> Program {
+pub fn shop() -> Program {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sqlalchemy/shop");
     let mut files = vec![];
     crate::find(folder.as_ref(), &mut files).unwrap();
