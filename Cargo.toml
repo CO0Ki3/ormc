@@ -1,0 +1,11 @@
+[package]
+name = "ormc"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Reads ORM code and prints the SQL it sends, without running it"
+
+[dependencies]
+tree-sitter = "0.27.3"
+tree-sitter-java = "0.23.5"
+tree-sitter-kotlin-ng = "1.1.0"

@@ -1,0 +1,78 @@
+# Decisions
+
+Made in December 2026, before the first line of the compiler.
+
+## What real queries look like
+
+The first 300 code search results on GitHub for `JPAQueryFactory` in Java and in
+Kotlin gave 522 public repositories. A script with regular expressions found
+9,094 methods that build and run a query, 8,671 of them outside tests.
+
+From those, 120 were drawn at random, 60 per language and at most one per
+repository, and read one by one together with every helper they call. 119 were
+QueryDSL queries.
+
+| To know the whole query, one has to read | methods |
+| --- | --- |
+| only the method | 78 (66%) |
+| also its class | 31 (26%) |
+| also another file | 9 (8%) |
+| also a library | 1 |
+
+- 42 of 119 (35%) change shape with a condition. The most seen was 11
+  independent conditions, which is 2,048 different statements.
+- 7 build the query in a loop.
+- 11 have a part that no static reader can know, mostly the sort order of a request.
+
+The reading was done by language models. A second, stronger one read 24 of the
+120 again. It agreed on how far one has to read in all 24 cases and on the number
+of conditions in 21. The sample is small and leans towards student and hobby
+projects, so the numbers say what to build first, not how often ormc is right.
+
+## Source files, not class files
+
+Class files have real advantages. Every call names its exact target, and Kotlin's
+`?.let`, `takeIf` and `apply` are inlined into plain branches. They also need a
+build, and they say nothing about Go, Python or JavaScript.
+
+Whether source is enough was measured:
+
+- In 118 of the 119 queries, names, imports and field types were judged enough to
+  find every callee. The exception is a base repository with a generic entity.
+- tree-sitter parsed 2,980 files with 9,094 query methods. An error touched one
+  method. The two Kotlin grammars did equally well, so ormc uses the more common
+  one, `tree-sitter-kotlin-ng`.
+- The Kotlin functions to know are few. `?:` is in 18% of the Kotlin methods,
+  `map` in 13%, `let` in 8%, `when` in 3%, and every other one in 4% or less.
+
+Class files may return as an extra source for entities that live in a dependency.
+
+## Two small IRs of our own
+
+About forty existing representations were compared with what ormc needs. None fits.
+
+**Program IR.** Joern's code property graph, Jimple, WALA and Kotlin's IR need a
+JVM. LLVM IR has lost the method chains by the time it exists, and MLIR would
+still leave every operation to be designed, on top of a large native dependency.
+The closest is the IL of Semgrep, in OCaml. What ormc takes from them:
+
+- structured `if` and loops instead of jumps, so that a condition stays next to
+  what it controls (Semgrep IL, MLIR regions)
+- closures as values (Infer Textual)
+- a node for what is not understood, with a reason (Semgrep, Joern)
+- a source position on every node (MLIR)
+
+**Query IR.** Calcite, Substrait, DataFusion, sqlparser, SeaQuery and others
+describe one finished query. None can say "this condition is only there if `name`
+is set", "this part is unknown because ..." or "this came from line 21". What ormc
+takes from them:
+
+- two levels, entities and associations first, tables and joins after (Hibernate)
+- the shape of SQL clauses instead of relational algebra, so that the output
+  resembles what the ORM writes
+- a guard on every fragment, over named conditions that fragments share. Variants
+  are expanded only for output, and combinations that contradict each other never
+  appear (conditional tables from database theory)
+
+Hibernate is the reference for what the SQL has to mean. It runs on the examples of
+this repository in CI, never on the code ormc reads.
