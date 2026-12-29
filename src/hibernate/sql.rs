@@ -41,6 +41,8 @@ pub struct Select {
     pub limit: Option<Expr>,
     pub offset: Option<Expr>,
     pub lock: Option<Lock>,
+    /// Lists that are fetched, so that Hibernate takes all rows and cuts the page itself.
+    pub pages_in_memory: Vec<String>,
     /// What is not understood and has no place of its own.
     pub holes: Vec<Expr>,
 }

@@ -47,6 +47,7 @@ pub struct Variant {
     pub statement: Statement,
     /// What follows it, in this order.
     pub then: Vec<Load>,
+    pub notes: Vec<String>,
 }
 
 /// The statements that a place in the code can send, and how many conditions they depend
@@ -54,6 +55,7 @@ pub struct Variant {
 pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
     let mut found: Vec<(Guard, Statement)> = vec![];
     let mut then: HashMap<String, Vec<Load>> = HashMap::new();
+    let mut notes: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut all = BTreeSet::new();
     let mut listed = true;
     for one in sent {
@@ -67,6 +69,9 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
             let statement = one.query.write(&yes, dialect);
             then.entry(statement.sql.clone())
                 .or_insert_with(|| one.query.loads(&yes, dialect));
+            // The same statement can be a page or not.
+            let own = notes.entry(statement.sql.clone()).or_default();
+            own.extend(one.query.notes(&yes, dialect));
             let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
                 let guard = Guard::from(atom.clone());
                 all.and(if yes.contains(atom) {
@@ -101,6 +106,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
             (_, false) => guard.to_string(),
         },
         then: then.remove(&statement.sql).unwrap_or_default(),
+        notes: notes.remove(&statement.sql).into_iter().flatten().collect(),
         statement,
     });
     (variants.collect(), all.len())
@@ -223,6 +229,10 @@ pub fn report(program: &Program, dialect: Dialect) -> String {
                 let _ = writeln!(out, "  {}", load.statement.sql);
             }
             before = &variant.then;
+        }
+        let notes: BTreeSet<_> = variants.iter().flat_map(|v| &v.notes).collect();
+        for note in notes {
+            let _ = writeln!(out, "  note: {note}");
         }
         if shown < variants.len() || conditions > TRY {
             let _ = writeln!(out, "  and more, depending on {conditions} conditions");
@@ -420,6 +430,9 @@ mod tests {
         }
         let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for sent in find(&program) {
+            if sent.function.contains("Kind") {
+                continue;
+            }
             for variant in variants(&[&sent], dialect).0 {
                 let all = ours.entry(sent.function.clone()).or_default();
                 let loads = variant.then.into_iter().map(|load| load.statement);
@@ -468,5 +481,53 @@ mod tests {
         compare_loads(Dialect::PostgreSql, one, false);
         let several = include_str!("../tests/hibernate/expected.batches.postgresql.sql");
         compare_loads(Dialect::PostgreSql, several, true);
+    }
+
+    /// Every kind of association in every clause.
+    fn compare_kinds(dialect: Dialect, hibernate: &str) {
+        let program = read(&["loads"]);
+        let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for sent in find(&program) {
+            if !sent.function.contains("Kind") {
+                continue;
+            }
+            for variant in variants(&[&sent], dialect).0 {
+                let sql = plain(&variant.statement.sql);
+                // The runner asks for no order.
+                if !sql.contains("/* unknown: the order that") {
+                    ours.entry(sent.function.clone()).or_default().insert(sql);
+                }
+            }
+        }
+        let theirs = expected(hibernate);
+        assert!(theirs.len() > 500);
+        let (mut wrong, mut count) = (String::new(), 0);
+        for (name, theirs) in &theirs {
+            let ours = ours.remove(name).unwrap_or_default();
+            if ours == *theirs {
+                continue;
+            }
+            count += 1;
+            let _ = writeln!(wrong, "{name}");
+            ours.difference(theirs)
+                .for_each(|s| wrong += &format!("  ormc      {s}\n"));
+            theirs
+                .difference(&ours)
+                .for_each(|s| wrong += &format!("  hibernate {s}\n"));
+        }
+        assert!(wrong.is_empty(), "{count} differ\n{wrong}");
+        assert!(ours.is_empty(), "never sent: {ours:?}");
+    }
+
+    #[test]
+    fn same_for_every_kind_as_hibernate_for_mysql() {
+        let sql = include_str!("../tests/hibernate/expected.kinds.mysql.sql");
+        compare_kinds(Dialect::MySql, sql);
+    }
+
+    #[test]
+    fn same_for_every_kind_as_hibernate_for_postgresql() {
+        let sql = include_str!("../tests/hibernate/expected.kinds.postgresql.sql");
+        compare_kinds(Dialect::PostgreSql, sql);
     }
 }

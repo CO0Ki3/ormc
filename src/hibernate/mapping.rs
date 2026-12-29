@@ -125,6 +125,10 @@ pub struct Loading {
     pub is_one: bool,
     /// The mapping says that there always is one.
     pub required: bool,
+    /// Whether the annotation itself does not say so, which is all that Spring looks at.
+    pub optional: bool,
+    /// Both entities have the same id, and there is no column for the association.
+    pub same_key: bool,
     /// `@NotFound`: the key may lead to nothing.
     pub not_found: bool,
     pub holds: Holds,
@@ -132,6 +136,8 @@ pub struct Loading {
     pub refers_to: Option<String>,
     /// The text of `@OrderBy`.
     pub order: Option<String>,
+    /// A condition in SQL for what a collection has, or why it is not known.
+    pub restriction: Option<Result<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -735,8 +741,8 @@ impl Model {
     fn name_foreign_keys(&mut self, mut shares: Vec<(String, String, String)>) {
         loop {
             let ids = self.known_ids(&shares);
-            for entity in self.entities.values_mut() {
-                name_keys(&mut entity.properties, &ids);
+            for (name, entity) in &mut self.entities {
+                name_keys(&mut entity.properties, ids.get(name), &ids);
             }
             let before = shares.len();
             shares.retain(|(entity, property, part)| {
@@ -768,10 +774,15 @@ impl Model {
 }
 
 /// Gives the keys without a name one, those in embedded values as well.
-fn name_keys(properties: &mut [Property], ids: &BTreeMap<String, String>) {
+fn name_keys(properties: &mut [Property], own_id: Option<&String>, ids: &BTreeMap<String, String>) {
     for property in properties {
         match &mut property.kind {
-            PropertyKind::Embedded(inner) => name_keys(inner, ids),
+            PropertyKind::Embedded(inner) => name_keys(inner, own_id, ids),
+            PropertyKind::ToOne { column, .. }
+                if property.loading.as_ref().is_some_and(|l| l.same_key) =>
+            {
+                column.clone_from(own_id.unwrap_or(&String::new()));
+            }
             PropertyKind::ToOne { entity, column } if column.is_empty() => {
                 if let Some(id) = ids.get(entity) {
                     *column = format!("{}_{id}", snake_case(&property.name));
@@ -979,12 +990,21 @@ fn loading(annotations: &[Annotation], ty: Option<&TypeRef>, file: &File) -> Opt
         // No property has such a name.
         read.unwrap_or_else(|| "?".into())
     });
+    let restriction = [("SQLRestriction", "value"), ("Where", "clause")];
+    let restriction = restriction.iter().find_map(|(name, argument)| {
+        let found = has(name)?;
+        let why = || format!("@{name} on a collection");
+        Some(text(Some(found), argument).ok_or_else(why))
+    });
     Some(Loading {
+        restriction,
         fetch,
         style,
         batch: batch(annotations),
         is_one,
         required,
+        optional: !is("ManyToOne", "optional", false) && !is("OneToOne", "optional", false),
+        same_key: has("PrimaryKeyJoinColumn").is_some(),
         not_found,
         holds,
         refers_to: text(has("JoinColumn"), "referencedColumnName").map(|n| snake_case(&n)),

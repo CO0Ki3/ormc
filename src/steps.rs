@@ -93,6 +93,9 @@ fn sql(one: &Sent, dialect: Dialect) -> String {
             let _ = writeln!(code, "-- then {}", load.when);
             let _ = writeln!(code, "{};", load.statement.sql);
         }
+        for note in &variant.notes {
+            let _ = writeln!(code, "-- note: {note}");
+        }
         let loads = variant.then.iter().map(|l| &l.statement);
         for (why, _) in std::iter::once(&variant.statement)
             .chain(loads)

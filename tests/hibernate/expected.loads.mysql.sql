@@ -1,11 +1,11 @@
 -- Queries.adSpaces
-select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) left join maker m1_0 on m1_0.id=o1_0.maker_id where a1_0.id=?
+select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name,o1_0.text from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) left join maker m1_0 on m1_0.id=o1_0.maker_id where a1_0.id=?
 select as1_0.id,as1_0.ad_id from ad_space as1_0 where as1_0.id<=?
 -- Queries.ads
 select a1_0.id,a1_0.offer_id from ad a1_0 where a1_0.id<=?
-select o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name from offer o1_0 left join maker m1_0 on m1_0.id=o1_0.maker_id where o1_0.id=? and (o1_0.hidden = 0)
+select o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name,o1_0.text from offer o1_0 left join maker m1_0 on m1_0.id=o1_0.maker_id where o1_0.id=? and (o1_0.hidden = 0)
 -- Queries.adsFetched
-select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) where a1_0.id<=?
+select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) where a1_0.id<=?
 select m1_0.id,m1_0.name from maker m1_0 where m1_0.id=?
 -- Queries.albums
 select a1_0.id from album a1_0 where a1_0.id<=?
@@ -173,7 +173,7 @@ select e1_0.id,e1_0.complaint_id from escalation e1_0 where e1_0.id<=?
 select r1_0.id,r1_0.name from region r1_0 where r1_0.id=?
 -- Queries.fairs
 select f1_0.id from fair f1_0 where f1_0.id<=?
-select o1_0.fair_id,o1_1.id,o1_1.hidden,o1_1.leaflet_id,m1_0.id,m1_0.name from fair_offer o1_0 join offer o1_1 on o1_1.id=o1_0.offers_id left join maker m1_0 on m1_0.id=o1_1.maker_id where o1_0.fair_id=? and ( o1_1.hidden = 0)
+select o1_0.fair_id,o1_1.id,o1_1.hidden,o1_1.leaflet_id,m1_0.id,m1_0.name,o1_1.text from fair_offer o1_0 join offer o1_1 on o1_1.id=o1_0.offers_id left join maker m1_0 on m1_0.id=o1_1.maker_id where o1_0.fair_id=? and ( o1_1.hidden = 0)
 -- Queries.fetched
 select b1_0.id,c1_0.id,c2_0.id,c2_0.name,c2_0.region_id,c1_0.name,b1_0.name from buyer b1_0 left join city c1_0 on c1_0.id=b1_0.city_id left join country c2_0 on c2_0.id=c1_0.country_id where b1_0.id=?
 select c1_0.id,c2_0.id,c2_0.name,r1_0.id,r1_0.name,c1_0.name from city c1_0 left join country c2_0 on c2_0.id=c1_0.country_id left join region r1_0 on r1_0.id=c2_0.region_id where c1_0.id=?
@@ -210,7 +210,7 @@ select c1_0.pin_badge_region_id,c1_0.colors from pin_colors c1_0 where c1_0.pin_
 select l1_0.id,p1_0.lanyard_id,p1_1.badge_region_id from lanyard l1_0 join lanyard_pin p1_0 on l1_0.id=p1_0.lanyard_id join pin p1_1 on p1_1.badge_region_id=p1_0.pins_badge_region_id where l1_0.id<=?
 -- Queries.leaflets
 select l1_0.id from leaflet l1_0 where l1_0.id<=?
-select o1_0.leaflet_id,o1_0.id,o1_0.hidden,m1_0.id,m1_0.name from offer o1_0 left join maker m1_0 on m1_0.id=o1_0.maker_id where o1_0.leaflet_id=? and (o1_0.hidden = 0)
+select o1_0.leaflet_id,o1_0.id,o1_0.hidden,m1_0.id,m1_0.name,o1_0.text from offer o1_0 left join maker m1_0 on m1_0.id=o1_0.maker_id where o1_0.leaflet_id=? and (o1_0.hidden = 0)
 -- Queries.lockers
 select l1_0.id,l1_0.member_id,l1_0.number from locker l1_0 where l1_0.id<=?
 -- Queries.members
@@ -221,7 +221,7 @@ select m1_0.id,m1_0.name from member m1_0 where m1_0.id<=?
 select m1_0.id,c1_0.id,c1_0.number,l1_0.id,l1_0.number,m1_0.name from member m1_0 left join card c1_0 on m1_0.id=c1_0.member_id left join locker l1_0 on m1_0.id=l1_0.member_id where m1_0.id<=?
 -- Queries.offers
 select m1_0.id,m1_0.name from maker m1_0 where m1_0.id=?
-select o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id from offer o1_0 where (o1_0.hidden = 0) and o1_0.id<=?
+select o1_0.id,o1_0.hidden,o1_0.leaflet_id,o1_0.maker_id,o1_0.text from offer o1_0 where (o1_0.hidden = 0) and o1_0.id<=?
 -- Queries.onlyValues
 select p1_0.buyer_id from purchase p1_0 where p1_0.id<=?
 -- Queries.pagesFetched

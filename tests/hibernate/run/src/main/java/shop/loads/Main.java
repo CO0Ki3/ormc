@@ -39,30 +39,13 @@ public class Main {
         Sign.class, Offer.class, Leaflet.class, Ad.class, AdSpace.class, Voucher.class, Flyer.class,
         Sticker.class, Stamp.class, Coupon.class, CouponUse.class, Coded.class, Scan.class,
         ScanCheck.class, Seat.class, Booking.class, Album.class, Photo.class, Playlist.class,
-        Fair.class,
+        Fair.class, Safe.class, SafeKey.class, SafeUse.class, Invoice.class, Letter.class,
+        InvoiceUse.class, Board.class, Notice.class, BoardUse.class,
     };
-    private static final List<String> SENT = new ArrayList<>();
+    static final List<String> SENT = new ArrayList<>();
 
     public static void main(String[] args) throws Exception {
-        LogManager.getLogManager().reset();
-        String database = args[0];
-        Configuration configuration = new Configuration();
-        for (Class<?> entity : ENTITIES) {
-            configuration.addAnnotatedClass(entity);
-        }
-        configuration
-            .setPhysicalNamingStrategy(new CamelCaseToUnderscoresNamingStrategy())
-            .setProperty("hibernate.dialect", "org.hibernate.dialect." + database + "Dialect")
-            .setProperty("hibernate.connection.url", "jdbc:h2:mem:t;MODE=" + database)
-            .setProperty("hibernate.hbm2ddl.auto", "create");
-        if (args.length > 1) {
-            configuration.setProperty("hibernate.default_batch_fetch_size", args[1]);
-        }
-        configuration.setStatementInspector((StatementInspector) sql -> {
-            SENT.add(sql);
-            return sql;
-        });
-        try (var factory = configuration.buildSessionFactory()) {
+        try (var factory = factory(args[0], args.length > 1 ? args[1] : null)) {
             try (var manager = factory.createEntityManager()) {
                 manager.getTransaction().begin();
                 // Each has a row for everything it refers to, and shares it with no other.
@@ -78,6 +61,28 @@ public class Main {
                 calls(factory, type, manager -> new JpaRepositoryFactory(manager).getRepository(type));
             }
         }
+    }
+
+    /** For a database without rows. */
+    static EntityManagerFactory factory(String database, String batch) {
+        LogManager.getLogManager().reset();
+        Configuration configuration = new Configuration();
+        for (Class<?> entity : ENTITIES) {
+            configuration.addAnnotatedClass(entity);
+        }
+        configuration
+            .setPhysicalNamingStrategy(new CamelCaseToUnderscoresNamingStrategy())
+            .setProperty("hibernate.dialect", "org.hibernate.dialect." + database + "Dialect")
+            .setProperty("hibernate.connection.url", "jdbc:h2:mem:t;MODE=" + database)
+            .setProperty("hibernate.hbm2ddl.auto", "create");
+        if (batch != null) {
+            configuration.setProperty("hibernate.default_batch_fetch_size", batch);
+        }
+        configuration.setStatementInspector((StatementInspector) sql -> {
+            SENT.add(sql);
+            return sql;
+        });
+        return configuration.buildSessionFactory();
     }
 
     private static void calls(EntityManagerFactory factory, Class<?> type, Function<EntityManager, Object> make)

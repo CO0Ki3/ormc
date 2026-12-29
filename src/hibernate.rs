@@ -47,6 +47,15 @@ fn words(dialect: Dialect) -> &'static dyn sql::Dialect {
     }
 }
 
+fn notes(query: &sql::Query) -> Vec<String> {
+    let sql::Query::Select(select) = query else {
+        return vec![];
+    };
+    let lists = select.pages_in_memory.join(" and ");
+    let note = format!("a page takes all rows into memory, since {lists} is fetched with them");
+    (!lists.is_empty()).then_some(note).into_iter().collect()
+}
+
 fn print_loads(loads: Vec<lower::Load>, dialect: Dialect) -> Vec<Load> {
     let loads = loads.into_iter().map(|load| Load {
         when: load.when,

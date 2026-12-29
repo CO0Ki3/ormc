@@ -165,6 +165,7 @@ class Sign {
 class Offer {
     @Id Long id;
     boolean hidden;
+    String text;
     @ManyToOne Maker maker;
     @ManyToOne(fetch = FetchType.LAZY) Leaflet leaflet;
 }

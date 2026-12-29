@@ -93,7 +93,7 @@ pub fn after_query(query: &Query, model: &Model, dialect: &dyn sql::Dialect) -> 
     let only = |c: &Clause| matches!(c.kind, ClauseKind::Graph { only: true, .. });
     let only_fetched = query.clauses.iter().any(only);
     let mut open = vec![];
-    let mut roots = std::mem::take(&mut lowering.selected);
+    let mut roots = lowering.selected.clone();
     roots.sort();
     roots.dedup();
     for root in roots {
@@ -327,6 +327,29 @@ fn table_of<'e>(entity: &'e Entity, property: &Property) -> &'e str {
 }
 
 impl<'m> Lowering<'m> {
+    /// Whether what is selected leads back to what it was joined from.
+    pub(super) fn way_back(&self, level: usize, index: usize) -> Option<Back> {
+        if level > 0 {
+            return None;
+        }
+        let (alias, association) = self.levels[0][index].from.clone()?;
+        let source = self.levels[0].iter().position(|s| s.alias == alias)?;
+        let owner = &self.levels[0][source].entity;
+        let (there, _) = self.property_at(owner, &association)?;
+        let has_key = |p: &Property| matches!(p.kind, PropertyKind::ToOne { .. });
+        let key = self.key(owner, there)?;
+        let all = self.all_properties(index).into_iter();
+        let mut all = all.filter(|(.., p)| p.loading.as_ref().is_some_and(|l| l.is_one));
+        let (.., path, _) = all.find(|(owner, _, _, p)| {
+            has_key(p) != has_key(there) && self.key(owner, p).as_ref() == Some(&key)
+        })?;
+        Some(Back {
+            path,
+            source,
+            association,
+        })
+    }
+
     fn key(&self, owner: &str, property: &Property) -> Option<Key> {
         if let PropertyKind::ToOne { column, .. } = &property.kind {
             return Some(Key {
@@ -367,7 +390,7 @@ impl<'m> Lowering<'m> {
             // Without a key in its own table, it cannot know whether there is one.
             PropertyKind::Inverse { .. } => loading.is_one,
             // A stand-in has the id, and here that is not known.
-            PropertyKind::ToOne { .. } if loading.refers_to.is_some() => true,
+            PropertyKind::ToOne { .. } if loading.refers_to.is_some() || loading.same_key => true,
             PropertyKind::ToOne { entity, .. } => {
                 let entity = self.entity(entity);
                 entity.is_some_and(|e| e.is_final != Some(false))
@@ -376,19 +399,21 @@ impl<'m> Lowering<'m> {
         }
     }
 
-    /// The properties of the rows of a source with the key of their entity and the alias of
-    /// their table, those of embedded values as well.
-    fn all_properties(&self, index: usize) -> Vec<(String, String, &'m Property)> {
+    /// The properties of the rows of a source with the key of their entity, the alias of
+    /// their table and how they are called, those of embedded values as well.
+    fn all_properties(&self, index: usize) -> Vec<(String, String, String, &'m Property)> {
         fn add<'m>(
-            owner: &str,
-            alias: &str,
+            (owner, alias, before): (&str, &str, &str),
             all: impl Iterator<Item = &'m Property>,
-            out: &mut Vec<(String, String, &'m Property)>,
+            out: &mut Vec<(String, String, String, &'m Property)>,
         ) {
             for property in all {
+                let path = format!("{before}{}", property.name);
                 match &property.kind {
-                    PropertyKind::Embedded(inner) => add(owner, alias, inner.iter(), out),
-                    _ => out.push((owner.into(), alias.into(), property)),
+                    PropertyKind::Embedded(inner) => {
+                        add((owner, alias, &format!("{path}.")), inner.iter(), out);
+                    }
+                    _ => out.push((owner.into(), alias.into(), path, property)),
                 }
             }
         }
@@ -397,16 +422,12 @@ impl<'m> Lowering<'m> {
         let Some(entity) = self.entity(&source.entity) else {
             return out;
         };
-        add(
-            &source.entity,
-            &source.alias,
-            entity.properties.iter(),
-            &mut out,
-        );
+        let at = (&*source.entity, &*source.alias, "");
+        add(at, entity.properties.iter(), &mut out);
         for (name, alias, child) in self.children(index, entity) {
             let own = child.properties.iter();
             let own = own.filter(|p| entity.property(&p.name).is_none());
-            add(&name, &alias, own, &mut out);
+            add((&name, &alias, ""), own, &mut out);
         }
         out
     }
@@ -438,7 +459,7 @@ impl<'m> Lowering<'m> {
         open: &mut Vec<Open<'m>>,
     ) {
         let source = &self.levels[0][index];
-        for (owner, _, property) in self.all_properties(index) {
+        for (owner, _, path, property) in self.all_properties(index) {
             let Some(loading) = &property.loading else {
                 continue;
             };
@@ -452,7 +473,20 @@ impl<'m> Lowering<'m> {
             {
                 continue;
             }
-            let from = Some((source.alias.clone(), property.name.clone()));
+            if let Some(back) = source.back.as_ref().filter(|back| back.path == path) {
+                let last = key.map(|key| (key, has_key));
+                self.not_fetched(back.source, last, only_fetched, open);
+                continue;
+            }
+            let from = Some((source.alias.clone(), path));
+            // It is in the same row, so it is there in time.
+            let is_selected = |i: &usize| {
+                let source = &self.levels[0][*i];
+                source.from == from && source.is_plain()
+            };
+            if self.selected.iter().any(is_selected) {
+                continue;
+            }
             let mut sources = self.levels[0].iter();
             match sources.position(|s| s.fetched && s.from == from) {
                 Some(fetched) => {
@@ -685,10 +719,14 @@ impl<'m> Loader<'m> {
         if let Some(why) = why {
             self.hole(why);
         }
+        let own = open.loading().restriction.clone();
         let key = key.unwrap_or_else(|| "?".into());
         out.push(column(&key));
         let (alias, values) = (source.alias.clone(), source.values.clone());
         self.lowering.levels[0].push(source);
+        if let Some(why) = own.and_then(|own| self.lowering.restrict_also(0, 0, &own)) {
+            self.hole(why);
+        }
         if let Some((_, value)) = &values {
             out.push(Sql::column(&alias, value));
         } else {
@@ -815,7 +853,7 @@ impl<'m> Loader<'m> {
             };
             return self.joined(index, alias, property, loading, &way, out);
         }
-        if has_key || matches!(property.kind, PropertyKind::Hole(_)) {
+        if has_key && !loading.same_key || matches!(property.kind, PropertyKind::Hole(_)) {
             let alias = self.lowering.reach(alias, property.above);
             self.lowering.property_columns(&alias, &property.kind, out);
         }
@@ -854,21 +892,27 @@ impl<'m> Loader<'m> {
         if matches!(&property.kind, PropertyKind::ToOne { column, .. } if column.is_empty()) {
             self.hole(format!("the column of {}", property.name));
         }
-        if has_key && (loading.required || loading.not_found) {
+        if has_key && !loading.same_key && (loading.required || loading.not_found) {
             let alias = self.lowering.reach(alias, property.above);
             self.lowering.property_columns(&alias, &property.kind, out);
         }
         // A collection can be empty, so nothing in it is there for sure.
         let is_there =
             !self.is_collection && self.lowering.levels[0][index].join != Some(JoinKind::Left);
-        let kind = match has_key && loading.required && is_there {
+        let kind = match loading.is_one && loading.required && is_there {
             true => JoinKind::Inner,
             false => JoinKind::Left,
         };
         let mut holes = vec![];
-        let new = self
-            .lowering
-            .follow_property(0, index, property, alias, None, kind, &mut holes);
+        let new = self.lowering.follow_property(
+            (0, index),
+            property,
+            &property.name,
+            alias,
+            None,
+            kind,
+            &mut holes,
+        );
         self.holes.extend(holes);
         let new = match new {
             Ok(new) => new,
@@ -879,11 +923,6 @@ impl<'m> Loader<'m> {
         };
         let source = &mut self.lowering.levels[0][new];
         source.fetched = true;
-        if let (Some(column), Some(Sql::Compare { left, .. })) =
-            (&loading.refers_to, source.on.first_mut())
-        {
-            **left = Sql::column(&source.alias, column);
-        }
         let (base, alias) = (source.base.clone(), source.alias.clone());
         let values = source.values.clone();
         if !loading.is_one {

@@ -47,6 +47,11 @@ pub trait Statements {
     /// The statement if exactly these questions are answered with yes.
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement;
 
+    /// What somebody who reads the statement should know, one line each.
+    fn notes(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> Vec<String> {
+        vec![]
+    }
+
     /// What the ORM loads by itself right after that statement.
     fn loads(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> Vec<Load> {
         vec![]

@@ -99,6 +99,12 @@ impl Statements for Hibernate {
         super::print(&query, dialect)
     }
 
+    fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
+        let query = self.query.choose(yes);
+        let sql = super::lower::lower(&query, &self.model, super::words(dialect));
+        super::notes(&sql)
+    }
+
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
         let query = self.query.choose(yes);
         let loads = super::lower::after_query(&query, &self.model, super::words(dialect));

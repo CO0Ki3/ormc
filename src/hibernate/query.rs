@@ -156,6 +156,14 @@ impl Query {
         }
     }
 
+    /// Whether it comes from the criteria API, whose roots have no name in the code. Spring
+    /// makes its queries from names with it as well.
+    pub fn is_criteria(&self) -> bool {
+        self.clauses.iter().any(
+            |c| matches!(&c.kind, ClauseKind::From(Expr::Var(var)) if var.name.starts_with('(')),
+        )
+    }
+
     /// The query for one answer to every condition.
     pub fn choose(&self, yes: &BTreeSet<Atom>) -> Query {
         let clauses = self
@@ -307,6 +315,22 @@ impl Expr {
                 }
             }
             other => other.clone(),
+        }
+    }
+
+    /// All paths inside, as a whole.
+    pub fn paths<'e>(&'e self, out: &mut Vec<&'e Expr>) {
+        match self {
+            Expr::Path(..) => out.push(self),
+            e => e.parts().into_iter().for_each(|e| e.paths(out)),
+        }
+    }
+
+    /// The same with other expressions in place of its paths.
+    pub fn change_paths(&self, change: &dyn Fn(&Expr) -> Expr) -> Expr {
+        match self {
+            Expr::Path(..) => change(self),
+            e => e.map(&|e| e.change_paths(change)),
         }
     }
 

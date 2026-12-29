@@ -3,13 +3,15 @@
 set -e
 cd "$(dirname "$0")"
 ./gradlew --console=plain -q :run:installDist
-loads() {
-    java -cp 'run/build/install/run/lib/*' shop.loads.Main "$@"
+other() {
+    java -cp 'run/build/install/run/lib/*' "$@"
 }
 for database in MySQL PostgreSQL; do
     end=$(echo $database | tr '[:upper:]' '[:lower:]').sql
     run/build/install/run/bin/run $database > "expected.$end"
     # What follows a query, one at a time and with batches turned on.
-    loads $database > "expected.loads.$end"
-    loads $database 10 > "expected.batches.$end"
+    other shop.loads.Main $database > "expected.loads.$end"
+    other shop.loads.Main $database 10 > "expected.batches.$end"
+    # Every kind of association in every clause.
+    other shop.loads.Kinds $database > "expected.kinds.$end"
 done

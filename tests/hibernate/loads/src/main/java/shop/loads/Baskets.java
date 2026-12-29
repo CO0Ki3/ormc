@@ -103,6 +103,8 @@ class Display {
     String name;
     @ManyToMany @OrderBy("text desc") List<Label> labels = new ArrayList<>();
     @ManyToMany @JoinTable(name = "display_back") @OrderBy Set<Label> back = new HashSet<>();
+    @ElementCollection List<String> notes = new ArrayList<>();
+    @ElementCollection @OrderBy Set<String> hints = new HashSet<>();
 }
 
 @Entity

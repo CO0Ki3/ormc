@@ -1,7 +1,7 @@
 //! Repositories of Spring Data: queries from the names of methods and from `@Query`.
 
 use super::jpql;
-use super::mapping::{Entity, Model, Property, PropertyKind};
+use super::mapping::{Entity, Loading, Model, Property, PropertyKind};
 use super::native;
 use super::orders::{self, Callers, Item, Order, Orders};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
@@ -413,9 +413,9 @@ impl<'p> Repository<'_, 'p> {
             }
         }
         let mut kinds = vec![ClauseKind::From(build.root.clone())];
-        for (target, var) in &build.joins {
+        for (target, var, kind) in &build.joins {
             kinds.push(ClauseKind::Join {
-                kind: JoinKind::Left,
+                kind: *kind,
                 target: target.clone(),
                 alias: Some(var.clone()),
             });
@@ -1005,7 +1005,17 @@ const KEYWORDS: [(&str, &str, usize); 40] = [
 struct Build<'m> {
     model: &'m Model,
     root: Expr,
-    joins: Vec<(Expr, Var)>,
+    joins: Vec<(Expr, Var, JoinKind)>,
+}
+
+/// Whether Spring joins what the last name of a path leads to: plain values, and the other
+/// side of a one-to-one that need not be there.
+fn needs_join(loading: &Loading, property: Option<&Property>) -> bool {
+    match property.map(|p| &p.kind) {
+        Some(PropertyKind::Elements { .. }) => true,
+        Some(PropertyKind::Inverse { .. }) => loading.is_one && loading.optional,
+        _ => false,
+    }
 }
 
 impl Build<'_> {
@@ -1043,8 +1053,8 @@ impl Build<'_> {
         let value = self.path(&item.property.replace('.', "_"))?;
         let joins = self.joins[before..]
             .iter()
-            .map(|(target, var)| ClauseKind::Join {
-                kind: JoinKind::Left,
+            .map(|(target, var, kind)| ClauseKind::Join {
+                kind: *kind,
                 target: target.clone(),
                 alias: Some(var.clone()),
             });
@@ -1059,6 +1069,11 @@ impl Build<'_> {
 
     /// Finds properties in `CustomerHomeCity`, and joins what is on the way.
     fn path(&mut self, name: &str) -> Result<Expr, String> {
+        self.path_to(name, true)
+    }
+
+    /// `joins_last` is not so for what is asked of a collection as a whole.
+    fn path_to(&mut self, name: &str, joins_last: bool) -> Result<Expr, String> {
         let mut e = self.root.clone();
         let steps = {
             let Expr::Var(root) = &self.root else {
@@ -1069,20 +1084,45 @@ impl Build<'_> {
             self.steps(Place::Entity(entity), &parts)
                 .ok_or(format!("the property {}", lower_first(name)))?
         };
+        // Once a join can come without a row, those after it can as well.
+        let mut is_left = false;
+        let mut place = match &self.root {
+            Expr::Var(root) => Place::Entity(&self.model.entities[&root.entity]),
+            _ => return Err("the entity".into()),
+        };
         for (i, (step, entity)) in steps.iter().enumerate() {
             e = Expr::Path(Box::new(e), step.clone());
-            let Some(entity) = entity.as_ref().filter(|_| i + 1 < steps.len()) else {
+            let property = place.property(step);
+            let is_last = i + 1 == steps.len();
+            place = match (property.map(|p| &p.kind), entity) {
+                (Some(PropertyKind::Embedded(inner)), _) => Place::Embedded(inner),
+                (_, Some(entity)) => match self.model.entities.get(entity) {
+                    Some(entity) => Place::Entity(entity),
+                    None => return Err(format!("the entity that {step} leads to")),
+                },
+                _ => place,
+            };
+            let loading = property.and_then(|p| p.loading.as_ref());
+            let Some(loading) =
+                loading.filter(|l| !is_last || joins_last && needs_join(l, property))
+            else {
                 continue;
             };
-            let same = |(target, _): &&(Expr, Var)| format!("{target:?}") == format!("{e:?}");
+            is_left |= loading.optional;
+            let kind = match is_left {
+                true => JoinKind::Left,
+                false => JoinKind::Inner,
+            };
+            let same =
+                |(target, ..): &&(Expr, Var, JoinKind)| format!("{target:?}") == format!("{e:?}");
             let var = match self.joins.iter().find(same) {
-                Some((_, var)) => var.clone(),
+                Some((_, var, _)) => var.clone(),
                 None => {
                     let var = Var {
-                        entity: entity.clone(),
+                        entity: entity.clone().unwrap_or_default(),
                         name: format!("(join {})", self.joins.len()),
                     };
-                    self.joins.push((e.clone(), var.clone()));
+                    self.joins.push((e.clone(), var.clone(), kind));
                     var
                 }
             };
@@ -1159,7 +1199,8 @@ impl Build<'_> {
                     .strip_suffix("Is")
                     .filter(|r| !r.is_empty())
                     .unwrap_or(rest);
-                if let Ok(value) = self.path(rest) {
+                let of_whole = ["is empty", "is not empty", "contains", "not contains"];
+                if let Ok(value) = self.path_to(rest, !of_whole.contains(&op)) {
                     found = Some((value, op, count));
                     break;
                 }

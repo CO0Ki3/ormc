@@ -206,6 +206,16 @@ impl Statements for Written {
         statement
     }
 
+    fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
+        match self.native {
+            true => vec![],
+            false => self
+                .read(yes)
+                .pop()
+                .map_or(vec![], |query| query.notes(yes, dialect)),
+        }
+    }
+
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
         if !self.native {
             let last = self.read(yes).pop();
