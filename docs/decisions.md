@@ -164,3 +164,21 @@ end in the query IR that QueryDSL uses, so there is one place that writes SQL.
   the same one can be part of several queries.
 - **Code without source may change what it gets.** A `StringBuilder` or a query that is
   passed to such code gets a hole.
+
+## What only running can tell
+
+Some of the SQL looked like a matter of prediction: the order a request asks for, what
+`save` sends, associations that are loaded later. A survey of 37 sources, each checked by
+a second reader, and a count in the 522 public repositories say otherwise for most of it.
+
+- **Fixed rules come first.** `save`, updates at the flush, pages of native queries and
+  associations with `EAGER` follow from the source and a few yes-or-no questions, such as
+  whether an object is new. Those become conditions, as everywhere else.
+- **An unknown value can still be bounded.** Of 70 methods with an order from outside, the
+  callers settle it for 34. Elsewhere Spring allows only properties of the entity. A
+  bounded value gets a named place in the statement and does not count as understood.
+- **No guesses in the SQL.** The order that is most common in other repositories is right
+  for 17% of the queries, and for 57% within the same repository. A guess like that next
+  to statements that are certain would make all of them doubtful.
+- **What really ran can help, if it is there.** SQL from a log could fill a hole with
+  "seen", as an option. A file with source code has to stay enough.

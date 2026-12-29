@@ -4,7 +4,7 @@
 
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use super::querydsl::{Args, Part, QueryDsl, V, counting, statements};
-use super::spring::{Paging, repository_entity};
+use super::spring::{First, Paging, repository_entity};
 use super::text::{Entities, Piece, Rope, Written};
 use crate::eval::{Interpreter, Value, symbol, unknown};
 use crate::guard::Guard;
@@ -778,7 +778,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let paging = args.get(1).map(|(_, v)| self.text(v));
         let paging = paging.map(|text| {
             let sort = matches!(name, "findAll") && text.to_lowercase().contains("sort");
-            Paging::named(text, sort)
+            let is_made = text.contains("PageRequest");
+            let mut paging = Paging::named(text, sort);
+            paging.is_made = is_made;
+            paging
         });
         let is_page = paging.as_ref().is_some_and(|p| p.page.is_some());
         let made = |me: &mut Self, verb| {
@@ -814,7 +817,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 }
                 if let Some(paging) = &paging {
                     let mut query = self.library.queries[id].clone();
-                    paging.add(&mut query, span);
+                    paging.add(&mut query, First::HasOffset, span);
                     self.library.queries[id] = query;
                 }
                 queries.push(id);

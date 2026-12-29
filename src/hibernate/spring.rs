@@ -260,7 +260,7 @@ impl Repository<'_, '_> {
             None => Ok(self.count(&read, span)),
         };
         let mut query = read;
-        paged.add(&mut query, span);
+        paged.add(&mut query, First::HasNone, span);
         self.send(query, Guard::ALWAYS, sent);
         if page {
             match count {
@@ -387,7 +387,7 @@ impl Repository<'_, '_> {
         }
         self.graph(function, &build.root, filter, &mut kinds);
         let mut query = query(kinds);
-        Paging::of(function).add(&mut query, span);
+        Paging::of(function).add(&mut query, First::HasNone, span);
         self.send(query, Guard::ALWAYS, sent);
     }
 
@@ -515,7 +515,16 @@ fn is_special(param: &Param) -> bool {
         .is_some_and(|t| special.contains(&last(&t.name)))
 }
 
+/// Whether the first page has an offset of 0, or none.
+#[derive(Clone, Copy)]
+pub enum First {
+    HasOffset,
+    HasNone,
+}
+
 pub struct Paging {
+    /// Whether the code makes the page itself, so that there is one for sure.
+    pub is_made: bool,
     pub page: Option<String>,
     sort: Option<String>,
     limit: Option<String>,
@@ -530,6 +539,7 @@ impl Paging {
             (Some(text), None)
         };
         Paging {
+            is_made: false,
             page,
             sort,
             limit: None,
@@ -545,24 +555,40 @@ impl Paging {
             function.params.iter().find(is).map(|p| p.name.clone())
         };
         Paging {
+            is_made: named(&["PageRequest"]).is_some(),
             page: named(&["Pageable", "PageRequest"]),
             sort: named(&["Sort"]),
             limit: named(&["Limit"]),
         }
     }
 
-    pub fn add(&self, query: &mut Query, span: Span) {
-        let mut kinds = vec![];
+    /// `first` tells when there is an offset. Repository methods with a query leave it out
+    /// if it is 0, and specifications do not.
+    pub fn add(&self, query: &mut Query, first: First, span: Span) {
+        let mut add = |guard: Guard, kind| query.clauses.push(Clause { guard, kind, span });
+        let holds = |text: String| Guard::atom(&text, Test::Holds(text.clone()));
         if let Some(page) = &self.page {
-            kinds.push(ClauseKind::Offset(Expr::Param(format!("{page}.offset"))));
-            kinds.push(ClauseKind::Limit(Expr::Param(format!("{page}.pageSize"))));
+            let paged = match self.is_made {
+                true => Guard::ALWAYS,
+                false => holds(format!("{page}.isPaged()")),
+            };
+            let offset = match first {
+                First::HasOffset => paged.clone(),
+                First::HasNone => paged.clone().and(holds(format!("{page}.offset > 0"))),
+            };
+            add(
+                offset,
+                ClauseKind::Offset(Expr::Param(format!("{page}.offset"))),
+            );
+            add(
+                paged,
+                ClauseKind::Limit(Expr::Param(format!("{page}.pageSize"))),
+            );
         }
         if let Some(limit) = &self.limit {
-            kinds.push(ClauseKind::Limit(Expr::Param(format!("{limit}.max"))));
+            let max = Expr::Param(format!("{limit}.max"));
+            add(Guard::ALWAYS, ClauseKind::Limit(max));
         }
-        query
-            .clauses
-            .extend(kinds.into_iter().map(|k| clause(k, span)));
         let page = self.page.as_ref().map(|page| format!("{page}.sort"));
         if let Some(sort) = page.or(self.sort.clone()) {
             let text = format!("{sort}.isSorted()");

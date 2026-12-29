@@ -154,8 +154,8 @@ public class Main {
         if (type == Tag.class) return List.of(TAG);
         if (type == Order.class) return Arrays.asList(null, ORDER);
         if (type == LocalDateTime.class) return Arrays.asList(null, LocalDateTime.of(2026, 1, 1, 0, 0));
-        // Not the first page, since an empty one has nothing to count.
-        if (type == Pageable.class) return List.of(PageRequest.of(1, 10));
+        // Only the second page counts, since an empty first one has nothing to count.
+        if (type == Pageable.class) return List.of(PageRequest.of(1, 10), PageRequest.of(0, 10), Pageable.unpaged());
         if (type == boolean.class) return List.of(true, false);
         if (type == long.class) return List.of(1L);
         if (type == int.class) return List.of(1);

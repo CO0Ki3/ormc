@@ -6,6 +6,7 @@ import static shop.OrderSpecs.placed;
 
 import java.util.List;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 
 /** Uses a repository with specifications. */
@@ -57,5 +58,9 @@ public class SpecifiedOrders {
 
     public Object page(OrderStatus status) {
         return orders.findAll(hasStatus(status), PageRequest.of(1, 10));
+    }
+
+    public Object pageFromOutside(OrderStatus status, Pageable page) {
+        return orders.findAll(hasStatus(status), page);
     }
 }
