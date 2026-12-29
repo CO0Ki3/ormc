@@ -6750,7 +6750,7 @@ delete p1_0 from price p1_0 where (p1_0.code,p1_0.shop)=(?,?) or (p1_0.code,p1_0
 delete p1_0 from price p1_0 where p1_0.name=?
 -- flush
 -- PriceCalls.existsById [there, there empty, loaded, gone]
-select count(*) from price p1_0 where p1_0.shop=? and p1_0.code=?
+select count(*) from price p1_0 where p1_0.code=? and p1_0.shop=?
 -- flush
 -- PriceCalls.find [there, there empty, gone]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))

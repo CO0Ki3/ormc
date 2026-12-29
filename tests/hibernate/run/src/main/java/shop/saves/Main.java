@@ -492,6 +492,7 @@ public class Main {
                     clean(factory, kind.type);
                     sent = call(factory, kind, calls, repository, method, state, isEntity, several);
                 }
+                if (method.getName().equals("existsById")) sent = sent.stream().map(Main::inOrder).toList();
                 blocks.computeIfAbsent(sent, s -> new ArrayList<>()).add(state);
             }
             for (Map.Entry<List<String>, List<String>> block : blocks.entrySet()) {
@@ -500,6 +501,15 @@ public class Main {
                 block.getKey().forEach(System.out::println);
             }
         }
+    }
+
+    /** Spring takes the columns of an {@code @IdClass} from a set, in another order each time. */
+    private static String inOrder(String sql) {
+        String[] parts = sql.split(" where ", 2);
+        if (parts.length == 1) return sql;
+        String[] tests = parts[1].split(" and ");
+        Arrays.sort(tests);
+        return parts[0] + " where " + String.join(" and ", tests);
     }
 
     private static void clean(EntityManagerFactory factory, Class<?> type) {

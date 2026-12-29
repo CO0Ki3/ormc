@@ -42,7 +42,7 @@ fn blocks(text: &str) -> BTreeMap<String, Vec<Block>> {
 /// One condition for all of several keys.
 fn form(sql: &str) -> String {
     let mut sql = plain(sql);
-    // The order of the two is not the same each time.
+    // Spring takes them from a set. The recording has them in the order of their names.
     if let Some(start) = sql.strip_suffix(" where p1_0.code=? and p1_0.shop=?") {
         sql = format!("{start} where p1_0.shop=? and p1_0.code=?");
     }
