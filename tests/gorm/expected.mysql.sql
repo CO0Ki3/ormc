@@ -1,0 +1,434 @@
+-- Shapes.AssociationCount
+SELECT count(*) FROM `order_lines` WHERE quantity > ? AND `order_lines`.`order_id` = ?
+-- Shapes.AssociationFind
+SELECT `tags`.`code`,`tags`.`label` FROM `tags` JOIN `order_tags` ON `order_tags`.`tag_code` = `tags`.`code` AND `order_tags`.`order_id` = ?
+-- Shapes.Count
+SELECT count(*) FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.CountColumn
+SELECT COUNT(`customer_id`) FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.CountDistinct
+SELECT COUNT(DISTINCT(`customer_id`)) FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.CountGroups
+SELECT count(*) FROM `orders` WHERE `orders`.`deleted_at` IS NULL GROUP BY `status`
+-- Shapes.CountOfPreload
+SELECT count(*) FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ?
+-- Shapes.CountThenFind
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL ORDER BY id LIMIT ?
+SELECT count(*) FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.Distinct
+SELECT DISTINCT `status`,`total` FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY status
+-- Shapes.Exists
+SELECT count(*) > 0 FROM `orders` WHERE total > ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.Find
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.FindByKeys
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`id` IN (?,?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.FindInline
+SELECT * FROM `orders` WHERE (status = ? AND total > ?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.FindInlineStruct
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`status` = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.FindMaps
+SELECT * FROM `orders`
+-- Shapes.FindOne
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ?
+-- Shapes.FindOtherTable
+SELECT * FROM `product_reviews`
+-- Shapes.FindPart
+SELECT `orders`.`id`,`orders`.`total` FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.First
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.FirstByID
+SELECT * FROM `orders` WHERE `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.FirstByText
+SELECT * FROM `orders` WHERE id = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.FirstByTextKey
+SELECT * FROM `tags` WHERE code = ? ORDER BY `tags`.`code` LIMIT ?
+-- Shapes.FirstOfFilled
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL AND `orders`.`id` = ? ORDER BY `orders`.`id` LIMIT ?
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.FirstOrdered
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY total DESC,`orders`.`id` LIMIT ?
+-- Shapes.FirstWithoutKey
+SELECT `orders`.`id`,`orders`.`total` FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.ForUpdate
+SELECT * FROM `orders` WHERE `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ? FOR UPDATE
+-- Shapes.ForUpdateSkipLocked
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ? FOR UPDATE SKIP LOCKED
+-- Shapes.GenericFind
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL ORDER BY id
+-- Shapes.GenericFirst
+SELECT * FROM `orders` WHERE id = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.GenericHelper
+SELECT * FROM `customers` WHERE id = ? AND `customers`.`deleted_at` IS NULL ORDER BY `customers`.`id` LIMIT ?
+-- Shapes.GenericReuse
+SELECT * FROM `orders` WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.GroupBy
+SELECT status, count(*) as count FROM `orders` WHERE `orders`.`deleted_at` IS NULL GROUP BY `status` HAVING count(*) > ? ORDER BY count DESC
+-- Shapes.InBatches
+SELECT * FROM `orders` WHERE total > ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+SELECT * FROM `orders` WHERE total > ? AND `orders`.`id` > ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.JoinAssociation
+SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`orders`.`placed_at`,`orders`.`remark`,`Customer`.`id` AS `Customer__id`,`Customer`.`created_at` AS `Customer__created_at`,`Customer`.`updated_at` AS `Customer__updated_at`,`Customer`.`deleted_at` AS `Customer__deleted_at`,`Customer`.`name` AS `Customer__name`,`Customer`.`email` AS `Customer__email`,`Customer`.`phone` AS `Customer__phone`,`Customer`.`active` AS `Customer__active`,`Customer`.`address_city` AS `Customer__address_city`,`Customer`.`address_zip_code` AS `Customer__address_zip_code` FROM `orders` LEFT JOIN `customers` `Customer` ON `orders`.`customer_id` = `Customer`.`id` AND `Customer`.`deleted_at` IS NULL WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.JoinAssociationCondition
+SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`orders`.`placed_at`,`orders`.`remark`,`Customer`.`id` AS `Customer__id`,`Customer`.`created_at` AS `Customer__created_at`,`Customer`.`updated_at` AS `Customer__updated_at`,`Customer`.`deleted_at` AS `Customer__deleted_at`,`Customer`.`name` AS `Customer__name`,`Customer`.`email` AS `Customer__email`,`Customer`.`phone` AS `Customer__phone`,`Customer`.`active` AS `Customer__active`,`Customer`.`address_city` AS `Customer__address_city`,`Customer`.`address_zip_code` AS `Customer__address_zip_code` FROM `orders` LEFT JOIN `customers` `Customer` ON `orders`.`customer_id` = `Customer`.`id` AND (`Customer`.`deleted_at` IS NULL AND `Customer`.`active` = ?) WHERE Customer.name = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.JoinFirst
+SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`orders`.`placed_at`,`orders`.`remark` FROM `orders` JOIN customers ON customers.id = orders.customer_id WHERE `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.JoinInner
+SELECT `customers`.`id`,`customers`.`created_at`,`customers`.`updated_at`,`customers`.`deleted_at`,`customers`.`name`,`customers`.`email`,`customers`.`phone`,`customers`.`active`,`customers`.`address_city`,`customers`.`address_zip_code`,`Profile`.`customer_id` AS `Profile__customer_id`,`Profile`.`motto` AS `Profile__motto` FROM `customers` INNER JOIN `profiles` `Profile` ON `customers`.`id` = `Profile`.`customer_id` WHERE `customers`.`deleted_at` IS NULL
+-- Shapes.JoinSelect
+SELECT o.id, o.total FROM orders o JOIN customers c ON c.id = o.customer_id WHERE c.active = ? ORDER BY o.id desc
+-- Shapes.JoinText
+SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`orders`.`placed_at`,`orders`.`remark` FROM `orders` LEFT JOIN customers c ON c.id = orders.customer_id AND c.active = ? WHERE c.email = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.Last
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` DESC LIMIT ?
+-- Shapes.LimitCancelled
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL 
+-- Shapes.LimitOffset
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+-- Shapes.OffsetOnly
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL OFFSET ?
+-- Shapes.Omit
+SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`placed_at` FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.OrderByColumn
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `total` DESC,id
+-- Shapes.Pluck
+SELECT `email` FROM `customers` WHERE active = ? AND `customers`.`deleted_at` IS NULL
+-- Shapes.PluckDistinct
+SELECT DISTINCT `status` FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.Preload
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`customer_id` = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.PreloadAll
+SELECT * FROM `customers` WHERE `customers`.`id` = ? AND `customers`.`deleted_at` IS NULL
+SELECT * FROM `order_lines` WHERE `order_lines`.`order_id` = ?
+SELECT * FROM `order_tags` WHERE `order_tags`.`order_id` = ?
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT * FROM `tags` WHERE `tags`.`code` = ?
+-- Shapes.PreloadCondition
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`customer_id` = ? AND status = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.PreloadFunction
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL
+SELECT `id`,`customer_id` FROM `orders` WHERE `orders`.`customer_id` = ? AND `orders`.`deleted_at` IS NULL ORDER BY orders.total DESC
+-- Shapes.PreloadManyToMany
+SELECT * FROM `customers` WHERE `customers`.`id` = ? AND `customers`.`deleted_at` IS NULL
+SELECT * FROM `order_tags` WHERE `order_tags`.`order_id` = ?
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+SELECT * FROM `tags` WHERE `tags`.`code` = ?
+-- Shapes.PreloadNested
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL
+SELECT * FROM `order_lines` WHERE `order_lines`.`order_id` = ?
+SELECT * FROM `orders` WHERE `orders`.`customer_id` = ? AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `profiles` WHERE `profiles`.`customer_id` = ?
+-- Shapes.Raw
+SELECT id, total FROM orders WHERE status = ? AND id IN (?,?)
+-- Shapes.RawNamed
+SELECT id, total FROM orders WHERE total > ? AND total < ?
+-- Shapes.ReuseContext
+SELECT * FROM `orders` WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.ReuseFilled
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL AND `orders`.`id` = ? ORDER BY `orders`.`id` LIMIT ?
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Shapes.ReuseLeaks
+SELECT * FROM `orders` WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL AND status = ?
+-- Shapes.ReuseSession
+SELECT * FROM `orders` WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.Row
+SELECT sum(total) FROM `orders`
+-- Shapes.Rows
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.SelectArguments
+SELECT id, COALESCE(total, ?) AS total FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.SelectList
+SELECT `id`,`status` FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.SelectNames
+SELECT `id`,`status`,`remark` FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.SelectText
+SELECT id, total FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.SessionNew
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Shapes.Table
+SELECT `id`,`total` FROM `orders` WHERE total > ?
+-- Shapes.TableAlias
+SELECT * FROM orders AS o WHERE o.total > ? AND `o`.`deleted_at` IS NULL
+-- Shapes.TableSubquery
+SELECT count(*) FROM (SELECT `customer_id` FROM `orders` WHERE `orders`.`deleted_at` IS NULL GROUP BY `customer_id`) AS t
+-- Shapes.Take
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ?
+-- Shapes.Unscoped
+SELECT * FROM `orders` WHERE deleted_at IS NOT NULL
+-- Shapes.WhereAndOr
+SELECT * FROM `orders` WHERE (status = ? AND total > 1 OR (`orders`.`customer_id` = ? AND `orders`.`status` = ?)) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereClause
+SELECT * FROM `orders` WHERE `status` = ? AND `id` IN (?,?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereColumnOnly
+SELECT * FROM `orders` WHERE `status` = ? AND `customer_id` IN (?,?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereGroup
+SELECT * FROM `orders` WHERE (status = ? OR status = ?) AND total > ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereMap
+SELECT * FROM `orders` WHERE (`orders`.`customer_id` IN (?,?) AND `orders`.`placed_at` IS NULL AND `orders`.`status` = ?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereNamed
+SELECT * FROM `customers` WHERE (name = ? OR email = ?) AND `customers`.`deleted_at` IS NULL
+-- Shapes.WhereNot
+SELECT * FROM `orders` WHERE NOT status = ? AND `orders`.`total` NOT IN (?,?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereNull
+SELECT * FROM `orders` WHERE placed_at IS NULL AND remark = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereNumber
+SELECT * FROM `orders` WHERE `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereOr
+SELECT * FROM `orders` WHERE (status = ? OR status = ?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereOrInText
+SELECT * FROM `orders` WHERE (status = ? OR total > ?) AND customer_id = ? AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereStructFields
+SELECT * FROM `orders` WHERE (`orders`.`status` = ? AND `orders`.`total` = ?) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereSubquery
+SELECT * FROM `orders` WHERE customer_id IN (SELECT `id` FROM `customers` WHERE active = ? AND `customers`.`deleted_at` IS NULL) AND `orders`.`deleted_at` IS NULL
+-- Shapes.WhereTuples
+SELECT * FROM `order_lines` WHERE (order_id, sku) IN ((?,?),(?,?))
+-- Shapes.WhereTwice
+SELECT * FROM `orders` WHERE status = ? AND total > ? AND `orders`.`deleted_at` IS NULL
+-- Search.AnyLimit
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL 
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+-- Search.ByHelpers
+SELECT * FROM `orders` WHERE (orders.remark LIKE ? OR orders.status LIKE ?) AND `orders`.`deleted_at` IS NULL ORDER BY orders.id
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY orders.id
+SELECT * FROM `orders` WHERE orders.status = ? AND (orders.remark LIKE ? OR orders.status LIKE ?) AND `orders`.`deleted_at` IS NULL ORDER BY orders.id
+SELECT * FROM `orders` WHERE orders.status = ? AND `orders`.`deleted_at` IS NULL ORDER BY orders.id
+-- Search.ByIDs
+SELECT * FROM `orders` WHERE id IN (?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE id IN (?,?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE id IN (NULL) AND `orders`.`deleted_at` IS NULL
+-- Search.ByIDsIfAny
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE id IN (?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE id IN (?,?) AND `orders`.`deleted_at` IS NULL
+-- Search.ByMap
+SELECT * FROM `orders` WHERE (`orders`.`customer_id` = ? AND `orders`.`status` = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`customer_id` = ? AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`status` = ? AND `orders`.`deleted_at` IS NULL
+-- Search.ByName
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL
+SELECT * FROM `customers` WHERE name = ? AND `customers`.`deleted_at` IS NULL
+-- Search.ByStruct
+SELECT * FROM `orders` WHERE (`orders`.`customer_id` = ? AND `orders`.`remark` = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE (`orders`.`customer_id` = ? AND `orders`.`status` = ? AND `orders`.`remark` = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE (`orders`.`customer_id` = ? AND `orders`.`status` = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE (`orders`.`status` = ? AND `orders`.`remark` = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`customer_id` = ? AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`remark` = ? AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE `orders`.`status` = ? AND `orders`.`deleted_at` IS NULL
+-- Search.BySwitch
+SELECT * FROM `orders` WHERE total > ? AND status <> ? AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL
+-- Search.ByTwo
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL ORDER BY id DESC
+SELECT * FROM `customers` WHERE email = ? AND `customers`.`deleted_at` IS NULL ORDER BY id DESC
+SELECT * FROM `customers` WHERE name LIKE ? AND `customers`.`deleted_at` IS NULL ORDER BY id DESC
+SELECT * FROM `customers` WHERE name LIKE ? AND email = ? AND `customers`.`deleted_at` IS NULL ORDER BY id DESC
+-- Search.DroppedResult
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL
+SELECT * FROM `customers` WHERE active = ? AND `customers`.`deleted_at` IS NULL
+SELECT * FROM `customers` WHERE active = ? AND name = ? AND `customers`.`deleted_at` IS NULL
+-- Search.GroupedOr
+SELECT * FROM `orders` WHERE total > 0 AND (remark = ? OR status = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE total > 0 AND remark = ? AND `orders`.`deleted_at` IS NULL
+-- Search.InLoop
+SELECT * FROM `orders` WHERE remark LIKE ? AND remark LIKE ? AND `orders`.`deleted_at` IS NULL
+-- Search.JoinIfNeeded
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`orders`.`placed_at`,`orders`.`remark` FROM `orders` JOIN customers ON customers.id = orders.customer_id WHERE customers.email = ? AND `orders`.`deleted_at` IS NULL
+-- Search.Joined
+SELECT * FROM `customers` WHERE (id > ? AND active = ?) AND `customers`.`deleted_at` IS NULL
+SELECT * FROM `customers` WHERE (id > ? AND name = ? AND active = ?) AND `customers`.`deleted_at` IS NULL
+SELECT * FROM `customers` WHERE (id > ? AND name = ?) AND `customers`.`deleted_at` IS NULL
+SELECT * FROM `customers` WHERE id > ? AND `customers`.`deleted_at` IS NULL
+-- Search.LimitIfPositive
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY id
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY id LIMIT ?
+-- Search.OrInLoop
+SELECT * FROM `orders` WHERE (total > ? OR id = ? OR id = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE (total > ? OR id = ?) AND `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE total > ? AND `orders`.`deleted_at` IS NULL
+-- Search.Page
+SELECT * FROM `order_lines` WHERE `order_lines`.`order_id` = ?
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL 
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL OFFSET ?
+SELECT * FROM `orders` WHERE customer_id = ? AND `orders`.`deleted_at` IS NULL 
+SELECT * FROM `orders` WHERE customer_id = ? AND `orders`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `orders` WHERE customer_id = ? AND `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+SELECT * FROM `orders` WHERE customer_id = ? AND `orders`.`deleted_at` IS NULL OFFSET ?
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL 
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+SELECT * FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL OFFSET ?
+SELECT * FROM `orders` WHERE status = ? AND customer_id = ? AND `orders`.`deleted_at` IS NULL 
+SELECT * FROM `orders` WHERE status = ? AND customer_id = ? AND `orders`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `orders` WHERE status = ? AND customer_id = ? AND `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+SELECT * FROM `orders` WHERE status = ? AND customer_id = ? AND `orders`.`deleted_at` IS NULL OFFSET ?
+SELECT count(*) FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT count(*) FROM `orders` WHERE customer_id = ? AND `orders`.`deleted_at` IS NULL
+SELECT count(*) FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL
+SELECT count(*) FROM `orders` WHERE status = ? AND customer_id = ? AND `orders`.`deleted_at` IS NULL
+-- Search.PreloadIf
+SELECT * FROM `order_lines` WHERE `order_lines`.`order_id` = ?
+SELECT * FROM `orders` WHERE id = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+-- Search.RawIf
+SELECT id, total FROM orders WHERE deleted_at IS NULL
+SELECT id, total FROM orders WHERE deleted_at IS NULL AND status = ?
+-- Search.Scoped
+SELECT * FROM `orders` WHERE status = ? AND total > ? AND `orders`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `orders` WHERE status = ? AND total > ? AND `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+SELECT * FROM `orders` WHERE total > ? AND `orders`.`deleted_at` IS NULL LIMIT ?
+SELECT * FROM `orders` WHERE total > ? AND `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+-- Search.Sorted
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY created_at
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY created_at DESC
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY total
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY total DESC
+-- Search.SortedByFormat
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY total asc, id asc
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY total desc, id desc
+-- Search.WithDeleted
+SELECT * FROM `orders`
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- Writes.AssociationAppend
+INSERT INTO `order_tags` (`order_id`,`tag_code`) VALUES (?,?) ON DUPLICATE KEY UPDATE `order_id`=`order_id`
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?) ON DUPLICATE KEY UPDATE `code`=`code`
+UPDATE `orders` SET `updated_at`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- Writes.AssociationClear
+DELETE FROM `order_tags` WHERE `order_tags`.`order_id` = ?
+-- Writes.AssociationDelete
+UPDATE `order_lines` SET `order_id`=? WHERE `order_lines`.`order_id` = ? AND `order_lines`.`id` = ?
+-- Writes.AssociationReplace
+DELETE FROM `order_tags` WHERE `order_tags`.`order_id` = ? AND `order_tags`.`tag_code` NOT IN (?,?)
+INSERT INTO `order_tags` (`order_id`,`tag_code`) VALUES (?,?),(?,?) ON DUPLICATE KEY UPDATE `order_id`=`order_id`
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?),(?,?) ON DUPLICATE KEY UPDATE `code`=`code`
+UPDATE `orders` SET `updated_at`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- Writes.BeginCommit
+DELETE FROM order_lines WHERE order_id = ?
+-- Writes.Create
+INSERT INTO `customers` (`created_at`,`updated_at`,`deleted_at`,`name`,`email`,`phone`,`active`,`address_city`,`address_zip_code`) VALUES (?,?,?,?,?,?,?,?,?)
+-- Writes.CreateInBatches
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`) VALUES (?,?,?,?)
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`) VALUES (?,?,?,?),(?,?,?,?)
+-- Writes.CreateMany
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`) VALUES (?,?,?,?),(?,?,?,?)
+-- Writes.CreateMap
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?)
+-- Writes.CreateOrAdd
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`,`id`) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE `quantity`=order_lines.quantity + ?
+-- Writes.CreateOrIgnore
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?) ON DUPLICATE KEY UPDATE `code`=`code`
+-- Writes.CreateOrUpdateAll
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`,`id`) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`customer_id`=VALUES(`customer_id`),`status`=VALUES(`status`),`total`=VALUES(`total`),`placed_at`=VALUES(`placed_at`),`remark`=VALUES(`remark`)
+-- Writes.CreateOrUpdateColumns
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?) ON DUPLICATE KEY UPDATE `label`=VALUES(`label`)
+-- Writes.CreateSelected
+INSERT INTO `customers` (`created_at`,`updated_at`,`name`,`email`) VALUES (?,?,?,?)
+-- Writes.CreateWithChildren
+INSERT INTO `customers` (`created_at`,`updated_at`,`deleted_at`,`name`,`email`,`phone`,`active`,`address_city`,`address_zip_code`) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `id`=`id`
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`) VALUES (?,?,?,?),(?,?,?,?) ON DUPLICATE KEY UPDATE `order_id`=VALUES(`order_id`)
+INSERT INTO `order_tags` (`order_id`,`tag_code`) VALUES (?,?) ON DUPLICATE KEY UPDATE `order_id`=`order_id`
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`) VALUES (?,?,?,?,?,?,?,?)
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?) ON DUPLICATE KEY UPDATE `code`=`code`
+-- Writes.CreateWithDefault
+INSERT INTO `product_reviews` (`order_id`,`body`,`rating`,`created_at`) VALUES (?,?,?,?)
+INSERT INTO `product_reviews` (`order_id`,`body`,`rating`,`created_at`,`token`) VALUES (?,?,?,?,?)
+-- Writes.CreateWithKey
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`) VALUES (?,?,?,?,?,?,?,?)
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`,`id`) VALUES (?,?,?,?,?,?,?,?,?)
+-- Writes.CreateWithoutChildren
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`) VALUES (?,?,?,?,?,?,?,?)
+-- Writes.Delete
+UPDATE `orders` SET `deleted_at`=? WHERE `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.DeleteForever
+DELETE FROM `orders` WHERE id = ?
+-- Writes.DeleteIf
+UPDATE `orders` SET `deleted_at`=? WHERE total = ? AND `orders`.`deleted_at` IS NULL
+UPDATE `orders` SET `deleted_at`=? WHERE total = ? AND status = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.DeleteLoaded
+UPDATE `orders` SET `deleted_at`=? WHERE `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.DeleteMany
+DELETE FROM `order_lines` WHERE `order_lines`.`id` = ?
+DELETE FROM `order_lines` WHERE `order_lines`.`id` IN (?,?)
+-- Writes.DeleteRow
+DELETE FROM `order_lines` WHERE order_id = ? AND sku = ?
+-- Writes.DeleteWhere
+UPDATE `orders` SET `deleted_at`=? WHERE status = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.Exec
+UPDATE orders SET status = ? WHERE id IN (?)
+UPDATE orders SET status = ? WHERE id IN (?,?)
+UPDATE orders SET status = ? WHERE id IN (NULL)
+-- Writes.FirstOrCreate
+INSERT INTO `customers` (`created_at`,`updated_at`,`deleted_at`,`name`,`email`,`phone`,`active`,`address_city`,`address_zip_code`) VALUES (?,?,?,?,?,?,?,?,?)
+SELECT * FROM `customers` WHERE `customers`.`email` = ? AND `customers`.`deleted_at` IS NULL ORDER BY `customers`.`id` LIMIT ?
+-- Writes.FirstOrCreateAssign
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?)
+SELECT * FROM `tags` WHERE code = ? ORDER BY `tags`.`code` LIMIT ?
+UPDATE `tags` SET `label`=? WHERE code = ? AND `code` = ?
+-- Writes.FirstOrInit
+SELECT * FROM `tags` WHERE `tags`.`code` = ? ORDER BY `tags`.`code` LIMIT ?
+-- Writes.GenericCreate
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?)
+-- Writes.GenericUpdate
+UPDATE `orders` SET `status`=?,`updated_at`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.Save
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`) VALUES (?,?,?,?,?,?,?,?)
+INSERT INTO `orders` (`created_at`,`updated_at`,`deleted_at`,`customer_id`,`status`,`total`,`placed_at`,`remark`,`id`) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`deleted_at`=VALUES(`deleted_at`),`customer_id`=VALUES(`customer_id`),`status`=VALUES(`status`),`total`=VALUES(`total`),`placed_at`=VALUES(`placed_at`),`remark`=VALUES(`remark`)
+UPDATE `orders` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`customer_id`=?,`status`=?,`total`=?,`placed_at`=?,`remark`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- Writes.SaveLoaded
+SELECT * FROM `orders` WHERE id = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+UPDATE `orders` SET `created_at`=?,`updated_at`=?,`deleted_at`=?,`customer_id`=?,`status`=?,`total`=?,`placed_at`=?,`remark`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- Writes.SaveMany
+INSERT INTO `tags` (`code`,`label`) VALUES (?,?),(?,?) ON DUPLICATE KEY UPDATE `label`=VALUES(`label`)
+-- Writes.Transaction
+INSERT INTO `product_reviews` (`order_id`,`body`,`rating`,`created_at`) VALUES (?,?,?,?)
+SELECT * FROM `orders` WHERE id = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ? FOR UPDATE
+UPDATE `orders` SET `status`=?,`updated_at`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- Writes.TransactionInside
+DELETE FROM `order_lines` WHERE `order_lines`.`id` = ?
+SAVEPOINT sp
+-- Writes.UpdateAll
+UPDATE `orders` SET `total`=?,`updated_at`=? WHERE `orders`.`deleted_at` IS NULL
+-- Writes.UpdateByModel
+UPDATE `orders` SET `remark`=?,`updated_at`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- Writes.UpdateColumn
+UPDATE `orders` SET `total`=total + ? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.UpdateColumnOfOne
+UPDATE `orders` SET `status`=?,`updated_at`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.UpdateExpr
+UPDATE `order_lines` SET `quantity`=quantity - ? WHERE id = ?
+-- Writes.UpdateReturning
+UPDATE `orders` SET `status`=?,`updated_at`=? WHERE status = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.UpdateSubquery
+UPDATE `orders` SET `total`=(SELECT SUM(quantity * unit_price) FROM `order_lines` WHERE order_id = orders.id),`updated_at`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.UpdateTable
+UPDATE `orders` SET `total`=? WHERE id = ?
+-- Writes.UpdatesMap
+UPDATE `orders` SET `remark`=?,`status`=?,`total`=?,`updated_at`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.UpdatesMapIf
+UPDATE `customers` SET `active`=?,`name`=?,`phone`=?,`updated_at`=? WHERE id = ? AND `customers`.`deleted_at` IS NULL
+UPDATE `customers` SET `active`=?,`phone`=?,`updated_at`=? WHERE id = ? AND `customers`.`deleted_at` IS NULL
+UPDATE `customers` SET `name`=?,`phone`=?,`updated_at`=? WHERE id = ? AND `customers`.`deleted_at` IS NULL
+UPDATE `customers` SET `phone`=?,`updated_at`=? WHERE id = ? AND `customers`.`deleted_at` IS NULL
+-- Writes.UpdatesOwn
+UPDATE `customers` SET `updated_at`=?,`active`=? WHERE `customers`.`deleted_at` IS NULL AND `id` = ?
+UPDATE `customers` SET `updated_at`=?,`name`=?,`active`=? WHERE `customers`.`deleted_at` IS NULL AND `id` = ?
+-- Writes.UpdatesSelected
+UPDATE `orders` SET `updated_at`=?,`total`=?,`remark`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- Writes.UpdatesStruct
+UPDATE `orders` SET `updated_at`=?,`status`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+UPDATE `orders` SET `updated_at`=?,`status`=?,`remark`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+UPDATE `orders` SET `updated_at`=?,`status`=?,`total`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+UPDATE `orders` SET `updated_at`=?,`status`=?,`total`=?,`remark`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
