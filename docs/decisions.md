@@ -207,3 +207,45 @@ code that could fool it, they found some that did, and one query it was wrong ab
 Spring Data REST on the class path, requests reach the repository without any code. So
 build files are read as well now. In 19 of the repositories they name it, which made 37
 orders open again.
+
+## SQLAlchemy
+
+SQLAlchemy has its own query values, expression tree and SQL tree, and shares only the
+interpreter with Hibernate. The two have little in common once a query exists:
+SQLAlchemy names every column of an old-style query, adds parentheses by the precedence
+of an operator, and finds tables on its own that nobody joined.
+
+- **A query never changes.** Each call gives a new one that shares its clauses with the
+  old one, like in SQLAlchemy. If two branches of the code end in different queries, they
+  become one whose clauses have conditions. The passes after that see one case at a time.
+- **What Python does is apart from what SQLAlchemy does**, in `src/python.rs`, so that an
+  interpreter for Django can use it.
+- **The real library decides, not its manual.** Besides the functions of the shop, 287
+  single queries are recorded, since most of the rules are about small things: when a
+  label gets a number, or which operator needs parentheses.
+- **Python has a say in conditions.** `a == 1 and b == 2` looks like both and is only the
+  first one, since Python asks the first for its truth and SQLAlchemy says no.
+  ormc prints what is sent, not what was meant.
+- **Python has no types to rely on.** A name that leads to nothing in the program may be
+  a value or a column. If it looks like a column of a class, as `models.Order.total` does,
+  it is a hole and not a `?`.
+- **There are bounds.** Some functions have so many conditions that working them out would
+  take minutes. They are reported as having too many conditions to follow.
+
+The first measurement of 288 repositories gave 26,747 of 32,641 queries (82%), without the
+largest one, in which ormc did not finish. Now it does, and 40,307 of 46,805 queries (86%)
+are understood, or 80% if every repository counts the same. Without the largest one it is
+30,517 of 35,467, which is 86% as well. Of the 11,800 functions that a script had found to have a query, ormc reports one for 95%. The
+repositories were collected with the same searches as for the Python frontend, but later,
+so they are not all the same ones.
+
+What is left is mostly code that decides when it runs: a class or a table that is given as
+a value, values that are set in a loop over the fields of a request, SQL that is put
+together as text, and models that are read from the database.
+
+Of the understood queries, 20 were drawn at random and compared with their source, at most
+one per repository and half of them with conditions. 17 were right. One had the
+wrong half of an `and`, one took the columns of a model from the database for values, and
+one had a condition that left out the test of the loop it came from. The number is from
+before these were fixed. The check also showed that two runs could print the arguments of
+a call in another order, which they no longer do.

@@ -36,11 +36,16 @@ return queryFactory.selectFrom(order).where(where).fetch();
 ```
 
 **Status:** early. It reads QueryDSL (JPA), the repositories and specifications of
-Spring Data, and JPQL, SQL and criteria given to an entity manager in Java and Kotlin and writes what Hibernate 6 sends to MySQL, or to PostgreSQL with `--database postgresql`. Go,
-Python and JavaScript ORMs are meant to follow. There is no release yet: build it
-with `cargo build --release`.
+Spring Data, and JPQL, SQL and criteria given to an entity manager in Java and Kotlin and writes what
+Hibernate 6 sends. In Python it reads SQLAlchemy and writes what version 2.0 sends:
+`select()`, `session.query()` and `Model.query` of Flask-SQLAlchemy, with models in any
+of the usual styles and SQLModel. All of it is for MySQL, or for PostgreSQL with
+`--database postgresql`. ORMs for Go and JavaScript are meant to follow. There is no
+release yet: build it with `cargo build --release`.
 
 ## How far to trust it
+
+Hibernate:
 
 - [tests/hibernate](tests/hibernate) calls 386 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
@@ -50,17 +55,34 @@ with `cargo build --release`.
   with the reason below it.
 - Understood does not have to mean right. Of 120 such queries drawn at random and
   compared with their source, 10 were wrong. Those are fixed, others will be there.
-  Please open an issue for a statement that differs from what your application sends.
+
+SQLAlchemy:
+
+- [tests/sqlalchemy](tests/sqlalchemy) calls 150 functions of a small shop and 287 single
+  queries on a real SQLAlchemy 2.0.59. ormc predicts the same statements for 423 of the
+  437 on MySQL and for 421 on PostgreSQL. It reports the others as not understood.
+- In 288 public repositories it finds about 46,800 queries and understands 86% of them in
+  full, or 80% if every repository counts the same. Three large repositories have 43% of
+  the queries. The work was based on these repositories, so expect less from others.
+- Of 20 understood queries drawn at random and compared with their source, 3 were wrong:
+  two statements and one condition. Those are fixed, others will be there.
+
+Please open an issue for a statement that differs from what your application sends.
 
 The order that a `Pageable` or a `Sort` asks for comes from its callers in the given
 files, without those in tests. Callers elsewhere are not known. If a build file names
 Spring Data REST, which answers requests with the methods of any repository, the order
 stays unknown.
 
-It assumes the naming strategy of Spring Boot. Statements that Hibernate sends on its
-own are not covered: those of `save` and `findById`, and what loads an association later. A value
+For Java and Kotlin it assumes the naming strategy of Spring Boot. Statements that
+Hibernate sends on its own are not covered: those of `save` and `findById`, and what loads an association later. A value
 that is computed in the database is written without the casts that Hibernate puts
 around some parameters.
+
+For SQLAlchemy it also reports what a session sends when it stores, changes or deletes
+an object, and what it loads for a relationship. It does not follow `merge()`, cascades
+to other objects, `subqueryload()`, and models that are only read from the database when
+the code runs. They give a hole.
 
 ## How it works
 
