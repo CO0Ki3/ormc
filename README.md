@@ -81,15 +81,18 @@ SQLAlchemy:
 
 GORM:
 
-- [tests/gorm](tests/gorm) calls 196 functions with all combinations of arguments on a
-  real GORM 1.31.2. For both databases ormc predicts the same statements for 195 of them.
-  The other one adds a condition for every element of a list, which it reports as not
-  understood.
-- In 248 public repositories it finds about 75,500 queries and understands 87% of them
-  in full, or 83% if every repository counts the same. The work was based on these
-  repositories, so expect less from others.
-- Of 20 understood queries drawn at random and compared with their source, 1 was wrong. It
-  showed a second statement that can never be sent. That is fixed.
+- [tests/gorm](tests/gorm) calls 330 functions with all combinations of arguments on a
+  real GORM 1.31.2, also with queries that find nothing and statements that fail. For
+  both databases ormc predicts the same statements for 323 of them, and for 8 of these
+  also some for rows that the test never finds. It reports the other 7 as not understood.
+- In 248 public repositories it finds about 85,600 queries and understands 87% of them in
+  full, or 81% if every repository counts the same. Three large repositories have 26% of
+  the queries. The work was based on these repositories, so expect less from others.
+- Of 20 understood queries drawn at random and compared with their source, 1 was wrong. A
+  separate check of 26 others found 22 right: in the 4 others, statements were missing
+  without a word, such as an `UPDATE` after a `Create`. These are fixed. Of ten queries
+  that the fixes had changed, 3 had a mistake in one of their cases, and these are fixed
+  as well. Others will be there.
 - A script with regular expressions found about 22,200 functions in these repositories that
   send something. For 2% of them ormc reports nothing.
 
@@ -152,12 +155,15 @@ step or in scopes, preloads, joins, subqueries, transactions, associations that 
 saved with a row, soft delete and raw SQL. A `*gorm.DB` that is used twice keeps the
 conditions of the first query, like in GORM.
 
-It assumes that a `*gorm.DB` from outside of the code has no conditions, and that a limit
-from outside is not negative. It does not report, and gives no hole for:
+It assumes that a `*gorm.DB` from outside of the code has no conditions, that a limit
+from outside is not negative, and that a function without source does not change a
+structure that has values already, unless its name says so. Of a structure from
+outside it shows what its associations save, and has a hole for what is below those. It
+does not report, and gives no hole for:
 
 - what `AutoMigrate` and the `Migrator` send, and what plugins and callbacks do,
-- associations below the first level of a structure from outside that is saved,
-- queries of the code that `gorm.io/gen` makes, and those in tests.
+- queries of the code that `gorm.io/gen` makes, and those in tests,
+- what is only sent if two goroutines run in another order than they are written.
 
 ## How it works
 

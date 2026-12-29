@@ -369,20 +369,37 @@ What GORM does was asked from GORM and not remembered: `tests/gorm` records it o
 connection that answers every query with one row or with none.
 
 The first 300 code search results for `"gorm.io/gorm"` in Go gave 249 repositories, and
-248 could be fetched. The first measurement understood 84% of the queries. Later
-it was 50,782 of 57,246 (89%), but the number hid something: it only counts queries that
-ormc reports. A script with regular expressions looked for functions that send
-something, and ormc reported nothing at all for 12% of them. Most of what was missing
-stood after a condition that ormc took for impossible, such as `ctx.Err() == nil`, a
-variable of a package that is set somewhere else, or `old, _ := find(name)`, or in a
-function that is given to another one. Now it has a query for 98% of these functions. It finds 75,548 queries and understands
-65,532 of them (87%), or 83% if every repository counts the same. The most common reasons left are
-functions with too many conditions, which are in few and large repositories, text that
+248 could be fetched. The first measurement understood 84% of the queries. Later it was
+50,782 of 57,246 (89%), but the number hid something: it only counts queries that ormc
+reports. A script with regular expressions looked for functions that send something, and
+ormc reported nothing at all for 12% of them. Most of what was missing stood after a
+condition that ormc took for impossible, such as `ctx.Err() == nil`, a variable of a
+package that is set somewhere else, or `old, _ := find(name)`, or in a function that is
+given to another one.
+
+Of 20 understood queries from repositories without an earlier check, read by the same
+model that wrote the code, 19 were right. Then another reader checked 26 and wrote 133
+small functions to break it. 22 of the 26 were right, and the 4 others had lost
+statements without a word. So the rule became stricter:
+
+- **Nothing is impossible without proof.** A key is only zero if nothing could have set it,
+  and "nothing is sent" needs a key that is zero. A function that is not followed may
+  have changed everything that it gets by its address, unless it only reads it.
+- **A round starts with what the round before may have left**, in variables, maps and
+  fields. `if first` and `if seen[key]` have two answers in a loop.
+- **A structure is copied** where Go copies it, and is the same one behind a pointer.
+- **What is known of a row depends on where it is from.** A row of a query has a key and
+  the associations that were loaded, a new one has a key after `Create`, and one from
+  outside can have anything.
+
+With that it finds 85,575 queries and understands 74,883 of them (87.5%), or 81.5% if
+every repository counts the same. 8,673 of them are in one repository that did not finish
+before. The script finds nothing for 1.7% of the functions. The most common reasons left
+are functions with too many conditions, which are in few and large repositories, text that
 is only known when the code runs, and types and tables that depend on the caller.
 
 As with Hibernate, these are the repositories that the work was based on.
 
-At the end 20 understood queries were drawn from repositories without an earlier check,
-at most one from each and half of them with conditions, and compared with their source
-by the same model that wrote the code. 19 were right. The other one showed a statement for a key that is never
-there, since the query before it had found nothing. The number is from before the fix.
+Of ten queries that these changes had changed, 7 were right. The 3 others showed a case that
+cannot be, because of a text that was asked for as a whole, a pointer to a pointer, and
+the key after `FirstOrCreate`. The number is from before the fix.
