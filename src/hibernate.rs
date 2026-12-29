@@ -11,6 +11,7 @@ mod criteria;
 mod jpql;
 mod lower;
 pub mod mapping;
+mod orders;
 mod query;
 mod querydsl;
 mod spring;

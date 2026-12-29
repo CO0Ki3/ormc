@@ -317,8 +317,23 @@ mod tests {
                 ours.entry(sent.function.clone()).or_default().insert(sql);
             }
         }
-        let theirs = expected(hibernate);
+        let mut theirs = expected(hibernate);
         assert!(theirs.len() > 100);
+        // These only call a repository, whose methods get their orders from them. Without
+        // the callers, the runner asks for none of these orders.
+        let sorted: Vec<String> = theirs
+            .keys()
+            .filter_map(|n| n.strip_prefix("SortedOrders.").map(Into::into))
+            .collect();
+        let mut from_callers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for name in sorted {
+            let sql = theirs.remove(&format!("SortedOrders.{name}")).unwrap();
+            let method = name.split('_').next().unwrap();
+            let method = format!("SortedOrderRepository.{method}");
+            from_callers.entry(method).or_default().extend(sql);
+        }
+        assert_eq!(from_callers.len(), 7);
+        theirs.extend(from_callers);
         let mut wrong = String::new();
         let mut count = 0;
         for (name, theirs) in &theirs {

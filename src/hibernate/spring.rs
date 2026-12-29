@@ -1,7 +1,8 @@
 //! Repositories of Spring Data: queries from the names of methods and from `@Query`.
 
 use super::jpql;
-use super::mapping::{Entity, Model, PropertyKind};
+use super::mapping::{Entity, Model, Property, PropertyKind};
+use super::orders::{self, Callers, Item, Order, Orders};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use super::querydsl::{counting, statements};
 use crate::eval::{Sent, Statements, lower_first};
@@ -10,7 +11,8 @@ use crate::jvm;
 use crate::names::{Names, Type, last};
 use crate::program::*;
 use crate::report::{Dialect, Statement};
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const REPOSITORIES: [&str; 6] = [
@@ -40,6 +42,7 @@ const OWN: [&str; 12] = [
 
 pub fn find(program: &Program, model: &Rc<Model>) -> Vec<Sent> {
     let names = Names::new(program);
+    let callers = OnceCell::new();
     let mut sent = vec![];
     for ty in &names.types {
         let skip = ty
@@ -60,6 +63,8 @@ pub fn find(program: &Program, model: &Rc<Model>) -> Vec<Sent> {
             model,
             ty: *ty,
             entity: key,
+            program,
+            callers: &callers,
         };
         // What it inherits is for the same entity.
         // An interface that is no repository itself has an implementation somewhere.
@@ -113,6 +118,9 @@ struct Repository<'a, 'p> {
     model: &'a Rc<Model>,
     ty: Type<'p>,
     entity: &'a String,
+    program: &'p Program,
+    /// Made for the first method that somebody gives an order.
+    callers: &'a OnceCell<Callers<'a, 'p>>,
 }
 
 /// What a method returns, without what is around it.
@@ -168,8 +176,19 @@ fn argument<'f>(annotation: &'f Annotation, name: &str) -> Option<&'f Expr_> {
 /// Of the program, where `Expr` is one of a query here.
 type Expr_ = crate::program::Expr;
 
-impl Repository<'_, '_> {
-    fn method(&self, function: &Function, sent: &mut Vec<Sent>) {
+impl<'p> Repository<'_, 'p> {
+    /// The page and the order that a method gets, with what its callers ask for.
+    fn paging(&self, function: &'p Function) -> Paging {
+        let mut paging = Paging::of(function);
+        if let Some(param) = paging.page.as_ref().or(paging.sort.as_ref()) {
+            let make = || Callers::new(self.names, self.program);
+            let callers = self.callers.get_or_init(make);
+            paging.asked = callers.asked(function, self.ty, param);
+        }
+        paging
+    }
+
+    fn method(&self, function: &'p Function, sent: &mut Vec<Sent>) {
         let span = function.span;
         let start = sent.len();
         if let Some(query) = annotation(function, "Query").or(annotation(function, "NativeQuery")) {
@@ -215,7 +234,7 @@ impl Repository<'_, '_> {
 
     // ---- @Query
 
-    fn written(&self, function: &Function, annotation: &Annotation, sent: &mut Vec<Sent>) {
+    fn written(&self, function: &'p Function, annotation: &Annotation, sent: &mut Vec<Sent>) {
         let span = function.span;
         let text = |name: &str| argument(annotation, name).map(|e| self.names.constant(self.ty, e));
         let native = last(&annotation.name) == "NativeQuery"
@@ -229,7 +248,7 @@ impl Repository<'_, '_> {
         };
         let entity = &self.model.entities[self.entity];
         let query = query.replace("#{#entityName}", &entity.name);
-        let paged = Paging::of(function);
+        let paged = self.paging(function);
         if native {
             let sql = query.split_whitespace().collect::<Vec<_>>().join(" ");
             let page = (paged.page.is_some() || paged.sort.is_some())
@@ -246,6 +265,7 @@ impl Repository<'_, '_> {
             });
         }
         let find = |name: &str| self.model.find_named(self.ty.file, name).cloned();
+        let text_of = query.clone();
         let read = match jpql::parse(&query, self.model, &find, span) {
             Ok(read) => read,
             Err(why) => return self.hole(why, span, sent),
@@ -260,8 +280,11 @@ impl Repository<'_, '_> {
             None => Ok(self.count(&read, span)),
         };
         let mut query = read;
-        paged.add(&mut query, First::HasNone, span);
-        self.send(query, Guard::ALWAYS, sent);
+        let start = query.clone();
+        let entities = &self.model.entities;
+        let mut find = |item: &Item| written_order(item, &start, &text_of, entities);
+        let guard = paged.add(&mut query, First::HasNone, span, &mut find);
+        self.send(query, guard, sent);
         if page {
             match count {
                 Ok(count) => self.send(count, needed(), sent),
@@ -289,7 +312,7 @@ impl Repository<'_, '_> {
 
     // ---- names
 
-    fn derived(&self, function: &Function, name: &Name, sent: &mut Vec<Sent>) {
+    fn derived(&self, function: &'p Function, name: &Name, sent: &mut Vec<Sent>) {
         let span = function.span;
         let root = Var {
             entity: self.entity.clone(),
@@ -387,8 +410,16 @@ impl Repository<'_, '_> {
         }
         self.graph(function, &build.root, filter, &mut kinds);
         let mut query = query(kinds);
-        Paging::of(function).add(&mut query, First::HasNone, span);
-        self.send(query, Guard::ALWAYS, sent);
+        // Another join of the same table would get in the way.
+        let is_plain = annotation(function, "EntityGraph").is_none()
+            && query.clauses.iter().all(|c| match &c.kind {
+                ClauseKind::Select(items) => matches!(items[..], [Expr::Var(_)]),
+                _ => true,
+            });
+        let mut find = |item: &Item| build.order(item, is_plain);
+        let paging = self.paging(function);
+        let guard = paging.add(&mut query, First::HasNone, span, &mut find);
+        self.send(query, guard, sent);
     }
 
     /// The entity, or only what an interface or a small class of the program asks for.
@@ -528,7 +559,12 @@ pub struct Paging {
     pub page: Option<String>,
     sort: Option<String>,
     limit: Option<String>,
+    /// The orders that callers ask for.
+    asked: Orders,
 }
+
+/// Finds what to join for an order, and what to order by.
+type Find<'f> = &'f mut dyn FnMut(&Item) -> Result<(Vec<ClauseKind>, Expr), String>;
 
 impl Paging {
     /// Of an argument that is a `Sort`, or a `Pageable`.
@@ -543,6 +579,7 @@ impl Paging {
             page,
             sort,
             limit: None,
+            asked: orders::open(),
         }
     }
 
@@ -559,46 +596,143 @@ impl Paging {
             page: named(&["Pageable", "PageRequest"]),
             sort: named(&["Sort"]),
             limit: named(&["Limit"]),
+            asked: orders::open(),
         }
     }
 
+    /// Gives the condition for the query to be sent.
+    ///
     /// `first` tells when there is an offset. Repository methods with a query leave it out
     /// if it is 0, and specifications do not.
-    pub fn add(&self, query: &mut Query, first: First, span: Span) {
-        let mut add = |guard: Guard, kind| query.clauses.push(Clause { guard, kind, span });
+    pub fn add(&self, query: &mut Query, first: First, span: Span, find: Find) -> Guard {
         let holds = |text: String| Guard::atom(&text, Test::Holds(text.clone()));
+        // One of them happens, and the query is only sent if one does.
+        let named = |order: &Order| Guard::atom("the order asked for", Test::Is(order.text()));
+        let only = self.asked.len() == 1;
+        let guard = |order| if only { Guard::ALWAYS } else { named(order) };
+        let cases = self.asked.iter();
+        let cases: Vec<_> = cases.map(|(o, page)| (guard(o), o, page)).collect();
+        let guards = cases.iter().map(|(guard, ..)| guard.clone());
+        let sent = guards.fold(Guard::NEVER, Guard::or);
+        let mut new = vec![];
+        let mut add = |guard: Guard, kind| new.push(Clause { guard, kind, span });
         if let Some(page) = &self.page {
-            let paged = match self.is_made {
-                true => Guard::ALWAYS,
-                false => holds(format!("{page}.isPaged()")),
-            };
-            let offset = match first {
-                First::HasOffset => paged.clone(),
-                First::HasNone => paged.clone().and(holds(format!("{page}.offset > 0"))),
-            };
-            add(
-                offset,
-                ClauseKind::Offset(Expr::Param(format!("{page}.offset"))),
-            );
-            add(
-                paged,
-                ClauseKind::Limit(Expr::Param(format!("{page}.pageSize"))),
-            );
+            let (mut paged, mut offset) = (Guard::NEVER, Guard::NEVER);
+            for (guard, _, known) in &cases {
+                let is_paged = match self.is_made || known.is_paged {
+                    true => guard.clone(),
+                    false => guard.clone().and(holds(format!("{page}.isPaged()"))),
+                };
+                let has_offset = match (first, known.first) {
+                    (First::HasOffset, _) | (_, Some(false)) => Guard::ALWAYS,
+                    (_, Some(true)) => Guard::NEVER,
+                    (_, None) => holds(format!("{page}.offset > 0")),
+                };
+                paged = paged.or(is_paged.clone());
+                offset = offset.or(is_paged.and(has_offset));
+            }
+            let text = |of: &str| Expr::Param(format!("{page}.{of}"));
+            add(offset, ClauseKind::Offset(text("offset")));
+            add(paged, ClauseKind::Limit(text("pageSize")));
         }
         if let Some(limit) = &self.limit {
             let max = Expr::Param(format!("{limit}.max"));
             add(Guard::ALWAYS, ClauseKind::Limit(max));
         }
         let page = self.page.as_ref().map(|page| format!("{page}.sort"));
-        if let Some(sort) = page.or(self.sort.clone()) {
-            let text = format!("{sort}.isSorted()");
-            let order = Expr::Hole(format!("the order that {sort} asks for"));
-            query.clauses.push(Clause {
-                guard: Guard::atom(&text, Test::Holds(text.clone())),
-                kind: ClauseKind::OrderBy(vec![order]),
-                span,
-            });
+        let Some(sort) = page.or(self.sort.clone()) else {
+            query.clauses.extend(new);
+            return sent;
+        };
+        for (guard, order, _) in cases {
+            let items = match order {
+                Order::By(items) => items,
+                Order::Open => {
+                    let hole = Expr::Hole(format!("the order that {sort} asks for"));
+                    let guard = guard.and(holds(format!("{sort}.isSorted()")));
+                    add(guard, ClauseKind::OrderBy(vec![hole]));
+                    continue;
+                }
+            };
+            let mut values = vec![];
+            for item in items {
+                let (joins, value) = match find(item) {
+                    Ok(found) => found,
+                    Err(why) => (vec![], Expr::Hole(why)),
+                };
+                joins.into_iter().for_each(|join| add(guard.clone(), join));
+                values.push(match value {
+                    Expr::Hole(_) => value,
+                    value => Expr::Order {
+                        value: Box::new(value),
+                        descending: item.descending,
+                        nulls_first: None,
+                    },
+                });
+            }
+            if !values.is_empty() {
+                add(guard, ClauseKind::OrderBy(values));
+            }
         }
+        query.clauses.extend(new);
+        sent
+    }
+}
+
+/// An order for a query with a text of its own: by an alias of it, or by a property of its
+/// first entity.
+fn written_order(
+    item: &Item,
+    query: &Query,
+    text: &str,
+    entities: &BTreeMap<String, Entity>,
+) -> Result<(Vec<ClauseKind>, Expr), String> {
+    let why = || format!("the order by {}", item.property);
+    let vars = query.clauses.iter().filter_map(|c| match &c.kind {
+        ClauseKind::From(Expr::Var(var)) => Some(var),
+        ClauseKind::Join { alias, .. } => alias.as_ref(),
+        _ => None,
+    });
+    let vars: Vec<&Var> = vars.collect();
+    let parts: Vec<&str> = item.property.split('.').collect();
+    // It could also be the name of something that is selected.
+    let words = |c: char| !c.is_alphanumeric() && c != '_';
+    let words: Vec<&str> = text.split(words).filter(|w| !w.is_empty()).collect();
+    let named = |w: &[&str]| w[0].eq_ignore_ascii_case("as") && w[1] == parts[0];
+    let (var, rest) = match vars.iter().find(|v| v.name == parts[0]) {
+        Some(var) => (*var, &parts[1..]),
+        None if words.windows(2).any(named) => return Err(why()),
+        None => (*vars.first().ok_or_else(why)?, &parts[..]),
+    };
+    let mut entity = entities.get(&var.entity);
+    let mut inner: Option<&Vec<Property>> = None;
+    let mut value = Expr::Var(var.clone());
+    for (i, part) in rest.iter().enumerate() {
+        let property = match (inner, entity) {
+            (Some(all), _) => all.iter().find(|p| p.name == *part),
+            (None, Some(entity)) => entity.property(part),
+            _ => None,
+        };
+        let property = property.ok_or_else(why)?;
+        let is_last = i + 1 == rest.len();
+        (entity, inner) = match &property.kind {
+            PropertyKind::Column(_) if is_last => (None, None),
+            PropertyKind::ToOne { entity, .. } => (entities.get(entity), None),
+            PropertyKind::Embedded(all) if !is_last => (None, Some(all)),
+            _ => return Err(why()),
+        };
+        value = Expr::Path(Box::new(value), part.to_string());
+    }
+    if rest.is_empty() {
+        return Err(why());
+    }
+    Ok((vec![], ignoring_case(item, value)))
+}
+
+fn ignoring_case(item: &Item, value: Expr) -> Expr {
+    match item.ignores_case {
+        true => Expr::Function("lower".into(), vec![value]),
+        false => value,
     }
 }
 
@@ -807,6 +941,54 @@ struct Build<'m> {
 }
 
 impl Build<'_> {
+    /// An order that a caller asks for. Spring joins what is on the way.
+    fn order(&mut self, item: &Item, is_plain: bool) -> Result<(Vec<ClauseKind>, Expr), String> {
+        let why = || format!("the order by {}", item.property);
+        let Expr::Var(root) = &self.root else {
+            return Err(why());
+        };
+        let parts: Vec<&str> = item.property.split(['.', '_']).collect();
+        let place = Place::Entity(&self.model.entities[&root.entity]);
+        let steps = self.steps(place, &parts).ok_or_else(why)?;
+        let mut at = Some(root.entity.clone());
+        let mut inner: Option<Vec<Property>> = None;
+        for (i, (name, _)) in steps.iter().enumerate() {
+            let entity = at.as_ref().and_then(|e| self.model.entities.get(e));
+            let property = match &inner {
+                Some(all) => all.iter().find(|p| p.name == *name),
+                None => entity.and_then(|e| e.property(name)),
+            };
+            let property = property.ok_or_else(why)?;
+            // Spring only does it for text.
+            let is_last = i + 1 == steps.len();
+            if is_last && item.ignores_case && property.ty != "String" {
+                return Err(why());
+            }
+            (at, inner) = match &property.kind {
+                PropertyKind::Column(_) if is_last => (None, None),
+                PropertyKind::ToOne { entity, .. } => (Some(entity.clone()), None),
+                PropertyKind::Embedded(all) if !is_last => (None, Some(all.clone())),
+                _ => return Err(why()),
+            };
+        }
+        let before = self.joins.len();
+        let value = self.path(&item.property.replace('.', "_"))?;
+        let joins = self.joins[before..]
+            .iter()
+            .map(|(target, var)| ClauseKind::Join {
+                kind: JoinKind::Left,
+                target: target.clone(),
+                alias: Some(var.clone()),
+            });
+        let joins: Vec<_> = joins.collect();
+        // Two orders can need the same join, each under its own condition.
+        self.joins.truncate(before);
+        if !joins.is_empty() && !is_plain {
+            return Err(why());
+        }
+        Ok((joins, ignoring_case(item, value)))
+    }
+
     /// Finds properties in `CustomerHomeCity`, and joins what is on the way.
     fn path(&mut self, name: &str) -> Result<Expr, String> {
         let mut e = self.root.clone();

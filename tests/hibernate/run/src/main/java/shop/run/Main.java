@@ -40,6 +40,8 @@ import shop.Profile;
 import shop.Review;
 import shop.Search;
 import shop.Shapes;
+import shop.SortedOrderRepository;
+import shop.SortedOrders;
 import shop.SpecifiedOrders;
 import shop.Tag;
 
@@ -86,7 +88,8 @@ public class Main {
             }
             var repositories = new JpaRepositoryFactory(manager);
             var specified = new SpecifiedOrders(repositories.getRepository(OrderFinder.class));
-            for (Object target : List.of(new Entities(manager), specified)) {
+            var sorted = new SortedOrders(repositories.getRepository(SortedOrderRepository.class));
+            for (Object target : List.of(new Entities(manager), specified, sorted)) {
                 calls(target, target.getClass(), manager);
             }
             for (Class<?> type : List.of(CustomerRepository.class, OrderRepository.class)) {
