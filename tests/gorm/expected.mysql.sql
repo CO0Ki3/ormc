@@ -1003,6 +1003,8 @@ UPDATE `memos` SET `deleted_at`=?,`text`=?,`updated_at`=? WHERE `memos`.`deleted
 -- Checks.Validate
 INSERT INTO `entries` (`text`) VALUES (?)
 INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+-- Checks.ZeroInside
+INSERT INTO `shelves` (`name`,`rack_id`) VALUES (?,?)
 -- Checks.ZeroStruct
 SELECT * FROM `vendors` WHERE (`vendors`.`name` = ? AND `vendors`.`level` = ?) AND `vendors`.`deleted_at` IS NULL
 SELECT * FROM `vendors` WHERE `vendors`.`deleted_at` IS NULL

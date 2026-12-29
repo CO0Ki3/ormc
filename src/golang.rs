@@ -1459,7 +1459,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             }
             Value::Part(part) => match L::unwrap(part) {
                 Some(Part::Zero(_)) => Guard::ALWAYS,
-                Some(Part::Cell(_)) => self.go_is_nil(value),
+                Some(Part::Cell(_) | Part::Map(_)) => self.go_is_nil(value),
                 Some(Part::Text(pieces)) => match pieces.iter().any(is_there) {
                     true => Guard::NEVER,
                     false => Guard::atom(self.text(value), Test::Is("\"\"".into())),

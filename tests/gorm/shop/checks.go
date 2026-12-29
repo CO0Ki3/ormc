@@ -1468,3 +1468,21 @@ func (p *Checks) NilMap() {
 		p.db.Exec("UPDATE something SET n = 1")
 	}
 }
+
+type Shelf struct {
+	ID     uint
+	Name   string
+	RackID uint
+	Rack   Rack
+}
+
+type Rack struct {
+	ID    uint
+	Notes map[string]string `gorm:"serializer:json"`
+	Marks []string          `gorm:"serializer:json"`
+}
+
+// The rack is zero in all its parts, so it is not saved.
+func (p *Checks) ZeroInside(name string) error {
+	return p.db.Create(&Shelf{Name: name}).Error
+}

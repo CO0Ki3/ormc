@@ -1003,6 +1003,8 @@ UPDATE "memos" SET "deleted_at"=$1,"text"=$2,"updated_at"=$3 WHERE "memos"."dele
 -- Checks.Validate
 INSERT INTO "entries" ("text") VALUES ($1) RETURNING "id"
 INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+-- Checks.ZeroInside
+INSERT INTO "shelves" ("name","rack_id") VALUES ($1,$2) RETURNING "id"
 -- Checks.ZeroStruct
 SELECT * FROM "vendors" WHERE "vendors"."deleted_at" IS NULL
 SELECT * FROM "vendors" WHERE "vendors"."level" = $1 AND "vendors"."deleted_at" IS NULL
