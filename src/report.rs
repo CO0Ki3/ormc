@@ -518,7 +518,9 @@ mod tests {
             }
             for variant in variants(&[&sent], dialect).0 {
                 let all = ours.entry(sent.function.clone()).or_default();
-                all.extend(variant.then.iter().map(|load| exact(&load.statement.sql)));
+                // The recording takes everything back, so nothing is deleted.
+                let then = variant.then.iter().map(|load| exact(&load.statement.sql));
+                all.extend(then.filter(|sql| !sql.contains("unknown: the deletes of")));
                 // The runner asks for no order.
                 if !variant.statement.sql.contains("/* unknown: the order that") {
                     all.insert(format!("{QUERY}{}", plain(&variant.statement.sql)));

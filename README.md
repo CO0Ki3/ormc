@@ -56,9 +56,10 @@ Hibernate:
   on or off. It reports the other four as not understood.
 - A table of 1,205 queries has 15 kinds of associations in every clause, with JPQL,
   QueryDSL, criteria and names of methods. ormc predicts all of them.
-- In 522 public repositories it finds about 26,000 queries and understands 86% of
+- In 522 public repositories it finds about 26,000 queries and understands 84% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
-  with the reason below it.
+  with the reason below it. Of a method such as `deleteByOwner` it only knows the select,
+  and says that a delete for each row follows.
 - Understood does not have to mean right. Of 120 such queries drawn at random and
   compared with their source, 10 were wrong. Those are fixed, others will be there. A
   separate check of 28 random queries with what they load found 25 right, before the

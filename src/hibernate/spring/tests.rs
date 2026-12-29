@@ -357,3 +357,24 @@ class Items(private val items: ItemRepository) {
     assert_eq!(all.iter().filter(default).count(), 2, "{all:?}");
     assert!(all.iter().all(|s| !s.contains("isPaged")), "{all:?}");
 }
+
+#[test]
+fn a_delete_by_name_does_more_than_select() {
+    let text = "package shop; interface Items extends JpaRepository<Item, Long> {
+        void deleteByPrice(int p); List<Item> removeByPrice(int p);
+        @Modifying @Query(\"delete from Item i where i.price = :p\") void drop(int p); }";
+    let mut program = Program::default();
+    for (path, text) in [("Model.java", MODEL), ("Items.java", text)] {
+        let id = FileId(program.files.len() as u32);
+        program.files.push(parse(path, text, id).unwrap());
+    }
+    let report = crate::report::report(&program, Dialect::MySql);
+    let rest =
+        "\n  then for each row\n  /* unknown: the deletes of the row and of what belongs to it */";
+    assert_eq!(report.matches(rest).count(), 2, "{report}");
+    assert!(
+        report.contains("  delete i1_0 from item i1_0 where i1_0.price=?\n\n"),
+        "{report}"
+    );
+    assert!(report.contains("3 queries, 2 of them"), "{report}");
+}
