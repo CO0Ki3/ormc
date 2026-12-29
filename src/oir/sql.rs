@@ -512,6 +512,9 @@ pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Se
             }
             "then" => {
                 let [when] = op.args("\"for what it is sent\"")?;
+                if op.inner().is_empty() {
+                    return op.wrong("expected the statement that is sent after this one");
+                }
                 text.then.push(Then {
                     guard: given.guard(op.when.as_ref(), &mut text.order)?,
                     when: when.value(op.place)?.as_text()?.into(),
@@ -529,6 +532,10 @@ pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Se
                 .pieces
                 .extend(read_pieces([op], given, &mut text.order)?),
         }
+    }
+    // A place that never sends anything has none.
+    if text.pieces.is_empty() && when != Guard::NEVER {
+        return op.wrong("expected at least one `text`, `list` or `hole` in the statement");
     }
     Ok(Sent {
         function: function.value(op.place)?.as_code()?,

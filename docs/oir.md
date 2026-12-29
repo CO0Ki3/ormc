@@ -194,7 +194,8 @@ What has no dialect yet is shown by `ormc steps`, and `--emit` says so.
 
 `sql.statement FUNCTION` is what a function sends, and its line is where. Several with the
 same function and line are the cases of one place in the code. The statement is what its
-pieces give, one behind the other and with nothing between them.
+pieces give, one behind the other and with nothing between them. It has at least one,
+or `when false` if the place never sends anything.
 
 | Operation | Meaning |
 | --- | --- |

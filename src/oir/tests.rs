@@ -224,7 +224,7 @@ fn with_condition(guard: Guard) -> Input {
     guard.atoms(&mut atoms);
     let asks: Vec<String> = atoms.iter().map(Atom::to_string).collect();
     let asks = asks.join(", ");
-    let text = format!("oir 1\nuse sql = 1\nsql.statement f {{\n  asks {asks}\n}}");
+    let text = format!("oir 1\nuse sql = 1\nsql.statement f {{\n  asks {asks}\n  text \"a\"\n}}");
     let mut input = input(&text).unwrap();
     input.sent[0].guard = guard;
     input
@@ -264,7 +264,7 @@ fn a_condition_that_is_too_large_is_an_error() {
             .flat_map(|n| (0..40).map(move |i| format!("{n}{i} == null")));
         let all: Vec<_> = all.collect();
         let text = format!(
-            "oir 1\nuse sql = 1\nsql.statement f {{\n  asks {}\n}}",
+            "oir 1\nuse sql = 1\nsql.statement f {{\n  asks {}\n  text \"a\"\n}}",
             all.join(", ")
         );
         let guard = one.sent.remove(0).guard;
@@ -284,7 +284,7 @@ fn a_condition_that_is_too_large_is_an_error() {
         .map(|(a, b)| format!("{a} and {b}"))
         .collect();
     let text = format!(
-        "oir 1\nuse sql = 1\ngiven $1 = {} or {}\nsql.statement f when $1 or {} {{}}",
+        "oir 1\nuse sql = 1\ngiven $1 = {} or {}\nsql.statement f when $1 or {} {{\n  text \"a\"\n}}",
         cases("a").join(" and "),
         cases("b").join(" and "),
         ands.join(" or ")
@@ -471,6 +471,14 @@ fn an_error_says_where_and_what() {
         (
             inside("for mysql\n for postgresql"),
             "6:2: this statement is for postgresql, not for mysql",
+        ),
+        (
+            inside("note \"a\""),
+            "4:6: expected at least one `text`, `list` or `hole` in the statement",
+        ),
+        (
+            inside("text \"a\"\n  then \"b\" {}"),
+            "6:3: expected the statement that is sent after this one",
         ),
         (inside("partial when a"), "5:16: `partial` has no condition"),
         (
