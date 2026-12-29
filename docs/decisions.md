@@ -77,6 +77,16 @@ takes from them:
 Hibernate is the reference for what the SQL has to mean. It runs on the examples of
 this repository in CI, never on the code ormc reads.
 
+## One interpreter for all ORMs
+
+Following branches, loops, functions and objects is the same work whatever the ORM is,
+so `eval.rs` does it and knows none. It asks a `Library` for what has no source: what
+a call on a query means, which names stand for parts of one, what happens to a part
+that is given away. A library brings values of its own and turns what it has built into
+statements itself, so an ORM that writes SQL in another way does not have to fit into
+the query IR of Hibernate. Functions of a language that its ORMs share have their own
+file, such as `jvm.rs`.
+
 ## The first gate
 
 Before going further, one number had to be good enough: how many queries of public

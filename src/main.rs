@@ -2,17 +2,14 @@ mod dump;
 mod eval;
 mod frontend;
 mod guard;
-mod jpa;
+mod hibernate;
+mod jvm;
 mod names;
 mod program;
-mod query;
-mod querydsl;
 mod report;
-mod sql;
-mod template;
 
 use program::{FileId, Program};
-use sql::Dialect;
+use report::Dialect;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 

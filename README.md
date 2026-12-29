@@ -64,8 +64,8 @@ source ─ frontend ─▶ program IR ─ ORM interpreter ─▶ query IR ─ re
          (language)               (ORM)                         (database)
 ```
 
-A new language needs a frontend, a new ORM an interpreter, a new database a
-renderer. Two rules hold throughout:
+A new language needs a frontend, a new ORM an implementation of `Library` in
+`src/eval.rs`, a new database a renderer. Two rules hold throughout:
 
 - What ormc does not understand becomes a visible hole with a reason. It is
   never dropped, since a query without its filter is a different query.

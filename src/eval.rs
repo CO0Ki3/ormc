@@ -4,52 +4,205 @@
 //! side is recorded together with the condition that leads there. Nothing is
 //! ever run, and what cannot be followed becomes an unknown value with a reason.
 
-use crate::guard::{Guard, Test, allow, exhausted};
-use crate::jpa::Model;
+use crate::guard::{Atom, Guard, Test, allow, exhausted};
 use crate::names::{Callee, Names, Type, last, parent};
 use crate::program::*;
-use crate::query::{self, Query, Var};
+use crate::report::{Dialect, Statement};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// A query that is sent to the database.
-#[derive(Debug)]
 pub struct Sent {
     /// `OrderQueries.search`
     pub function: String,
     pub span: Span,
     /// Sent only if this holds.
     pub guard: Guard,
-    pub query: Query,
+    pub query: Box<dyn Statements>,
+}
+
+/// A query with conditions still open.
+pub trait Statements {
+    fn atoms(&self, out: &mut BTreeSet<Atom>);
+
+    /// The statement if exactly these questions are answered with yes.
+    fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement;
+}
+
+/// Done to one alternative of a value.
+type Work<'w, 'p, L> = &'w mut dyn FnMut(&mut Interpreter<'p, L>, Val<'p, L>) -> Val<'p, L>;
+type Val<'p, L> = Value<'p, <L as Library<'p>>::Part>;
+pub type Args<'p, P> = Vec<(Option<String>, Value<'p, P>)>;
+
+/// What an ORM and the language around it mean. The interpreter follows the code of the
+/// program and asks this for everything that has no source.
+///
+/// A new ORM implements it with values of its own, and does not have to change the
+/// interpreter. The functions of a language that several ORMs share go into a file like
+/// `jvm.rs`.
+pub trait Library<'p>: Sized {
+    /// A value that only the library knows, such as a query that is being built. If it
+    /// changes in place, keep it in the library and let the value be its number.
+    type Part: Clone;
+
+    // ---- where to look
+
+    /// Whether functions in this file can make a query on their own.
+    fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool;
+
+    /// Forgets everything before the next function is followed.
+    fn reset(&mut self);
+
+    /// What was made before a loop with an unknown number of rounds must not simply
+    /// change inside of it. Loops can be nested.
+    fn enter_loop(&mut self);
+    fn leave_loop(&mut self);
+
+    // ---- values
+
+    /// A parameter or a field of which only the type is known.
+    fn typed(
+        me: &Interpreter<'p, Self>,
+        file: &File,
+        ty: &TypeRef,
+        text: &str,
+    ) -> Option<Val<'p, Self>>;
+
+    /// Whether a value of this type can be null.
+    fn nullable(file: &File, ty: &TypeRef) -> bool;
+
+    /// The code that it stands for, for conditions and parameters.
+    fn text(me: &Interpreter<'p, Self>, part: &Self::Part) -> String;
+
+    /// Whether it ends up in a query. False for what only makes queries.
+    fn is_part(_part: &Self::Part) -> bool {
+        true
+    }
+
+    /// When a value counts as true, if that is not what its text says.
+    fn truth(_me: &Interpreter<'p, Self>, _value: &Val<'p, Self>) -> Option<Guard> {
+        None
+    }
+
+    /// An operator with a part on one side.
+    fn operator(
+        me: &mut Interpreter<'p, Self>,
+        op: BinaryOp,
+        left: &Val<'p, Self>,
+        right: &Val<'p, Self>,
+    ) -> Option<Val<'p, Self>>;
+
+    /// `-x` and `!x`
+    fn unary(
+        me: &mut Interpreter<'p, Self>,
+        op: UnaryOp,
+        part: &Self::Part,
+    ) -> Option<Val<'p, Self>>;
+
+    // ---- names
+
+    /// A name that nothing in the program declares.
+    fn name(me: &mut Interpreter<'p, Self>, name: &str, file: &'p File) -> Option<Val<'p, Self>>;
+
+    /// `member` of the type `of`, because an import says so. It is `direct` if the import
+    /// has this name and does not end with a star.
+    fn imported(
+        me: &mut Interpreter<'p, Self>,
+        file: &'p File,
+        of: &str,
+        member: &str,
+        direct: bool,
+    ) -> Option<Val<'p, Self>>;
+
+    /// A name inside of a function whose `this` is a part, if the part has it.
+    fn own_member(
+        me: &mut Interpreter<'p, Self>,
+        part: &Self::Part,
+        name: &str,
+    ) -> Option<Val<'p, Self>>;
+
+    fn member(me: &mut Interpreter<'p, Self>, part: &Self::Part, name: &str) -> Val<'p, Self>;
+
+    /// A member of a type without an object.
+    fn static_member(me: &mut Interpreter<'p, Self>, ty: &str, name: &str)
+    -> Option<Val<'p, Self>>;
+
+    // ---- calls
+
+    /// Whether a value certainly has a method, so that no extension function is meant.
+    fn has_member(me: &Interpreter<'p, Self>, object: &Val<'p, Self>, name: &str) -> bool;
+
+    /// A call with an object, unless an extension function of the program is meant.
+    fn call(
+        me: &mut Interpreter<'p, Self>,
+        object: Val<'p, Self>,
+        name: &str,
+        args: Args<'p, Self::Part>,
+        span: Span,
+    ) -> Val<'p, Self>;
+
+    /// A call without an object, of a function that is not in the program.
+    fn call_function(
+        me: &mut Interpreter<'p, Self>,
+        name: &str,
+        args: Args<'p, Self::Part>,
+        file: &'p File,
+        ty: Option<Type<'p>>,
+        span: Span,
+    ) -> Val<'p, Self>;
+
+    /// A call of `super` that no superclass in the program answers.
+    fn call_super(
+        me: &mut Interpreter<'p, Self>,
+        name: &str,
+        args: &Args<'p, Self::Part>,
+        span: Span,
+    ) -> Option<Val<'p, Self>>;
+
+    /// `new T(...)`, before the types of the program are asked.
+    fn construct(
+        me: &mut Interpreter<'p, Self>,
+        ty: &str,
+        args: &Args<'p, Self::Part>,
+        file: &'p File,
+    ) -> Option<Val<'p, Self>>;
+
+    /// `new T(...)` of a type that is not in the program.
+    fn construct_unknown(
+        me: &mut Interpreter<'p, Self>,
+        ty: &str,
+        args: Args<'p, Self::Part>,
+        span: Span,
+    ) -> Val<'p, Self>;
+
+    /// Code without source gets the part, and may change it.
+    fn escape(me: &mut Interpreter<'p, Self>, part: &Self::Part, to: &str, span: Span);
+
+    /// A query of which nothing is known but the reason for that.
+    fn hole(&self, why: &str, span: Span) -> Box<dyn Statements>;
 }
 
 #[derive(Clone)]
-pub enum Value<'p> {
+pub enum Value<'p, P> {
     Null,
     Unit,
     Bool(Guard),
     Literal(Literal),
     /// Only known when the code runs.
     Symbol(Symbol),
-    /// A part of a query.
-    Expr(query::Expr),
+    /// What only the library knows.
+    Part(P),
     /// A constant of an enum.
     Constant(String, Option<Type<'p>>),
-    Object(Object<'p>),
-    /// Makes queries, as `JPAQueryFactory`.
-    Factory,
-    /// Changes in place, and lives in `Interpreter::queries`.
-    Query(usize),
-    /// `BooleanBuilder`, in `Interpreter::builders`.
-    Builder(usize),
+    Object(Object<'p, P>),
     /// A list with known elements, in `Interpreter::lists`.
     List(usize),
     /// The name of a type, for its static members.
     Type(String),
-    Function(Closure<'p>),
+    Function(Closure<'p, P>),
     /// The first one whose condition holds.
-    Choice(Vec<(Guard, Value<'p>)>),
+    Choice(Vec<(Guard, Value<'p, P>)>),
     Unknown(String),
 }
 
@@ -63,29 +216,37 @@ pub struct Symbol {
 }
 
 #[derive(Clone)]
-pub struct Object<'p> {
+pub struct Object<'p, P> {
     pub ty: Type<'p>,
     pub text: String,
     pub nullable: bool,
-    pub fields: Rc<RefCell<HashMap<String, Value<'p>>>>,
+    pub fields: Rc<RefCell<HashMap<String, Value<'p, P>>>>,
 }
 
 #[derive(Clone)]
-pub enum Closure<'p> {
-    Lambda(&'p Lambda, Rc<Scope<'p>>),
+pub enum Closure<'p, P> {
+    Lambda(&'p Lambda, Rc<Scope<'p, P>>),
     /// `Order::getId` or `this::find`
-    Method(Option<Box<Value<'p>>>, String),
+    Method(Option<Box<Value<'p, P>>>, String),
 }
 
 /// What has ended early, and with which value.
-#[derive(Default)]
-pub struct Frame<'p> {
-    returns: RefCell<Vec<(Guard, Value<'p>)>>,
+pub struct Frame<'p, P> {
+    returns: RefCell<Vec<(Guard, Value<'p, P>)>>,
     /// `Never` in the beginning.
     left: RefCell<Option<Guard>>,
 }
 
-impl Frame<'_> {
+impl<P> Default for Frame<'_, P> {
+    fn default() -> Self {
+        Frame {
+            returns: RefCell::default(),
+            left: RefCell::default(),
+        }
+    }
+}
+
+impl<P> Frame<'_, P> {
     fn left(&self) -> Guard {
         self.left.borrow().clone().unwrap_or(Guard::NEVER)
     }
@@ -106,21 +267,21 @@ enum Kind {
     Plain,
 }
 
-pub struct Scope<'p> {
-    vars: RefCell<HashMap<String, Value<'p>>>,
-    outer: Option<Rc<Scope<'p>>>,
+pub struct Scope<'p, P> {
+    vars: RefCell<HashMap<String, Value<'p, P>>>,
+    outer: Option<Rc<Scope<'p, P>>>,
     /// What `this` is from here on.
-    this: Option<Value<'p>>,
+    this: Option<Value<'p, P>>,
     kind: Kind,
-    frame: Rc<Frame<'p>>,
+    frame: Rc<Frame<'p, P>>,
     label: Option<String>,
     file: &'p File,
     /// The type whose code this is.
     ty: Option<Type<'p>>,
 }
 
-impl<'p> Scope<'p> {
-    fn chain(self: &Rc<Self>) -> impl Iterator<Item = Rc<Scope<'p>>> {
+impl<'p, P> Scope<'p, P> {
+    fn chain(self: &Rc<Self>) -> impl Iterator<Item = Rc<Scope<'p, P>>> {
         std::iter::successors(Some(self.clone()), |s| s.outer.clone())
     }
 }
@@ -134,22 +295,20 @@ const TANGLE: usize = 200_000;
 /// Longer texts are cut, since each may contain the ones before it twice.
 const TEXT: usize = 200;
 
-pub struct Interpreter<'p> {
+pub struct Interpreter<'p, L: Library<'p>> {
+    pub library: L,
     pub names: Names<'p>,
-    pub model: &'p Model,
-    pub queries: Vec<Query>,
-    pub builders: Vec<query::Expr>,
-    pub lists: Vec<Vec<(Guard, Value<'p>)>>,
+    pub lists: Vec<Vec<(Guard, Val<'p, L>)>>,
     pub sent: Vec<Sent>,
     /// What has to hold for the current statement to run.
     pub path: Guard,
-    /// Objects older than these change in a loop with an unknown number of rounds.
-    pub loops: Vec<(usize, usize, usize)>,
-    function: String,
+    /// Lists older than these change in a loop with an unknown number of rounds.
+    loops: Vec<usize>,
     /// What holds because the code would fail otherwise.
     given: Guard,
     /// Files that can make a part of a query, by their address.
     relevant: HashSet<*const File>,
+    function: String,
     depth: usize,
     steps: usize,
     /// `steps` must not go beyond this.
@@ -157,41 +316,26 @@ pub struct Interpreter<'p> {
     muted: usize,
 }
 
-pub fn interpret<'p>(program: &'p Program, model: &'p Model) -> Vec<Sent> {
+pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Sent> {
     let mut interpreter = Interpreter {
+        library,
         names: Names::new(program),
-        model,
-        queries: vec![],
-        builders: vec![],
         lists: vec![],
         sent: vec![],
         path: Guard::ALWAYS,
         loops: vec![],
-        function: String::new(),
         given: Guard::ALWAYS,
         relevant: HashSet::new(),
+        function: String::new(),
         depth: 0,
         steps: 0,
         limit: STEPS,
         muted: 0,
     };
     let types = interpreter.names.types.clone();
-    let direct = |f: &&File| {
-        f.imports.iter().any(|i| {
-            let (of, name) = (last(parent(&i.path)), last(&i.path));
-            i.path.starts_with("com.querydsl")
-                || interpreter
-                    .q_type(f, of)
-                    .or(interpreter.q_type(f, name))
-                    .is_some()
-        })
-    };
-    let mut relevant: HashSet<*const File> = program
-        .files
-        .iter()
-        .filter(direct)
-        .map(|f| f as *const File)
-        .collect();
+    let direct = |f: &&'p File| L::relevant(&interpreter, f);
+    let files = program.files.iter().filter(direct);
+    let mut relevant: HashSet<*const File> = files.map(|f| f as *const File).collect();
     for ty in &types {
         // What they inherit may be a query.
         let mut lineage = interpreter.names.lineage(*ty).into_iter();
@@ -270,7 +414,7 @@ fn clip(text: String) -> String {
     format!("{start}...#{:x}", hasher.finish() as u32)
 }
 
-pub fn symbol<'p>(text: impl Into<String>) -> Value<'p> {
+pub fn symbol<'p, P>(text: impl Into<String>) -> Value<'p, P> {
     Value::Symbol(Symbol {
         text: clip(text.into()),
         nullable: true,
@@ -278,23 +422,18 @@ pub fn symbol<'p>(text: impl Into<String>) -> Value<'p> {
     })
 }
 
-pub fn unknown<'p>(why: impl Into<String>) -> Value<'p> {
+pub fn unknown<'p, P>(why: impl Into<String>) -> Value<'p, P> {
     Value::Unknown(why.into())
 }
 
-const NOT_NULL: [&str; 9] = [
-    "int", "long", "boolean", "double", "float", "short", "byte", "char", "Pageable",
-];
-
-impl<'p> Interpreter<'p> {
+impl<'p, L: Library<'p>> Interpreter<'p, L> {
     fn entry(&mut self, callee: Callee<'p>) {
         let function = callee.function;
         if function.body.is_none() {
             return;
         }
         let owner = callee.owner.map(|id| self.names.types[id]);
-        self.queries.clear();
-        self.builders.clear();
+        self.library.reset();
         self.lists.clear();
         self.loops.clear();
         self.path = Guard::ALWAYS;
@@ -306,7 +445,6 @@ impl<'p> Interpreter<'p> {
             None => function.name.clone(),
         };
         let this = owner.map(|ty| self.object(ty, "this".into(), false));
-        let kotlin = callee.file.path.ends_with(".kt");
         let args = function.params.iter().map(|p| {
             let ty = match (&p.ty, p.vararg) {
                 (Some(ty), true) => Some(TypeRef {
@@ -316,13 +454,13 @@ impl<'p> Interpreter<'p> {
                 }),
                 (ty, _) => ty.clone(),
             };
-            let value = self.typed(callee.file, ty.as_ref(), &p.name, kotlin);
+            let value = self.typed(callee.file, ty.as_ref(), &p.name);
             (p.name.clone(), value)
         });
         let vars: HashMap<_, _> = args.collect();
         let receiver = function.receiver.as_ref();
         let this = match receiver {
-            Some(ty) => Some(self.typed(callee.file, Some(ty), "this", kotlin)),
+            Some(ty) => Some(self.typed(callee.file, Some(ty), "this")),
             None => this,
         };
         let before = self.sent.len();
@@ -338,32 +476,19 @@ impl<'p> Interpreter<'p> {
                 true => "too many conditions to follow",
                 false => "too much code to follow",
             };
-            let hole = query::ClauseKind::Hole(why.into());
             self.given = Guard::ALWAYS;
             self.path = Guard::ALWAYS;
-            self.send_hole(hole, function.span);
+            self.send_unknown(why, function.span);
         }
-    }
-
-    fn send_hole(&mut self, kind: query::ClauseKind, span: Span) {
-        let clause = query::Clause {
-            guard: Guard::ALWAYS,
-            kind,
-            span,
-        };
-        let query = Query {
-            verb: query::Verb::Select,
-            clauses: vec![clause],
-        };
-        self.send(query, span);
     }
 
     /// Something unknown sends a query.
     pub fn send_unknown(&mut self, why: &str, span: Span) {
-        self.send_hole(query::ClauseKind::Hole(why.into()), span);
+        let hole = self.library.hole(why, span);
+        self.send(hole, span);
     }
 
-    pub fn object(&self, ty: Type<'p>, text: String, nullable: bool) -> Value<'p> {
+    pub fn object(&self, ty: Type<'p>, text: String, nullable: bool) -> Value<'p, L::Part> {
         Value::Object(Object {
             ty,
             text,
@@ -373,23 +498,15 @@ impl<'p> Interpreter<'p> {
     }
 
     /// A value of which only the type is known.
-    fn typed(&self, file: &File, ty: Option<&TypeRef>, text: &str, kotlin: bool) -> Value<'p> {
+    pub fn typed(&self, file: &File, ty: Option<&TypeRef>, text: &str) -> Value<'p, L::Part> {
         let Some(ty) = ty else {
             return symbol(text);
         };
+        if let Some(value) = L::typed(self, file, ty, text) {
+            return value;
+        }
         let name = last(&ty.name);
-        let nullable = ty.nullable || !kotlin && !NOT_NULL.contains(&name);
-        if name == "JPAQueryFactory" || name == "JPQLQueryFactory" {
-            return Value::Factory;
-        }
-        if let Some(entity) = self.q_type(file, name) {
-            let name = text.into();
-            return Value::Expr(query::Expr::Var(Var { entity, name }));
-        }
-        let parts = std::iter::once(ty).chain(&ty.args);
-        if parts.map(|t| last(&t.name)).any(is_query_type) {
-            return unknown(format!("{text} comes from the caller"));
-        }
+        let nullable = L::nullable(file, ty);
         if let Some(ty) = self.names.type_named(file, name)
             && !matches!(ty.decl.kind, TypeKind::Object)
         {
@@ -403,32 +520,15 @@ impl<'p> Interpreter<'p> {
         })
     }
 
-    /// `QOrder` is the generated type for `Order`.
-    pub fn q_type(&self, file: &File, name: &str) -> Option<String> {
-        let name = file
-            .imports
-            .iter()
-            .find(|i| i.alias.as_deref() == Some(name))
-            .map_or(name, |i| last(&i.path));
-        let entity = name.strip_prefix('Q')?;
-        let known = |n: &str| self.model.entities.contains_key(n);
-        // Of a nested type, it is `QOuter_Inner`.
-        let inner = entity.rsplit('_').next().unwrap_or(entity);
-        [entity, inner]
-            .into_iter()
-            .find(|n| known(n))
-            .map(String::from)
-    }
-
     // ---- functions
 
     fn run(
         &mut self,
         callee: Callee<'p>,
         ty: Option<Type<'p>>,
-        this: Option<Value<'p>>,
-        vars: HashMap<String, Value<'p>>,
-    ) -> Value<'p> {
+        this: Option<Value<'p, L::Part>>,
+        vars: HashMap<String, Value<'p, L::Part>>,
+    ) -> Value<'p, L::Part> {
         let Some(body) = &callee.function.body else {
             return unknown(format!("{} has no body", callee.function.name));
         };
@@ -457,9 +557,9 @@ impl<'p> Interpreter<'p> {
     pub fn call(
         &mut self,
         callee: Callee<'p>,
-        this: Option<Value<'p>>,
-        args: Vec<(Option<String>, Value<'p>)>,
-    ) -> Value<'p> {
+        this: Option<Value<'p, L::Part>>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
+    ) -> Value<'p, L::Part> {
         let vars = self.bind(&callee.function.params, args, callee, &this);
         // What a public function sends on its own is reported as its own query.
         let own = !callee.function.is_private
@@ -489,10 +589,10 @@ impl<'p> Interpreter<'p> {
     fn bind(
         &mut self,
         params: &'p [Param],
-        args: Vec<(Option<String>, Value<'p>)>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
         callee: Callee<'p>,
-        this: &Option<Value<'p>>,
-    ) -> HashMap<String, Value<'p>> {
+        this: &Option<Value<'p, L::Part>>,
+    ) -> HashMap<String, Value<'p, L::Part>> {
         let mut vars = HashMap::new();
         let mut positional = vec![];
         for (name, value) in args {
@@ -539,20 +639,21 @@ impl<'p> Interpreter<'p> {
         vars
     }
 
-    pub fn list(&mut self, values: Vec<Value<'p>>) -> Value<'p> {
+    pub fn list(&mut self, values: Vec<Value<'p, L::Part>>) -> Value<'p, L::Part> {
         let values = values.into_iter().map(|v| (Guard::ALWAYS, v)).collect();
         self.guarded_list(values)
     }
 
-    pub fn guarded_list(&mut self, values: Vec<(Guard, Value<'p>)>) -> Value<'p> {
+    pub fn guarded_list(&mut self, values: Vec<(Guard, Value<'p, L::Part>)>) -> Value<'p, L::Part> {
         self.lists.push(values);
         Value::List(self.lists.len() - 1)
     }
 
     /// Whether a value is, or can lead to, a part of a query.
-    pub fn is_part(&self, value: &Value<'p>) -> bool {
+    pub fn is_part(&self, value: &Value<'p, L::Part>) -> bool {
         match value {
-            Value::Expr(_) | Value::Query(_) | Value::Builder(_) | Value::Function(_) => true,
+            Value::Part(part) => L::is_part(part),
+            Value::Function(_) => true,
             Value::Unknown(_) => true,
             Value::List(id) => self.lists[*id].iter().any(|(_, v)| self.is_part(v)),
             Value::Choice(items) => items.iter().any(|(_, v)| self.is_part(v)),
@@ -561,18 +662,22 @@ impl<'p> Interpreter<'p> {
     }
 
     /// Calls a function value.
-    pub fn apply(&mut self, function: &Value<'p>, args: Vec<Value<'p>>) -> Value<'p> {
+    pub fn apply(
+        &mut self,
+        function: &Value<'p, L::Part>,
+        args: Vec<Value<'p, L::Part>>,
+    ) -> Value<'p, L::Part> {
         self.apply_with(function, None, args, None)
     }
 
     /// `this` is what the names inside of `apply { }` belong to.
     pub fn apply_with(
         &mut self,
-        function: &Value<'p>,
-        this: Option<Value<'p>>,
-        args: Vec<Value<'p>>,
+        function: &Value<'p, L::Part>,
+        this: Option<Value<'p, L::Part>>,
+        args: Vec<Value<'p, L::Part>>,
         name: Option<&str>,
-    ) -> Value<'p> {
+    ) -> Value<'p, L::Part> {
         match self.settle(function.clone()) {
             Value::Function(Closure::Lambda(lambda, outer)) => {
                 if self.depth >= DEPTH {
@@ -615,10 +720,10 @@ impl<'p> Interpreter<'p> {
                 let args = args.into_iter().map(|v| (None, v));
                 match object {
                     Some(object) if !matches!(*object, Value::Type(_)) => {
-                        self.call_member(*object, &name, args.collect(), Span::NOWHERE)
+                        L::call(self, *object, &name, args.collect(), Span::NOWHERE)
                     }
                     Some(ty) if name == "new" => {
-                        self.call_member(*ty, "new", args.collect(), Span::NOWHERE)
+                        L::call(self, *ty, "new", args.collect(), Span::NOWHERE)
                     }
                     // `Order::getId` takes the object as its first argument, a static
                     // method does not.
@@ -634,7 +739,7 @@ impl<'p> Interpreter<'p> {
                             return unknown(format!("{name} without an object"));
                         }
                         let object = args.remove(0).1;
-                        self.call_member(object, &name, args, Span::NOWHERE)
+                        L::call(self, object, &name, args, Span::NOWHERE)
                     }
                     None => unknown(format!("the function {name}")),
                 }
@@ -655,7 +760,7 @@ impl<'p> Interpreter<'p> {
     // ---- statements
 
     /// What has to hold for the next statement to run.
-    fn alive(&self, scope: &Rc<Scope<'p>>) -> Guard {
+    fn alive(&self, scope: &Rc<Scope<'p, L::Part>>) -> Guard {
         let mut guard = self.path.clone();
         for scope in scope.chain() {
             guard = guard.and(scope.frame.left().negate());
@@ -666,7 +771,7 @@ impl<'p> Interpreter<'p> {
         guard
     }
 
-    fn stmts(&mut self, stmts: &'p [Stmt], scope: &Rc<Scope<'p>>) {
+    fn stmts(&mut self, stmts: &'p [Stmt], scope: &Rc<Scope<'p, L::Part>>) {
         for stmt in stmts {
             if self.steps > self.limit || exhausted() {
                 return;
@@ -682,7 +787,11 @@ impl<'p> Interpreter<'p> {
     }
 
     /// Runs statements that may be the value of a block.
-    fn block_value(&mut self, stmts: &'p [Stmt], scope: &Rc<Scope<'p>>) -> Value<'p> {
+    fn block_value(
+        &mut self,
+        stmts: &'p [Stmt],
+        scope: &Rc<Scope<'p, L::Part>>,
+    ) -> Value<'p, L::Part> {
         let Some((last, first)) = stmts.split_last() else {
             return Value::Unit;
         };
@@ -739,7 +848,7 @@ impl<'p> Interpreter<'p> {
         value
     }
 
-    fn nested(&self, outer: &Rc<Scope<'p>>, kind: Kind) -> Rc<Scope<'p>> {
+    fn nested(&self, outer: &Rc<Scope<'p, L::Part>>, kind: Kind) -> Rc<Scope<'p, L::Part>> {
         Rc::new(Scope {
             vars: RefCell::default(),
             outer: Some(outer.clone()),
@@ -753,7 +862,11 @@ impl<'p> Interpreter<'p> {
     }
 
     /// Does something under one more condition, unless it cannot hold.
-    fn under(&mut self, guard: Guard, work: impl FnOnce(&mut Self) -> Value<'p>) -> Value<'p> {
+    fn under(
+        &mut self,
+        guard: Guard,
+        work: impl FnOnce(&mut Self) -> Value<'p, L::Part>,
+    ) -> Value<'p, L::Part> {
         let path = self.path.clone().and(guard);
         if !path.possible() {
             return Value::Unit;
@@ -764,7 +877,7 @@ impl<'p> Interpreter<'p> {
         value
     }
 
-    fn stmt(&mut self, stmt: &'p Stmt, scope: &Rc<Scope<'p>>) {
+    fn stmt(&mut self, stmt: &'p Stmt, scope: &Rc<Scope<'p, L::Part>>) {
         match &stmt.kind {
             StmtKind::Let { name, init, ty } => {
                 let value = match (init, ty) {
@@ -888,15 +1001,33 @@ impl<'p> Interpreter<'p> {
     }
 
     /// An unknown number of rounds: followed once, with all changes to the outside unknown.
-    fn rounds(&mut self, scope: &Rc<Scope<'p>>, work: impl FnOnce(&mut Self, &Rc<Scope<'p>>)) {
-        let sizes = (self.queries.len(), self.builders.len(), self.lists.len());
-        self.loops.push(sizes);
+    fn rounds(
+        &mut self,
+        scope: &Rc<Scope<'p, L::Part>>,
+        work: impl FnOnce(&mut Self, &Rc<Scope<'p, L::Part>>),
+    ) {
+        self.enter_loop();
         let round = self.nested(scope, Kind::Loop);
         work(self, &round);
-        self.loops.pop();
+        self.leave_loop();
     }
 
-    fn target(&self, from: &Exit, scope: &Rc<Scope<'p>>) -> Rc<Scope<'p>> {
+    pub fn enter_loop(&mut self) {
+        self.loops.push(self.lists.len());
+        self.library.enter_loop();
+    }
+
+    pub fn leave_loop(&mut self) {
+        self.loops.pop();
+        self.library.leave_loop();
+    }
+
+    /// Whether a list is older than a loop that is being followed.
+    pub fn is_outside(&self, list: usize) -> bool {
+        self.loops.last().is_some_and(|lists| list < *lists)
+    }
+
+    fn target(&self, from: &Exit, scope: &Rc<Scope<'p, L::Part>>) -> Rc<Scope<'p, L::Part>> {
         let found = scope.chain().find(|s| match from {
             Exit::Function => s.kind == Kind::Function,
             Exit::Block => s.kind == Kind::Block,
@@ -908,7 +1039,7 @@ impl<'p> Interpreter<'p> {
     }
 
     /// Nothing between here and there goes on.
-    fn leave(&self, scope: &Rc<Scope<'p>>, target: &Rc<Scope<'p>>) {
+    fn leave(&self, scope: &Rc<Scope<'p, L::Part>>, target: &Rc<Scope<'p, L::Part>>) {
         for s in scope.chain() {
             s.frame.leave(self.path.clone());
             if Rc::ptr_eq(&s, target) {
@@ -917,7 +1048,12 @@ impl<'p> Interpreter<'p> {
         }
     }
 
-    fn assign(&mut self, target: &'p Expr, value: Value<'p>, scope: &Rc<Scope<'p>>) {
+    fn assign(
+        &mut self,
+        target: &'p Expr,
+        value: Value<'p, L::Part>,
+        scope: &Rc<Scope<'p, L::Part>>,
+    ) {
         match &target.kind {
             ExprKind::Name(name) => {
                 let mut in_loop = false;
@@ -955,16 +1091,16 @@ impl<'p> Interpreter<'p> {
 
     // ---- values
 
-    pub fn this(&self, scope: &Rc<Scope<'p>>) -> Option<Value<'p>> {
+    pub fn this(&self, scope: &Rc<Scope<'p, L::Part>>) -> Option<Value<'p, L::Part>> {
         scope.chain().find_map(|s| s.this.clone())
     }
 
     /// Without the alternatives that are impossible here.
-    pub fn settle(&self, value: Value<'p>) -> Value<'p> {
+    pub fn settle(&self, value: Value<'p, L::Part>) -> Value<'p, L::Part> {
         let Value::Choice(items) = value else {
             return value;
         };
-        let mut flat: Vec<(Guard, Value<'p>)> = vec![];
+        let mut flat: Vec<(Guard, Value<'p, L::Part>)> = vec![];
         let mut rest = self.path.clone();
         for (guard, value) in items {
             let here = rest.clone().and(guard.clone());
@@ -994,11 +1130,7 @@ impl<'p> Interpreter<'p> {
     }
 
     /// Does the same with every alternative.
-    pub fn each(
-        &mut self,
-        value: Value<'p>,
-        work: &mut dyn FnMut(&mut Self, Value<'p>) -> Value<'p>,
-    ) -> Value<'p> {
+    pub fn each(&mut self, value: Value<'p, L::Part>, work: Work<'_, 'p, L>) -> Value<'p, L::Part> {
         match self.settle(value) {
             Value::Choice(items) => {
                 let mut out = vec![];
@@ -1015,7 +1147,7 @@ impl<'p> Interpreter<'p> {
         }
     }
 
-    pub fn is_null(&self, value: &Value<'p>) -> Guard {
+    pub fn is_null(&self, value: &Value<'p, L::Part>) -> Guard {
         match value {
             Value::Null | Value::Unit => Guard::ALWAYS,
             Value::Symbol(s) if s.nullable => Guard::atom(&s.text, Test::Null),
@@ -1033,7 +1165,10 @@ impl<'p> Interpreter<'p> {
         }
     }
 
-    pub fn truth(&self, value: &Value<'p>) -> Guard {
+    pub fn truth(&self, value: &Value<'p, L::Part>) -> Guard {
+        if let Some(truth) = L::truth(self, value) {
+            return truth;
+        }
         match value {
             Value::Bool(guard) => guard.clone(),
             Value::Literal(Literal::Bool(b)) if *b => Guard::ALWAYS,
@@ -1059,7 +1194,7 @@ impl<'p> Interpreter<'p> {
     }
 
     /// The code that a value stands for, for conditions and parameters.
-    pub fn text(&self, value: &Value<'p>) -> String {
+    pub fn text(&self, value: &Value<'p, L::Part>) -> String {
         clip(match value {
             Value::Null => "null".into(),
             Value::Unit => "nothing".into(),
@@ -1071,11 +1206,7 @@ impl<'p> Interpreter<'p> {
             Value::Symbol(s) => s.text.clone(),
             Value::Object(o) => o.text.clone(),
             Value::Constant(name, _) | Value::Type(name) => name.clone(),
-            Value::Expr(query::Expr::Param(text)) => text.clone(),
-            Value::Expr(_) => "an expression".into(),
-            Value::Factory => "the query factory".into(),
-            Value::Query(_) => "a query".into(),
-            Value::Builder(_) => "a builder".into(),
+            Value::Part(part) => L::text(self, part),
             Value::List(id) => {
                 let items: Vec<_> = self.lists[*id].iter().map(|(_, v)| self.text(v)).collect();
                 format!("[{}]", items.join(", "))
@@ -1089,7 +1220,7 @@ impl<'p> Interpreter<'p> {
         })
     }
 
-    pub fn equal(&self, a: &Value<'p>, b: &Value<'p>) -> Guard {
+    pub fn equal(&self, a: &Value<'p, L::Part>, b: &Value<'p, L::Part>) -> Guard {
         match (a, b) {
             (Value::Choice(items), other) | (other, Value::Choice(items)) => {
                 let (mut found, mut before) = (Guard::NEVER, Guard::NEVER);
@@ -1126,7 +1257,7 @@ impl<'p> Interpreter<'p> {
         }
     }
 
-    pub fn eval(&mut self, expr: &'p Expr, scope: &Rc<Scope<'p>>) -> Value<'p> {
+    pub fn eval(&mut self, expr: &'p Expr, scope: &Rc<Scope<'p, L::Part>>) -> Value<'p, L::Part> {
         self.steps += 1;
         if self.steps > self.limit || exhausted() {
             return unknown("too much code to follow");
@@ -1135,7 +1266,7 @@ impl<'p> Interpreter<'p> {
             ExprKind::Name(name) => self.name(name, scope),
             ExprKind::This(None) => self.this(scope).unwrap_or_else(|| symbol("this")),
             ExprKind::This(Some(label)) => {
-                let named = |s: &Rc<Scope<'p>>| {
+                let named = |s: &Rc<Scope<'p, L::Part>>| {
                     s.this.is_some()
                         && (s.label.as_ref() == Some(label)
                             || s.outer.is_none() && s.ty.is_some_and(|t| t.decl.name == *label))
@@ -1219,14 +1350,16 @@ impl<'p> Interpreter<'p> {
             }
             ExprKind::Unary { op, value } => {
                 let value = self.eval(value, scope);
+                if let Value::Part(part) = &value
+                    && let Some(value) = L::unary(self, *op, part)
+                {
+                    return value;
+                }
                 match op {
                     UnaryOp::Not => Value::Bool(self.truth(&value).negate()),
                     UnaryOp::Minus => match value {
                         Value::Literal(Literal::Number(n)) => {
                             Value::Literal(Literal::Number(format!("-{n}")))
-                        }
-                        Value::Expr(e) => {
-                            Value::Expr(query::Expr::Function("negate".into(), vec![e]))
                         }
                         value => self.computed(format!("-{}", self.text(&value))),
                     },
@@ -1317,7 +1450,7 @@ impl<'p> Interpreter<'p> {
     }
 
     /// A `when` or `switch` with a value and without `else` names all cases there are.
-    fn exhaustive(&mut self, stmts: &'p [Stmt], scope: &Rc<Scope<'p>>) {
+    fn exhaustive(&mut self, stmts: &'p [Stmt], scope: &Rc<Scope<'p, L::Part>>) {
         let Some(mut last) = stmts.last() else {
             return;
         };
@@ -1344,7 +1477,7 @@ impl<'p> Interpreter<'p> {
     }
 
     /// Computed from others when the code runs, and never null.
-    pub fn computed(&self, text: String) -> Value<'p> {
+    pub fn computed(&self, text: String) -> Value<'p, L::Part> {
         Value::Symbol(Symbol {
             text: clip(text),
             nullable: false,
@@ -1357,8 +1490,8 @@ impl<'p> Interpreter<'p> {
         op: BinaryOp,
         left: &'p Expr,
         right: &'p Expr,
-        scope: &Rc<Scope<'p>>,
-    ) -> Value<'p> {
+        scope: &Rc<Scope<'p, L::Part>>,
+    ) -> Value<'p, L::Part> {
         let left = self.eval(left, scope);
         if matches!(op, BinaryOp::And | BinaryOp::Or) {
             let left = self.truth(&left);
@@ -1381,13 +1514,17 @@ impl<'p> Interpreter<'p> {
         }
         let right = self.eval(right, scope);
         let (left, right) = (self.settle(left), self.settle(right));
+        let parts = self.is_part(&left) || self.is_part(&right);
+        if parts && let Some(value) = L::operator(self, op, &left, &right) {
+            return value;
+        }
         match op {
             BinaryOp::Eq => return Value::Bool(self.equal(&left, &right)),
             BinaryOp::Ne => return Value::Bool(self.equal(&left, &right).negate()),
             _ => {}
         }
-        if self.is_part(&left) || self.is_part(&right) {
-            return self.operator(op, left, right);
+        if parts {
+            return unknown("an operator on a part of a query");
         }
         let sign = match op {
             BinaryOp::Lt => "<",
@@ -1435,8 +1572,8 @@ impl<'p> Interpreter<'p> {
     pub fn args(
         &mut self,
         args: &'p [Arg],
-        scope: &Rc<Scope<'p>>,
-    ) -> Vec<(Option<String>, Value<'p>)> {
+        scope: &Rc<Scope<'p, L::Part>>,
+    ) -> Vec<(Option<String>, Value<'p, L::Part>)> {
         let mut out = vec![];
         for arg in args {
             let value = self.eval(&arg.value, scope);
@@ -1457,7 +1594,7 @@ impl<'p> Interpreter<'p> {
     // ---- names
 
     /// `a.b.QOrder.order` or `java.util.Objects`, where the first name is a package.
-    fn qualified(&self, expr: &Expr, scope: &Rc<Scope<'p>>) -> Option<Value<'p>> {
+    fn qualified(&self, expr: &Expr, scope: &Rc<Scope<'p, L::Part>>) -> Option<Value<'p, L::Part>> {
         fn path(expr: &Expr) -> Option<String> {
             match &expr.kind {
                 ExprKind::Name(name) => Some(name.clone()),
@@ -1478,7 +1615,7 @@ impl<'p> Interpreter<'p> {
             .then(|| Value::Type(last(&path).into()))
     }
 
-    fn name(&mut self, name: &str, scope: &Rc<Scope<'p>>) -> Value<'p> {
+    fn name(&mut self, name: &str, scope: &Rc<Scope<'p, L::Part>>) -> Value<'p, L::Part> {
         for s in scope.chain() {
             let found = s.vars.borrow().get(name).cloned();
             if let Some(value) = found {
@@ -1517,56 +1654,23 @@ impl<'p> Interpreter<'p> {
                 Value::Type(name.into())
             };
         }
-        // A superclass without source has it.
-        let lower = name.to_lowercase();
-        if lower.ends_with("queryfactory") {
-            return Value::Factory;
-        }
-        symbol(name)
+        L::name(self, name, scope.file).unwrap_or_else(|| symbol(name))
     }
 
     /// A member of what `this` is, if it certainly has one of this name.
-    fn own_member(&mut self, this: &Value<'p>, name: &str) -> Option<Value<'p>> {
+    fn own_member(&mut self, this: &Value<'p, L::Part>, name: &str) -> Option<Value<'p, L::Part>> {
         match self.settle(this.clone()) {
             Value::Object(object) => {
                 let known = object.fields.borrow().contains_key(name);
                 (known || self.names.field(object.ty, name).is_some())
                     .then(|| self.member(&Value::Object(object), name))
             }
-            Value::Expr(e) => {
-                let entity = self.entity_of(&e)?;
-                self.model.entities[&entity].property(name)?;
-                Some(Value::Expr(query::Expr::Path(Box::new(e), name.into())))
-            }
+            Value::Part(part) => L::own_member(self, &part, name),
             _ => None,
         }
     }
 
-    /// The entity that an expression stands for.
-    pub fn entity_of(&self, expr: &query::Expr) -> Option<String> {
-        use crate::jpa::PropertyKind;
-        match expr {
-            query::Expr::Var(var) => Some(var.entity.clone()),
-            query::Expr::Path(object, name) => {
-                let entity = self.entity_of(object)?;
-                match &self.model.entities.get(&entity)?.property(name)?.kind {
-                    PropertyKind::ToOne { entity, .. }
-                    | PropertyKind::Inverse { entity, .. }
-                    | PropertyKind::Many { entity, .. }
-                    | PropertyKind::Link { entity, .. }
-                    | PropertyKind::LinkInverse { entity, .. } => self
-                        .model
-                        .entities
-                        .contains_key(entity)
-                        .then(|| entity.clone()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    fn imported(&mut self, name: &str, file: &'p File) -> Option<Value<'p>> {
+    fn imported(&mut self, name: &str, file: &'p File) -> Option<Value<'p, L::Part>> {
         let named =
             |i: &&Import| !i.wildcard && i.alias.as_deref().unwrap_or(last(&i.path)) == name;
         let direct = file.imports.iter().filter(named).map(|i| {
@@ -1580,12 +1684,8 @@ impl<'p> Interpreter<'p> {
             .chain(wildcard.map(|i| (last(&i.path), name, false)))
             .collect();
         for (of, member, direct) in candidates {
-            if let Some(entity) = self.q_type(file, of) {
-                let default = lower_first(&entity);
-                if direct || member == default || member == format!("{default}1") {
-                    let name = member.into();
-                    return Some(Value::Expr(query::Expr::Var(Var { entity, name })));
-                }
+            if let Some(value) = L::imported(self, file, of, member, direct) {
+                return Some(value);
             }
             if of.starts_with(char::is_uppercase)
                 && let Some(ty) = self.names.type_named(file, of)
@@ -1607,7 +1707,7 @@ impl<'p> Interpreter<'p> {
         file: &'p File,
         ty: Option<Type<'p>>,
         text: &str,
-    ) -> Value<'p> {
+    ) -> Value<'p, L::Part> {
         let body = field.getter.as_ref();
         if self.depth >= DEPTH {
             return unknown(format!("{} depends on itself", field.name));
@@ -1635,10 +1735,10 @@ impl<'p> Interpreter<'p> {
             self.depth -= 1;
             return value;
         }
-        self.typed(file, field.ty.as_ref(), text, file.path.ends_with(".kt"))
+        self.typed(file, field.ty.as_ref(), text)
     }
 
-    pub fn member(&mut self, object: &Value<'p>, name: &str) -> Value<'p> {
+    pub fn member(&mut self, object: &Value<'p, L::Part>, name: &str) -> Value<'p, L::Part> {
         match object {
             Value::Object(o) => {
                 if let Some(value) = o.fields.borrow().get(name) {
@@ -1652,26 +1752,14 @@ impl<'p> Interpreter<'p> {
                 match self.names.field(o.ty, name) {
                     // The initial value of an object from outside may have changed.
                     Some((field, owner)) if o.text != "this" && field.getter.is_none() => {
-                        let kotlin = owner.file.path.ends_with(".kt");
-                        self.typed(owner.file, field.ty.as_ref(), &text, kotlin)
+                        self.typed(owner.file, field.ty.as_ref(), &text)
                     }
                     Some((field, owner)) => self.field_value(field, owner.file, Some(owner), &text),
                     None => symbol(text),
                 }
             }
             Value::Type(ty) => self.static_member(ty, name),
-            Value::Expr(query::Expr::Hole(_)) => object.clone(),
-            Value::Expr(e) => match name {
-                "_super" => object.clone(),
-                // Kotlin reads `isNull()` like a property.
-                _ if name.starts_with("is")
-                    && self.has_member(object, name)
-                    && self.entity_of(e).is_none() =>
-                {
-                    self.call_member(object.clone(), name, vec![], Span::NOWHERE)
-                }
-                _ => Value::Expr(query::Expr::Path(Box::new(e.clone()), name.into())),
-            },
+            Value::Part(part) => L::member(self, part, name),
             Value::Constant(constant, Some(ty)) => {
                 let args = ty.decl.constants.iter().find(|c| c.name == *constant);
                 let index = ty
@@ -1710,18 +1798,13 @@ impl<'p> Interpreter<'p> {
                 }
             }
             Value::Unknown(_) => object.clone(),
-            Value::Query(_) | Value::Builder(_) if name == "value" => {
-                self.call_member(object.clone(), "getValue", vec![], Span::NOWHERE)
-            }
             other => symbol(format!("{}.{name}", self.text(other))),
         }
     }
 
-    fn static_member(&mut self, ty: &str, name: &str) -> Value<'p> {
-        // The file only matters if two types share a name.
-        if let Some(entity) = ty.strip_prefix('Q').and_then(|_| self.q_anywhere(ty)) {
-            let name = name.into();
-            return Value::Expr(query::Expr::Var(Var { entity, name }));
+    fn static_member(&mut self, ty: &str, name: &str) -> Value<'p, L::Part> {
+        if let Some(value) = L::static_member(self, ty, name) {
+            return value;
         }
         if let Some(found) = self.type_anywhere(ty) {
             if found.decl.constants.iter().any(|c| c.name == name) {
@@ -1730,9 +1813,6 @@ impl<'p> Interpreter<'p> {
             if let Some((field, owner)) = self.names.field(found, name) {
                 return self.field_value(field, owner.file, Some(owner), &format!("{ty}.{name}"));
             }
-        }
-        if let Some(value) = self.library_constant(ty, name) {
-            return value;
         }
         if name.starts_with(char::is_uppercase) {
             let shouting = name.chars().all(|c| !c.is_lowercase());
@@ -1745,22 +1825,15 @@ impl<'p> Interpreter<'p> {
         symbol(format!("{ty}.{name}"))
     }
 
-    pub fn q_anywhere(&self, ty: &str) -> Option<String> {
-        let entity = ty.strip_prefix('Q')?;
-        let inner = entity.rsplit('_').next().unwrap_or(entity);
-        let known = |n: &&str| self.model.entities.contains_key(*n);
-        [entity, inner].into_iter().find(known).map(String::from)
-    }
-
     // ---- calls
 
     fn call_name(
         &mut self,
         name: &str,
-        args: Vec<(Option<String>, Value<'p>)>,
-        scope: &Rc<Scope<'p>>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
+        scope: &Rc<Scope<'p, L::Part>>,
         span: Span,
-    ) -> Value<'p> {
+    ) -> Value<'p, L::Part> {
         for s in scope.chain() {
             let found = s.vars.borrow().get(name).cloned();
             if let Some(value) = found {
@@ -1781,8 +1854,8 @@ impl<'p> Interpreter<'p> {
                     }
                 }
                 this => {
-                    if self.has_member(&this, name) {
-                        return self.call_member(this, name, args, span);
+                    if L::has_member(self, &this, name) {
+                        return L::call(self, this, name, args, span);
                     }
                 }
             }
@@ -1804,33 +1877,7 @@ impl<'p> Interpreter<'p> {
         if name.starts_with(char::is_uppercase) {
             return self.construct(name, args, scope.file, span);
         }
-        let support = |t: &str| t.ends_with("RepositorySupport");
-        if matches!(name, "from" | "update" | "delete" | "select" | "selectFrom")
-            && scope.ty.is_some_and(|t| self.names.extends(t, &support))
-        {
-            return self.call_member(Value::Factory, name, args, span);
-        }
-        // `import static ...JPAExpressions.select`
-        let of = scope.file.imports.iter().find_map(|i| {
-            let of = parent(&i.path);
-            (!i.wildcard && last(&i.path) == name && !of.is_empty()).then(|| last(of).to_string())
-        });
-        let library = [
-            "JPAExpressions",
-            "Expressions",
-            "Projections",
-            "ExpressionUtils",
-            "GroupBy",
-        ];
-        let of = of.or_else(|| {
-            let mut wildcards = scope.file.imports.iter().filter(|i| i.wildcard);
-            let found = wildcards.find(|i| library.contains(&last(&i.path)))?;
-            Some(last(&found.path).into())
-        });
-        if let Some(of) = of.filter(|of| of.starts_with(char::is_uppercase)) {
-            return self.call_member(Value::Type(of), name, args, span);
-        }
-        self.builtin(name, args, span)
+        L::call_function(self, name, args, scope.file, scope.ty, span)
     }
 
     fn imported_function(&self, name: &str, args: usize, file: &'p File) -> Option<Callee<'p>> {
@@ -1854,10 +1901,10 @@ impl<'p> Interpreter<'p> {
     fn call_super(
         &mut self,
         name: &str,
-        args: Vec<(Option<String>, Value<'p>)>,
-        scope: &Rc<Scope<'p>>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
+        scope: &Rc<Scope<'p, L::Part>>,
         span: Span,
-    ) -> Value<'p> {
+    ) -> Value<'p, L::Part> {
         if let Some(ty) = scope.ty {
             for parent in self.names.parents(ty) {
                 if let Some(callee) = self.names.method(parent, name, args.len()) {
@@ -1865,9 +1912,9 @@ impl<'p> Interpreter<'p> {
                     return self.call(callee, this, args);
                 }
             }
-            if matches!(name, "from" | "update" | "delete") {
-                return self.call_member(Value::Factory, name, args, span);
-            }
+        }
+        if let Some(value) = L::call_super(self, name, &args, span) {
+            return value;
         }
         self.opaque(&format!("super.{name}"), None, args, span)
     }
@@ -1875,13 +1922,13 @@ impl<'p> Interpreter<'p> {
     /// A call with an object, which extensions may answer.
     fn call_on(
         &mut self,
-        object: Value<'p>,
+        object: Value<'p, L::Part>,
         name: &str,
-        args: Vec<(Option<String>, Value<'p>)>,
-        scope: &Rc<Scope<'p>>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
+        scope: &Rc<Scope<'p, L::Part>>,
         span: Span,
-    ) -> Value<'p> {
-        let known = self.has_member(&object, name);
+    ) -> Value<'p, L::Part> {
+        let known = L::has_member(self, &object, name);
         if !known {
             for s in scope.chain() {
                 let found = s.vars.borrow().get(name).cloned();
@@ -1901,27 +1948,23 @@ impl<'p> Interpreter<'p> {
                 return self.call(callee, Some(object), args);
             }
         }
-        self.call_member(object, name, args, span)
+        L::call(self, object, name, args, span)
     }
 
     /// Makes an object, or what stands for one in a query.
     pub fn construct(
         &mut self,
         ty: &str,
-        args: Vec<(Option<String>, Value<'p>)>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
         file: &'p File,
         span: Span,
-    ) -> Value<'p> {
+    ) -> Value<'p, L::Part> {
         let name = last(ty);
-        if let Some(entity) = self.q_type(file, name) {
-            let name = match args.first() {
-                Some((_, Value::Literal(Literal::Text(name)))) => name.clone(),
-                _ => return unknown(format!("the alias of {name}")),
-            };
-            return Value::Expr(query::Expr::Var(Var { entity, name }));
+        if let Some(value) = L::construct(self, name, &args, file) {
+            return value;
         }
         let Some(ty) = self.names.type_named(file, name) else {
-            return self.construct_library(name, args, span);
+            return L::construct_unknown(self, name, args, span);
         };
         let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
         let object = Object {
@@ -1968,9 +2011,9 @@ impl<'p> Interpreter<'p> {
         &mut self,
         text: &str,
         about: Option<String>,
-        args: Vec<(Option<String>, Value<'p>)>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
         span: Span,
-    ) -> Value<'p> {
+    ) -> Value<'p, L::Part> {
         let mut part = None;
         for (_, arg) in &args {
             match self.settle(arg.clone()) {
@@ -1981,19 +2024,11 @@ impl<'p> Interpreter<'p> {
                         part = Some(format!("{text} decides what happens to it"));
                     }
                 }
-                Value::Query(id) => {
-                    self.change(
-                        id,
-                        query::ClauseKind::Hole(format!("{text} may change it")),
-                        span,
-                    );
-                    part = Some(format!("the result of {text}"));
-                }
-                Value::Builder(id) => {
-                    let hole = query::Expr::Hole(format!("{text} may change it"));
-                    let old = self.builders[id].clone();
-                    self.builders[id] = query::Expr::Call(query::Op::And, vec![old, hole]);
-                    part = Some(format!("the result of {text}"));
+                Value::Part(value) => {
+                    L::escape(self, &value, text, span);
+                    if L::is_part(&value) {
+                        part = Some(format!("the result of {text}"));
+                    }
                 }
                 value if self.is_part(&value) => part = Some(format!("the result of {text}")),
                 _ => {}
@@ -2010,20 +2045,8 @@ impl<'p> Interpreter<'p> {
         })
     }
 
-    /// Adds to a query, under the current condition.
-    pub fn change(&mut self, id: usize, kind: query::ClauseKind, span: Span) {
-        let mut kind = kind;
-        if self.loops.last().is_some_and(|(queries, ..)| id < *queries) {
-            kind = query::ClauseKind::Hole("a loop adds to it".into());
-        }
-        self.queries[id].clauses.push(query::Clause {
-            guard: self.path.clone(),
-            kind,
-            span,
-        });
-    }
-
-    pub fn send(&mut self, query: Query, span: Span) {
+    /// The query goes to the database, under the current condition.
+    pub fn send(&mut self, query: Box<dyn Statements>, span: Span) {
         if self.muted == 0 {
             self.sent.push(Sent {
                 function: self.function.clone(),
@@ -2035,7 +2058,7 @@ impl<'p> Interpreter<'p> {
     }
 }
 
-fn returned<'p>(frame: &Frame<'p>) -> Value<'p> {
+fn returned<'p, P>(frame: &Frame<'p, P>) -> Value<'p, P> {
     let mut returns = frame.returns.take();
     match returns.len() {
         0 => Value::Unit,
@@ -2045,40 +2068,12 @@ fn returned<'p>(frame: &Frame<'p>) -> Value<'p> {
 }
 
 /// `then` if the condition holds.
-pub fn choice<'p>(guard: Guard, then: Value<'p>, otherwise: Value<'p>) -> Value<'p> {
+pub fn choice<'p, P>(guard: Guard, then: Value<'p, P>, otherwise: Value<'p, P>) -> Value<'p, P> {
     match guard {
         Guard::ALWAYS => then,
         Guard::NEVER => otherwise,
         guard => Value::Choice(vec![(guard, then), (Guard::ALWAYS, otherwise)]),
     }
-}
-
-/// Types whose values are parts of a query.
-fn is_query_type(name: &str) -> bool {
-    matches!(
-        name,
-        "Predicate"
-            | "BooleanExpression"
-            | "BooleanBuilder"
-            | "JPAQuery"
-            | "JPQLQuery"
-            | "JPAUpdateClause"
-            | "JPADeleteClause"
-            | "OrderSpecifier"
-            | "EntityPath"
-            | "EntityPathBase"
-            | "Expression"
-            | "StringPath"
-            | "NumberPath"
-            | "DateTimePath"
-            | "DatePath"
-            | "EnumPath"
-            | "BooleanPath"
-            | "StringExpression"
-            | "NumberExpression"
-            | "SimpleExpression"
-            | "PathBuilder"
-    )
 }
 
 /// Whether nothing goes on after the handler.
@@ -2092,6 +2087,3 @@ pub fn lower_first(name: &str) -> String {
         c.to_lowercase().collect::<String>() + chars.as_str()
     })
 }
-
-#[cfg(test)]
-mod tests;

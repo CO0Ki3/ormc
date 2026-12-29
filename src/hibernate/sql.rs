@@ -1,24 +1,10 @@
 //! Writes a finished query as SQL, the way Hibernate 6 does.
 
-use crate::jpa::{Entity, Model, Property, PropertyKind};
+use super::mapping::{Entity, Model, Property, PropertyKind};
+use super::query::{ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use crate::program::{Literal, Span};
-use crate::query::{ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
+use crate::report::{Dialect, Statement};
 use std::collections::{BTreeSet, HashMap};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dialect {
-    MySql,
-    PostgreSql,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Statement {
-    pub sql: String,
-    /// What the question marks stand for, in order.
-    pub params: Vec<String>,
-    /// What is not understood, and is a comment in the statement.
-    pub holes: Vec<(String, Span)>,
-}
 
 pub fn write(query: &Query, model: &Model, dialect: Dialect) -> Statement {
     let mut writer = Writer {
@@ -901,7 +887,7 @@ impl<'m> Writer<'m> {
             }
         }
         if chosen.is_empty() {
-            let from = |c: &&crate::query::Clause| matches!(c.kind, ClauseKind::From(_));
+            let from = |c: &&super::query::Clause| matches!(c.kind, ClauseKind::From(_));
             if let Some(clause) = query.clauses.iter().find(from)
                 && let ClauseKind::From(e) = &clause.kind
             {

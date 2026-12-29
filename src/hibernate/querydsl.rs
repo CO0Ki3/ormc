@@ -1,11 +1,60 @@
 //! What the calls of QueryDSL mean, and those of the libraries around it.
 
-use crate::eval::{Interpreter, Value, choice, symbol, unknown};
-use crate::guard::{Guard, Test};
-use crate::program::{BinaryOp, Literal, Span};
-use crate::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
+use super::mapping::Model;
+use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
+use crate::eval::{
+    self, Interpreter, Library, Statements, Value, choice, lower_first, symbol, unknown,
+};
+use crate::guard::{Atom, Guard, Test};
+use crate::jvm;
+use crate::names::{Type, last, parent};
+use crate::program::{BinaryOp, File, Literal, Span, TypeRef, UnaryOp};
+use crate::report::{Dialect, Statement};
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
-type Args<'p> = Vec<(Option<String>, Value<'p>)>;
+/// What QueryDSL makes while the code is followed.
+pub struct QueryDsl {
+    model: Rc<Model>,
+    queries: Vec<Query>,
+    /// `BooleanBuilder`s
+    builders: Vec<Expr>,
+    /// How many of both there were before each loop.
+    loops: Vec<(usize, usize)>,
+}
+
+#[derive(Clone)]
+pub enum Part {
+    Expr(Expr),
+    /// Makes queries, as `JPAQueryFactory`.
+    Factory,
+    /// By their numbers in the library.
+    Query(usize),
+    Builder(usize),
+}
+
+type V<'p> = Value<'p, Part>;
+type Args<'p> = eval::Args<'p, Part>;
+
+/// A query that Hibernate turns into a statement.
+struct Hibernate {
+    model: Rc<Model>,
+    query: Query,
+}
+
+impl Statements for Hibernate {
+    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+        self.query.atoms(out);
+    }
+
+    fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
+        super::sql::write(&self.query.choose(yes), &self.model, dialect)
+    }
+}
+
+fn expr<'p>(e: Expr) -> V<'p> {
+    Value::Part(Part::Expr(e))
+}
 
 fn number(n: &str) -> Expr {
     Expr::Literal(Literal::Number(n.into()))
@@ -163,25 +212,303 @@ const EXPR: [&str; 102] = [
     "asString",
 ];
 
-const SCOPE: [&str; 6] = ["let", "run", "apply", "also", "takeIf", "takeUnless"];
+impl QueryDsl {
+    pub fn new(model: Rc<Model>) -> QueryDsl {
+        QueryDsl {
+            model,
+            queries: vec![],
+            builders: vec![],
+            loops: vec![],
+        }
+    }
+}
 
-impl<'p> Interpreter<'p> {
+impl<'p> Library<'p> for QueryDsl {
+    type Part = Part;
+
+    fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
+        file.imports.iter().any(|i| {
+            let (of, name) = (last(parent(&i.path)), last(&i.path));
+            let q_type = me.q_type(file, of).or(me.q_type(file, name));
+            i.path.starts_with("com.querydsl") || q_type.is_some()
+        })
+    }
+
+    fn reset(&mut self) {
+        self.queries.clear();
+        self.builders.clear();
+        self.loops.clear();
+    }
+
+    fn enter_loop(&mut self) {
+        self.loops.push((self.queries.len(), self.builders.len()));
+    }
+
+    fn leave_loop(&mut self) {
+        self.loops.pop();
+    }
+
+    fn typed(me: &Interpreter<'p, Self>, file: &File, ty: &TypeRef, text: &str) -> Option<V<'p>> {
+        let name = last(&ty.name);
+        if name == "JPAQueryFactory" || name == "JPQLQueryFactory" {
+            return Some(Value::Part(Part::Factory));
+        }
+        if let Some(entity) = me.q_type(file, name) {
+            let name = text.into();
+            return Some(expr(Expr::Var(Var { entity, name })));
+        }
+        let mut parts = std::iter::once(ty).chain(&ty.args).map(|t| last(&t.name));
+        parts
+            .any(is_query_type)
+            .then(|| unknown(format!("{text} comes from the caller")))
+    }
+
+    fn nullable(file: &File, ty: &TypeRef) -> bool {
+        jvm::nullable(file, ty)
+    }
+
+    fn text(_me: &Interpreter<'p, Self>, part: &Part) -> String {
+        match part {
+            Part::Expr(Expr::Param(text)) => text.clone(),
+            Part::Expr(_) => "an expression".into(),
+            Part::Factory => "the query factory".into(),
+            Part::Query(_) => "a query".into(),
+            Part::Builder(_) => "a builder".into(),
+        }
+    }
+
+    fn is_part(part: &Part) -> bool {
+        !matches!(part, Part::Factory)
+    }
+
+    /// `path + 1` in Kotlin.
+    fn operator(
+        me: &mut Interpreter<'p, Self>,
+        op: BinaryOp,
+        left: &V<'p>,
+        right: &V<'p>,
+    ) -> Option<V<'p>> {
+        if op == BinaryOp::Add && matches!(left, Value::List(_)) {
+            return me.list_plus(left, right);
+        }
+        let op = match op {
+            BinaryOp::Add => Op::Add,
+            BinaryOp::Sub => Op::Sub,
+            BinaryOp::Mul => Op::Mul,
+            BinaryOp::Div => Op::Div,
+            _ => return None,
+        };
+        match left {
+            Value::Part(Part::Expr(_)) => {
+                Some(expr(call(op, vec![me.to_expr(left), me.to_expr(right)])))
+            }
+            _ => None,
+        }
+    }
+
+    fn unary(_me: &mut Interpreter<'p, Self>, op: UnaryOp, part: &Part) -> Option<V<'p>> {
+        match (op, part) {
+            (UnaryOp::Minus, Part::Expr(e)) => {
+                Some(expr(Expr::Function("negate".into(), vec![e.clone()])))
+            }
+            _ => None,
+        }
+    }
+
+    fn name(_me: &mut Interpreter<'p, Self>, name: &str, _file: &'p File) -> Option<V<'p>> {
+        // A superclass without source has it.
+        let factory = name.to_lowercase().ends_with("queryfactory");
+        factory.then_some(Value::Part(Part::Factory))
+    }
+
+    fn imported(
+        me: &mut Interpreter<'p, Self>,
+        file: &'p File,
+        of: &str,
+        member: &str,
+        direct: bool,
+    ) -> Option<V<'p>> {
+        let entity = me.q_type(file, of)?;
+        let default = lower_first(&entity);
+        let known = direct || member == default || member == format!("{default}1");
+        let name = member.into();
+        known.then(|| expr(Expr::Var(Var { entity, name })))
+    }
+
+    fn own_member(me: &mut Interpreter<'p, Self>, part: &Part, name: &str) -> Option<V<'p>> {
+        let Part::Expr(e) = part else {
+            return None;
+        };
+        let entity = me.entity_of(e)?;
+        me.library.model.entities[&entity].property(name)?;
+        Some(expr(Expr::Path(Box::new(e.clone()), name.into())))
+    }
+
+    fn member(me: &mut Interpreter<'p, Self>, part: &Part, name: &str) -> V<'p> {
+        let same = || Value::Part(part.clone());
+        match part {
+            Part::Expr(Expr::Hole(_)) => same(),
+            Part::Expr(_) if name == "_super" => same(),
+            // Kotlin reads `isNull()` like a property.
+            Part::Expr(e)
+                if name.starts_with("is") && EXPR.contains(&name) && me.entity_of(e).is_none() =>
+            {
+                me.call_member(same(), name, vec![], Span::NOWHERE)
+            }
+            Part::Expr(e) => expr(Expr::Path(Box::new(e.clone()), name.into())),
+            _ if name == "value" => me.call_member(same(), "getValue", vec![], Span::NOWHERE),
+            _ => symbol(format!("{}.{name}", Self::text(me, part))),
+        }
+    }
+
+    fn static_member(me: &mut Interpreter<'p, Self>, ty: &str, name: &str) -> Option<V<'p>> {
+        // The file only matters if two types share a name.
+        if let Some(entity) = me.q_anywhere(ty) {
+            let name = name.into();
+            return Some(expr(Expr::Var(Var { entity, name })));
+        }
+        match me.type_anywhere(ty) {
+            Some(_) => None,
+            None => me.library_constant(ty, name),
+        }
+    }
+
+    fn has_member(me: &Interpreter<'p, Self>, object: &V<'p>, name: &str) -> bool {
+        me.has_member(object, name)
+    }
+
+    fn call(
+        me: &mut Interpreter<'p, Self>,
+        object: V<'p>,
+        name: &str,
+        args: Args<'p>,
+        span: Span,
+    ) -> V<'p> {
+        me.call_member(object, name, args, span)
+    }
+
+    fn call_function(
+        me: &mut Interpreter<'p, Self>,
+        name: &str,
+        args: Args<'p>,
+        file: &'p File,
+        ty: Option<Type<'p>>,
+        span: Span,
+    ) -> V<'p> {
+        let support = |t: &str| t.ends_with("RepositorySupport");
+        if matches!(name, "from" | "update" | "delete" | "select" | "selectFrom")
+            && ty.is_some_and(|t| me.names.extends(t, &support))
+        {
+            return me.call_member(Value::Part(Part::Factory), name, args, span);
+        }
+        // `import static ...JPAExpressions.select`
+        let of = file.imports.iter().find_map(|i| {
+            let of = parent(&i.path);
+            (!i.wildcard && last(&i.path) == name && !of.is_empty()).then(|| last(of).to_string())
+        });
+        let library = [
+            "JPAExpressions",
+            "Expressions",
+            "Projections",
+            "ExpressionUtils",
+            "GroupBy",
+        ];
+        let of = of.or_else(|| {
+            let mut wildcards = file.imports.iter().filter(|i| i.wildcard);
+            let found = wildcards.find(|i| library.contains(&last(&i.path)))?;
+            Some(last(&found.path).into())
+        });
+        if let Some(of) = of.filter(|of| of.starts_with(char::is_uppercase)) {
+            return me.call_member(Value::Type(of), name, args, span);
+        }
+        me.builtin(name, args, span)
+    }
+
+    fn call_super(
+        me: &mut Interpreter<'p, Self>,
+        name: &str,
+        args: &Args<'p>,
+        span: Span,
+    ) -> Option<V<'p>> {
+        // Of `QuerydslRepositorySupport`.
+        let factory = Value::Part(Part::Factory);
+        matches!(name, "from" | "update" | "delete")
+            .then(|| me.call_member(factory, name, args.clone(), span))
+    }
+
+    fn construct(
+        me: &mut Interpreter<'p, Self>,
+        ty: &str,
+        args: &Args<'p>,
+        file: &'p File,
+    ) -> Option<V<'p>> {
+        let entity = me.q_type(file, ty)?;
+        Some(match args.first() {
+            Some((_, Value::Literal(Literal::Text(name)))) => {
+                let name = name.clone();
+                expr(Expr::Var(Var { entity, name }))
+            }
+            _ => unknown(format!("the alias of {ty}")),
+        })
+    }
+
+    fn construct_unknown(
+        me: &mut Interpreter<'p, Self>,
+        ty: &str,
+        args: Args<'p>,
+        span: Span,
+    ) -> V<'p> {
+        me.construct_library(ty, args, span)
+    }
+
+    fn escape(me: &mut Interpreter<'p, Self>, part: &Part, to: &str, span: Span) {
+        match part {
+            Part::Query(id) => {
+                me.change(*id, ClauseKind::Hole(format!("{to} may change it")), span);
+            }
+            Part::Builder(id) => {
+                let hole = Expr::Hole(format!("{to} may change it"));
+                let old = me.library.builders[*id].clone();
+                me.library.builders[*id] = call(Op::And, vec![old, hole]);
+            }
+            _ => {}
+        }
+    }
+
+    fn hole(&self, why: &str, span: Span) -> Box<dyn Statements> {
+        Box::new(Hibernate {
+            model: self.model.clone(),
+            query: Query {
+                verb: Verb::Select,
+                clauses: vec![Clause {
+                    guard: Guard::ALWAYS,
+                    kind: ClauseKind::Hole(why.into()),
+                    span,
+                }],
+            },
+        })
+    }
+}
+
+impl<'p> Interpreter<'p, QueryDsl> {
     /// Whether the library gives the value a method of this name.
-    pub fn has_member(&self, object: &Value<'p>, name: &str) -> bool {
-        if SCOPE.contains(&name) {
+    pub fn has_member(&self, object: &V<'p>, name: &str) -> bool {
+        if jvm::SCOPE.contains(&name) {
             return true;
         }
         match object {
-            Value::Query(_) => QUERY.contains(&name),
-            Value::Builder(_) => EXPR.contains(&name) || matches!(name, "getValue" | "hasValue"),
-            Value::Expr(_) => EXPR.contains(&name),
-            Value::Factory => QUERY.contains(&name) || name == "query",
+            Value::Part(Part::Query(_)) => QUERY.contains(&name),
+            Value::Part(Part::Builder(_)) => {
+                EXPR.contains(&name) || matches!(name, "getValue" | "hasValue")
+            }
+            Value::Part(Part::Expr(_)) => EXPR.contains(&name),
+            Value::Part(Part::Factory) => QUERY.contains(&name) || name == "query",
             Value::Object(o) => self.names.method(o.ty, name, 0).is_some(),
             _ => false,
         }
     }
 
-    pub fn to_expr(&self, value: &Value<'p>) -> Expr {
+    pub fn to_expr(&self, value: &V<'p>) -> Expr {
         match value {
             Value::Null => Expr::Nothing,
             Value::Unit => Expr::Hole("a call without a value".into()),
@@ -190,9 +517,11 @@ impl<'p> Interpreter<'p> {
             Value::Literal(literal) => Expr::Literal(literal.clone()),
             Value::Constant(name, _) => Expr::Constant(name.clone()),
             Value::Bool(_) | Value::Symbol(_) | Value::Object(_) => Expr::Param(self.text(value)),
-            Value::Expr(e) => e.clone(),
-            Value::Query(id) => Expr::Query(Box::new(self.queries[*id].clone())),
-            Value::Builder(id) => self.builders[*id].clone(),
+            Value::Part(Part::Expr(e)) => e.clone(),
+            Value::Part(Part::Query(id)) => {
+                Expr::Query(Box::new(self.library.queries[*id].clone()))
+            }
+            Value::Part(Part::Builder(id)) => self.library.builders[*id].clone(),
             Value::List(id) => {
                 let items = self.lists[*id].iter();
                 let items = items.map(|(guard, v)| when(guard, self.to_expr(v)));
@@ -202,7 +531,7 @@ impl<'p> Interpreter<'p> {
                 let items = items.iter().map(|(g, v)| (g.clone(), self.to_expr(v)));
                 Expr::Choice(items.collect())
             }
-            Value::Factory | Value::Type(_) | Value::Function(_) => {
+            Value::Part(Part::Factory) | Value::Type(_) | Value::Function(_) => {
                 Expr::Hole(format!("{} as a value", self.text(value)))
             }
             Value::Unknown(why) => Expr::Hole(why.clone()),
@@ -220,14 +549,8 @@ impl<'p> Interpreter<'p> {
         flat.collect()
     }
 
-    pub fn call_member(
-        &mut self,
-        object: Value<'p>,
-        name: &str,
-        args: Args<'p>,
-        span: Span,
-    ) -> Value<'p> {
-        if SCOPE.contains(&name)
+    pub fn call_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
+        if jvm::SCOPE.contains(&name)
             && let Some((_, function @ Value::Function(_))) = args.last()
         {
             return self.scope_function(object, name, function.clone());
@@ -236,37 +559,11 @@ impl<'p> Interpreter<'p> {
             Value::Choice(_) => self.each(object, &mut |me, object| {
                 me.call_member(object, name, args.clone(), span)
             }),
-            Value::Factory => self.make(name, &args, span),
-            Value::Query(id) => self.query_call(id, name, args, span),
-            Value::Builder(id) => self.builder_call(id, name, args, span),
-            Value::Expr(e) => self.expr_call(e, name, &args),
+            Value::Part(Part::Factory) => self.make(name, &args, span),
+            Value::Part(Part::Query(id)) => self.query_call(id, name, args, span),
+            Value::Part(Part::Builder(id)) => self.builder_call(id, name, args, span),
+            Value::Part(Part::Expr(e)) => self.expr_call(e, name, &args),
             Value::Type(ty) => self.static_call(&ty, name, args, span),
-            Value::List(id) => self.list_call(id, name, args, span),
-            Value::Function(_) if matches!(name, "invoke" | "get" | "apply" | "call") => {
-                let args = args.into_iter().map(|(_, v)| v).collect();
-                self.apply(&object, args)
-            }
-            Value::Object(ref o) => {
-                if let Some(callee) = self.names.method(o.ty, name, args.len()) {
-                    return self.call(callee, Some(object), args);
-                }
-                // Lombok, records and data classes write no accessors.
-                if args.is_empty() {
-                    let property = ["get", "is"].iter().find_map(|p| {
-                        let rest = name.strip_prefix(p)?;
-                        rest.starts_with(char::is_uppercase)
-                            .then(|| crate::eval::lower_first(rest))
-                    });
-                    let known = |n: &str| self.names.field(o.ty, n).is_some();
-                    let property = property
-                        .filter(|p| known(p))
-                        .or(known(name).then(|| name.into()));
-                    if let Some(property) = property {
-                        return self.member(&object, &property);
-                    }
-                }
-                self.symbol_call(object, name, args, span)
-            }
             Value::Unknown(why) => {
                 // Other libraries have few methods of these names.
                 let sends = [
@@ -281,47 +578,82 @@ impl<'p> Interpreter<'p> {
                 }
                 Value::Unknown(why)
             }
-            Value::Null => unknown(format!("{name}() of null")),
-            _ => self.symbol_call(object, name, args, span),
+            Value::Symbol(_) if name == "applyPagination" && args.len() == 2 => {
+                self.paginate(&args, span)
+            }
+            object => self.jvm_call(object, name, args, span),
         }
     }
 
-    fn scope_function(&mut self, object: Value<'p>, name: &str, f: Value<'p>) -> Value<'p> {
-        match name {
-            "let" => self.apply_with(&f, None, vec![object], Some("let")),
-            "run" => self.apply_with(&f, Some(object), vec![], Some("run")),
-            "apply" => {
-                self.apply_with(&f, Some(object.clone()), vec![], Some("apply"));
-                object
+    // ---- entities
+
+    /// `QOrder` is the generated type for `Order`.
+    pub fn q_type(&self, file: &File, name: &str) -> Option<String> {
+        let name = file
+            .imports
+            .iter()
+            .find(|i| i.alias.as_deref() == Some(name))
+            .map_or(name, |i| last(&i.path));
+        let entity = name.strip_prefix('Q')?;
+        let known = |n: &str| self.library.model.entities.contains_key(n);
+        // Of a nested type, it is `QOuter_Inner`.
+        let inner = entity.rsplit('_').next().unwrap_or(entity);
+        [entity, inner]
+            .into_iter()
+            .find(|n| known(n))
+            .map(String::from)
+    }
+
+    /// The entity that an expression stands for.
+    pub fn entity_of(&self, expr: &Expr) -> Option<String> {
+        use super::mapping::PropertyKind;
+        match expr {
+            Expr::Var(var) => Some(var.entity.clone()),
+            Expr::Path(object, name) => {
+                let entity = self.entity_of(object)?;
+                match &self
+                    .library
+                    .model
+                    .entities
+                    .get(&entity)?
+                    .property(name)?
+                    .kind
+                {
+                    PropertyKind::ToOne { entity, .. }
+                    | PropertyKind::Inverse { entity, .. }
+                    | PropertyKind::Many { entity, .. }
+                    | PropertyKind::Link { entity, .. }
+                    | PropertyKind::LinkInverse { entity, .. } => self
+                        .library
+                        .model
+                        .entities
+                        .contains_key(entity)
+                        .then(|| entity.clone()),
+                    _ => None,
+                }
             }
-            "also" => {
-                self.apply_with(&f, None, vec![object.clone()], Some("also"));
-                object
-            }
-            _ => {
-                let test = self.apply_with(&f, None, vec![object.clone()], Some(name));
-                let test = self.truth(&test);
-                let test = if name == "takeIf" {
-                    test
-                } else {
-                    test.negate()
-                };
-                choice(test, object, Value::Null)
-            }
+            _ => None,
         }
+    }
+
+    pub fn q_anywhere(&self, ty: &str) -> Option<String> {
+        let entity = ty.strip_prefix('Q')?;
+        let inner = entity.rsplit('_').next().unwrap_or(entity);
+        let known = |n: &&str| self.library.model.entities.contains_key(*n);
+        [entity, inner].into_iter().find(known).map(String::from)
     }
 
     // ---- queries
 
     fn new_query(&mut self, verb: Verb) -> usize {
-        self.queries.push(Query {
+        self.library.queries.push(Query {
             verb,
             clauses: vec![],
         });
-        self.queries.len() - 1
+        self.library.queries.len() - 1
     }
 
-    fn make(&mut self, name: &str, args: &Args<'p>, span: Span) -> Value<'p> {
+    fn make(&mut self, name: &str, args: &Args<'p>, span: Span) -> V<'p> {
         let verb = match name {
             "update" => Verb::Update,
             "delete" => Verb::Delete,
@@ -358,10 +690,10 @@ impl<'p> Interpreter<'p> {
                 self.query_call(id, name, args.clone(), span);
             }
         }
-        Value::Query(id)
+        Value::Part(Part::Query(id))
     }
 
-    fn query_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> Value<'p> {
+    fn query_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> V<'p> {
         let exprs = self.exprs(&args);
         let first = || exprs.first().cloned().unwrap_or(Expr::Nothing);
         let join = match name {
@@ -390,7 +722,7 @@ impl<'p> Interpreter<'p> {
                 },
                 span,
             );
-            return Value::Query(id);
+            return Value::Part(Part::Query(id));
         }
         let clauses = match name {
             "select" => vec![ClauseKind::Select(exprs)],
@@ -419,8 +751,8 @@ impl<'p> Interpreter<'p> {
             "set" if exprs.len() == 2 => vec![ClauseKind::Set(first(), exprs[1].clone())],
             "setNull" => vec![ClauseKind::Set(first(), Expr::Literal(Literal::Null))],
             "clone" => {
-                self.queries.push(self.queries[id].clone());
-                return Value::Query(self.queries.len() - 1);
+                self.library.queries.push(self.library.queries[id].clone());
+                return Value::Part(Part::Query(self.library.queries.len() - 1));
             }
             "setLockMode" => match first() {
                 Expr::Constant(mode) => vec![ClauseKind::Lock(mode)],
@@ -433,10 +765,10 @@ impl<'p> Interpreter<'p> {
                 None => vec![],
             },
             "fetch" | "fetchOne" | "execute" | "stream" | "iterate" | "createQuery" => {
-                return self.sent_as(self.queries[id].clone(), span);
+                return self.sent_as(self.library.queries[id].clone(), span);
             }
             "fetchFirst" => {
-                let mut query = self.queries[id].clone();
+                let mut query = self.library.queries[id].clone();
                 query.clauses.push(Clause {
                     guard: Guard::ALWAYS,
                     kind: ClauseKind::Limit(number("1")),
@@ -444,13 +776,13 @@ impl<'p> Interpreter<'p> {
                 });
                 return self.sent_as(query, span);
             }
-            "fetchCount" => return self.sent_as(counting(&self.queries[id], span), span),
+            "fetchCount" => return self.sent_as(counting(&self.library.queries[id], span), span),
             "fetchResults" => {
-                self.sent_as(counting(&self.queries[id], span), span);
-                return self.sent_as(self.queries[id].clone(), span);
+                self.sent_as(counting(&self.library.queries[id], span), span);
+                return self.sent_as(self.library.queries[id].clone(), span);
             }
             "transform" => {
-                let mut query = self.queries[id].clone();
+                let mut query = self.library.queries[id].clone();
                 query.clauses.push(Clause {
                     guard: Guard::ALWAYS,
                     kind: ClauseKind::Select(exprs),
@@ -459,15 +791,18 @@ impl<'p> Interpreter<'p> {
                 return self.sent_as(query, span);
             }
             "exists" | "notExists" => {
-                let exists = call(Op::Exists, vec![self.to_expr(&Value::Query(id))]);
-                return Value::Expr(match name {
+                let exists = call(
+                    Op::Exists,
+                    vec![self.to_expr(&Value::Part(Part::Query(id)))],
+                );
+                return expr(match name {
                     "exists" => exists,
                     _ => call(Op::Not, vec![exists]),
                 });
             }
             "toString" => return self.computed("the text of a query".into()),
             _ if EXPR.contains(&name) => {
-                let query = self.to_expr(&Value::Query(id));
+                let query = self.to_expr(&Value::Part(Part::Query(id)));
                 return self.expr_call(query, name, &args);
             }
             _ => vec![ClauseKind::Hole(format!("{name}() of a query"))],
@@ -475,17 +810,36 @@ impl<'p> Interpreter<'p> {
         for clause in clauses {
             self.change(id, clause, span);
         }
-        Value::Query(id)
+        Value::Part(Part::Query(id))
     }
 
-    fn sent_as(&mut self, query: Query, span: Span) -> Value<'p> {
-        self.send(query, span);
+    /// Adds to a query, under the current condition.
+    pub fn change(&mut self, id: usize, kind: ClauseKind, span: Span) {
+        let mut kind = kind;
+        if self
+            .library
+            .loops
+            .last()
+            .is_some_and(|(queries, _)| id < *queries)
+        {
+            kind = ClauseKind::Hole("a loop adds to it".into());
+        }
+        self.library.queries[id].clauses.push(Clause {
+            guard: self.path.clone(),
+            kind,
+            span,
+        });
+    }
+
+    fn sent_as(&mut self, query: Query, span: Span) -> V<'p> {
+        let model = self.library.model.clone();
+        self.send(Box::new(Hibernate { model, query }), span);
         symbol(format!("the result of line {}", span.line))
     }
 
-    fn builder_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> Value<'p> {
+    fn builder_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> V<'p> {
         let exprs = self.exprs(&args);
-        let old = std::mem::replace(&mut self.builders[id], Expr::Nothing);
+        let old = std::mem::replace(&mut self.library.builders[id], Expr::Nothing);
         let (op, new) = match name {
             "and" => (Op::And, exprs.first().cloned()),
             "or" => (Op::Or, exprs.first().cloned()),
@@ -500,44 +854,43 @@ impl<'p> Interpreter<'p> {
             "andAnyOf" => (Op::And, Some(call(Op::Or, exprs))),
             "orAllOf" => (Op::Or, Some(call(Op::And, exprs))),
             "getValue" | "hasValue" => {
-                self.builders[id] = old.clone();
+                self.library.builders[id] = old.clone();
                 return match name {
-                    "getValue" => Value::Expr(old),
+                    "getValue" => Value::Part(Part::Expr(old)),
                     _ => symbol("the builder has a value"),
                 };
             }
             "not" => {
-                self.builders[id] = call(Op::Not, vec![old]);
-                return Value::Builder(id);
+                self.library.builders[id] = call(Op::Not, vec![old]);
+                return Value::Part(Part::Builder(id));
             }
             _ => {
                 let _ = span;
-                self.builders[id] = old.clone();
+                self.library.builders[id] = old.clone();
                 return self.expr_call(old, name, &args);
             }
         };
         let mut new = when(&self.path, new.unwrap_or(Expr::Nothing));
         if self
+            .library
             .loops
             .last()
-            .is_some_and(|(_, builders, _)| id < *builders)
+            .is_some_and(|(_, builders)| id < *builders)
         {
             new = Expr::Hole("a loop adds to it".into());
         }
-        self.builders[id] = call(op, vec![old, new]);
-        Value::Builder(id)
+        self.library.builders[id] = call(op, vec![old, new]);
+        Value::Part(Part::Builder(id))
     }
 
     // ---- expressions
 
-    fn expr_call(&mut self, e: Expr, name: &str, args: &Args<'p>) -> Value<'p> {
+    fn expr_call(&mut self, e: Expr, name: &str, args: &Args<'p>) -> V<'p> {
         if let Expr::Hole(_) = e {
-            return Value::Expr(e);
+            return Value::Part(Part::Expr(e));
         }
         let class = args.iter().find_map(|(_, v)| match v {
-            Value::Type(name) => name
-                .strip_suffix(" class")
-                .map(|n| crate::names::last(n).to_string()),
+            Value::Type(name) => name.strip_suffix(" class").map(|n| last(n).to_string()),
             _ => None,
         });
         let args = self.exprs(args);
@@ -573,7 +926,7 @@ impl<'p> Interpreter<'p> {
             };
             call(op, vec![e.clone(), items])
         };
-        Value::Expr(match name {
+        expr(match name {
             "eq" => with(Op::Eq),
             "instanceOf" => match class {
                 Some(class) => {
@@ -731,42 +1084,31 @@ impl<'p> Interpreter<'p> {
                 e => e,
             },
             // Of `coalesce(...)` and `groupBy(...)`, whose arguments are selected.
-            "asString" | "asNumber" | "asDate" | "getValue" => return Value::Expr(e),
+            "asString" | "asNumber" | "asDate" | "getValue" => return Value::Part(Part::Expr(e)),
             _ => Expr::Hole(format!("{name}() of an expression")),
         })
     }
 
-    /// An operator of the language with a part of a query, as `path + 1` in Kotlin.
-    pub fn operator(&mut self, op: BinaryOp, left: Value<'p>, right: Value<'p>) -> Value<'p> {
-        let op = match op {
-            BinaryOp::Add => Op::Add,
-            BinaryOp::Sub => Op::Sub,
-            BinaryOp::Mul => Op::Mul,
-            BinaryOp::Div => Op::Div,
-            _ => return unknown("an operator on a part of a query"),
+    /// `getQuerydsl().applyPagination(pageable, query)`
+    fn paginate(&mut self, args: &Args<'p>, span: Span) -> V<'p> {
+        let page = self.text(&args[0].1);
+        let query = args[1].1.clone();
+        let Value::Part(Part::Query(id)) = query else {
+            return self.opaque("applyPagination", None, args.clone(), span);
         };
-        match (&left, &right) {
-            (Value::List(a), Value::List(b)) => {
-                let mut all = self.lists[*a].clone();
-                all.extend(self.lists[*b].clone());
-                self.guarded_list(all)
-            }
-            (Value::List(a), _) => {
-                let mut all = self.lists[*a].clone();
-                all.push((Guard::ALWAYS, right));
-                self.guarded_list(all)
-            }
-            (Value::Expr(_), _) => {
-                Value::Expr(call(op, vec![self.to_expr(&left), self.to_expr(&right)]))
-            }
-            _ => unknown("an operator on a part of a query"),
-        }
+        let offset = Expr::Param(format!("{page}.offset"));
+        self.change(id, ClauseKind::Offset(offset), span);
+        let limit = Expr::Param(format!("{page}.pageSize"));
+        self.change(id, ClauseKind::Limit(limit), span);
+        let sort = Expr::Hole(format!("the order that {page} asks for"));
+        self.change(id, ClauseKind::OrderBy(vec![sort]), span);
+        query
     }
 
     // ---- static members
 
-    pub fn library_constant(&self, ty: &str, name: &str) -> Option<Value<'p>> {
-        Some(Value::Expr(match (ty, name) {
+    pub fn library_constant(&self, ty: &str, name: &str) -> Option<V<'p>> {
+        Some(expr(match (ty, name) {
             ("Wildcard", "count") => call(Op::CountAll, vec![]),
             ("Expressions", "ONE") => number("1"),
             ("Expressions", "ZERO") => number("0"),
@@ -777,7 +1119,7 @@ impl<'p> Interpreter<'p> {
         }))
     }
 
-    fn static_call(&mut self, ty: &str, name: &str, args: Args<'p>, span: Span) -> Value<'p> {
+    fn static_call(&mut self, ty: &str, name: &str, args: Args<'p>, span: Span) -> V<'p> {
         if let Some(found) = self.type_anywhere(ty) {
             if name == "new" {
                 return self.construct(ty, args, found.file, span);
@@ -801,7 +1143,7 @@ impl<'p> Interpreter<'p> {
             let parent = exprs
                 .iter()
                 .find(|e| matches!(e, Expr::Var(_) | Expr::Path(..)));
-            return Value::Expr(match parent {
+            return expr(match parent {
                 Some(parent) => Expr::Path(Box::new(parent.clone()), text),
                 None => Expr::Var(Var {
                     entity: String::new(),
@@ -816,7 +1158,7 @@ impl<'p> Interpreter<'p> {
                 // `constructor(Dto.class, a, b)` selects a and b.
                 let values = args.iter().filter(|(_, v)| !matches!(v, Value::Type(_)));
                 let values: Vec<_> = values.cloned().collect();
-                return Value::Expr(Expr::Tuple(self.exprs(&values)));
+                return expr(Expr::Tuple(self.exprs(&values)));
             }
             (_, "currentTimestamp") if ty.starts_with("Date") || ty == "Expressions" => {
                 let local = matches!(&args[..], [(_, Value::Type(t))] if t.starts_with("Local"));
@@ -825,10 +1167,10 @@ impl<'p> Interpreter<'p> {
                 } else {
                     "current timestamp"
                 };
-                return Value::Expr(Expr::Function(name.into(), vec![]));
+                return expr(Expr::Function(name.into(), vec![]));
             }
             ("Expressions" | "ExpressionUtils", _) => {
-                return Value::Expr(match name {
+                return expr(match name {
                     "allOf" | "and" => call(Op::And, exprs),
                     "anyOf" | "or" => call(Op::Or, exprs),
                     "count" => call(Op::Count, exprs),
@@ -879,224 +1221,17 @@ impl<'p> Interpreter<'p> {
         self.opaque(&format!("{ty}.{name}"), None, args, span)
     }
 
-    /// Checks whose answer for null is known: `isNullOrBlank(x)`, `hasText(x)`.
-    fn emptiness(&self, name: &str, value: &Value<'p>, is_static: bool) -> Option<Guard> {
-        let (question, empty) = match name {
-            "isNullOrBlank" => ("isBlank", true),
-            "isNullOrEmpty" => ("isEmpty", true),
-            "isBlank" | "isEmpty" if is_static => (name, true),
-            "hasText" | "isNotBlank" if is_static => ("isBlank", false),
-            "hasLength" | "isNotEmpty" if is_static => ("isEmpty", false),
-            "isNotBlank" => ("isBlank", false),
-            "isNotEmpty" => ("isEmpty", false),
-            _ => return None,
-        };
-        if !matches!(value, Value::Symbol(_) | Value::Object(_) | Value::Null) {
-            return None;
-        }
-        let text = self.text(value);
-        let blank = Guard::atom(&text, Test::Holds(format!("{text}.{question}()")));
-        let all = self.is_null(value).or(blank);
-        Some(if empty { all } else { all.negate() })
-    }
-
     // ---- other values
 
-    fn symbol_call(
-        &mut self,
-        object: Value<'p>,
-        name: &str,
-        args: Args<'p>,
-        span: Span,
-    ) -> Value<'p> {
-        if name == "equals" && args.len() == 1 {
-            return Value::Bool(self.equal(&object, &args[0].1));
-        }
-        if args.is_empty()
-            && let Some(test) = self.emptiness(name, &object, false)
-        {
-            return Value::Bool(test);
-        }
-        let text = self.text(&object);
-        // Getters read like the property.
-        if args.is_empty()
-            && let Some(rest) = name.strip_prefix("get")
-            && rest.starts_with(char::is_uppercase)
-        {
-            return symbol(format!("{text}.{}", crate::eval::lower_first(rest)));
-        }
-        if name == "applyPagination"
-            && let Some((_, query @ Value::Query(id))) = args.get(1)
-        {
-            let page = self.text(&args[0].1);
-            self.change(
-                *id,
-                ClauseKind::Offset(Expr::Param(format!("{page}.offset"))),
-                span,
-            );
-            self.change(
-                *id,
-                ClauseKind::Limit(Expr::Param(format!("{page}.pageSize"))),
-                span,
-            );
-            let sort = Expr::Hole(format!("the order that {page} asks for"));
-            self.change(*id, ClauseKind::OrderBy(vec![sort]), span);
-            return query.clone();
-        }
-        let about = matches!(object, Value::Symbol(_) | Value::Object(_)).then(|| text.clone());
-        // What it does with every element, it does to an unknown number of them.
-        let lambda = args.iter().any(|(_, v)| matches!(v, Value::Function(_)));
-        if lambda
-            && matches!(
-                name,
-                "orElseGet" | "getOrElse" | "ifPresent" | "map" | "flatMap"
-            )
-        {
-            let optional = self.each_optional(&object, name, &args);
-            if let Some(value) = optional {
-                return value;
-            }
-        }
-        let sizes = (self.queries.len(), self.builders.len(), self.lists.len());
-        self.loops.push(sizes);
-        let value = self.opaque(&format!("{text}.{name}"), about, args, span);
-        self.loops.pop();
-        value
-    }
-
-    /// `Optional.ofNullable(x).map(f).orElse(null)`, where the `Optional` is just `x`.
-    fn each_optional(
-        &mut self,
-        object: &Value<'p>,
-        name: &str,
-        args: &Args<'p>,
-    ) -> Option<Value<'p>> {
-        let _ = (object, name, args);
-        None
-    }
-
-    fn list_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> Value<'p> {
-        let items = self.lists[id].clone();
-        let function = args.first().map(|(_, v)| v.clone());
-        match (name, function) {
-            ("map" | "mapNotNull" | "forEach" | "filter", Some(f)) => {
-                let mut out = vec![];
-                for (guard, item) in items {
-                    let path = self.path.clone();
-                    self.path = path.clone().and(guard.clone());
-                    let new = self.apply_with(&f, None, vec![item.clone()], Some(name));
-                    let new = self.settle(new);
-                    self.path = path;
-                    match name {
-                        "mapNotNull" => {
-                            let null = self.is_null(&new);
-                            out.push((guard.and(null.negate()), new));
-                        }
-                        "filter" => out.push((guard.and(self.truth(&new)), item)),
-                        _ => out.push((guard, new)),
-                    }
-                }
-                match name {
-                    "forEach" => Value::Unit,
-                    _ => self.guarded_list(out),
-                }
-            }
-            ("filterNotNull", _) => {
-                let items = items.into_iter();
-                let items = items
-                    .map(|(g, v)| (g.and(self.is_null(&v).negate()), v))
-                    .collect();
-                self.guarded_list(items)
-            }
-            ("reduce" | "reduceOrNull", Some(f)) => {
-                let f = args.last().map_or(f, |(_, v)| v.clone());
-                let mut result = if args.len() == 2 {
-                    args[0].1.clone()
-                } else {
-                    Value::Null
-                };
-                for (guard, item) in items {
-                    let there = self.is_null(&result).negate();
-                    let both = self.apply(&f, vec![result.clone(), item.clone()]);
-                    let new = choice(there, both, item);
-                    result = choice(guard, new, result);
-                }
-                result
-            }
-            ("fold", Some(first)) => {
-                let Some((_, f)) = args.get(1) else {
-                    return unknown("fold without a function");
-                };
-                let mut result = first;
-                for (guard, item) in items {
-                    let new = self.apply(f, vec![result.clone(), item]);
-                    result = choice(guard, new, result);
-                }
-                result
-            }
-            ("add" | "addAll", Some(_)) => {
-                let Some((_, value)) = args.last() else {
-                    return Value::Unit;
-                };
-                let mut new = match value {
-                    Value::List(other) if name == "addAll" => self.lists[*other].clone(),
-                    value => vec![(Guard::ALWAYS, value.clone())],
-                };
-                if self.loops.last().is_some_and(|(.., lists)| id < *lists) {
-                    new = vec![(Guard::ALWAYS, unknown("a loop adds to it"))];
-                }
-                for (guard, value) in new {
-                    let guard = self.path.clone().and(guard);
-                    self.lists[id].push((guard, value));
-                }
-                Value::Unit
-            }
-            (
-                "toTypedArray" | "toList" | "toArray" | "stream" | "collect" | "asList" | "toSet"
-                | "toMutableList" | "asSequence",
-                _,
-            ) => Value::List(id),
-            ("isEmpty" | "isNotEmpty" | "isNullOrEmpty", _) => {
-                let any = items
-                    .iter()
-                    .fold(Guard::NEVER, |any, (g, _)| any.or(g.clone()));
-                Value::Bool(if name == "isNotEmpty" {
-                    any
-                } else {
-                    any.negate()
-                })
-            }
-            ("size", _) => self.member(&Value::List(id), "size"),
-            ("contains", Some(value)) => {
-                let found = items.iter().fold(Guard::NEVER, |found, (guard, item)| {
-                    found.or(guard.clone().and(self.equal(&value, item)))
-                });
-                Value::Bool(found)
-            }
-            ("get", Some(Value::Literal(Literal::Number(n)))) => {
-                let item = n.parse().ok().and_then(|n: usize| items.get(n));
-                item.map_or_else(|| unknown("an element of a list"), |(_, v)| v.clone())
-            }
-            ("plus", Some(value)) => self.operator(BinaryOp::Add, Value::List(id), value),
-            _ => {
-                let all = Value::List(id);
-                if self.is_part(&all) {
-                    return unknown(format!("{name}() of a list"));
-                }
-                self.opaque(&format!("{}.{name}", self.text(&all)), None, args, span)
-            }
-        }
-    }
-
-    pub fn construct_library(&mut self, name: &str, args: Args<'p>, span: Span) -> Value<'p> {
+    pub fn construct_library(&mut self, name: &str, args: Args<'p>, span: Span) -> V<'p> {
         match name {
             "BooleanBuilder" => {
                 let first = args.first().map_or(Expr::Nothing, |(_, v)| self.to_expr(v));
-                self.builders.push(first);
-                Value::Builder(self.builders.len() - 1)
+                self.library.builders.push(first);
+                Value::Part(Part::Builder(self.library.builders.len() - 1))
             }
-            "JPAQueryFactory" | "JPQLQueryFactory" => Value::Factory,
-            "JPAQuery" => Value::Query(self.new_query(Verb::Select)),
+            "JPAQueryFactory" | "JPQLQueryFactory" => Value::Part(Part::Factory),
+            "JPAQuery" => Value::Part(Part::Query(self.new_query(Verb::Select))),
             "JPAUpdateClause"
             | "JPADeleteClause"
             | "HibernateUpdateClause"
@@ -1110,7 +1245,7 @@ impl<'p> Interpreter<'p> {
                 let direction = args[0].1.clone();
                 self.each(direction, &mut |me, direction| {
                     let order = |descending| {
-                        Value::Expr(Expr::Order {
+                        expr(Expr::Order {
                             value: Box::new(value.clone()),
                             descending,
                             nulls_first: None,
@@ -1126,14 +1261,14 @@ impl<'p> Interpreter<'p> {
                     }
                 })
             }
-            "CaseBuilder" => Value::Expr(Expr::Case {
+            "CaseBuilder" => expr(Expr::Case {
                 of_value: false,
                 branches: vec![],
                 waiting: None,
                 otherwise: None,
             }),
             "PathBuilder" | "PathBuilderFactory" => {
-                Value::Expr(Expr::Hole("a path made from text".into()))
+                expr(Expr::Hole("a path made from text".into()))
             }
             "ArrayList" | "LinkedList" | "HashSet" | "LinkedHashSet" => match args.first() {
                 Some((_, Value::List(id))) => self.guarded_list(self.lists[*id].clone()),
@@ -1144,7 +1279,7 @@ impl<'p> Interpreter<'p> {
             },
             // `new QOrderDto(a, b)` is a projection.
             _ if name.starts_with('Q') && name.chars().nth(1).is_some_and(char::is_uppercase) => {
-                Value::Expr(Expr::Tuple(self.exprs(&args)))
+                expr(Expr::Tuple(self.exprs(&args)))
             }
             _ => match self.opaque(&format!("new {name}"), None, args, span) {
                 Value::Symbol(mut s) => {
@@ -1155,37 +1290,34 @@ impl<'p> Interpreter<'p> {
             },
         }
     }
+}
 
-    /// Functions that need no import.
-    pub fn builtin(&mut self, name: &str, args: Args<'p>, span: Span) -> Value<'p> {
-        let values = |args: Args<'p>| args.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
-        match name {
-            "listOf" | "arrayOf" | "mutableListOf" | "setOf" | "arrayListOf" | "mutableSetOf"
-            | "emptyList" | "sequenceOf" | "emptyArray" => self.list(values(args)),
-            "listOfNotNull" | "setOfNotNull" => {
-                let items = values(args).into_iter();
-                let items = items.map(|v| (self.is_null(&v).negate(), v)).collect();
-                self.guarded_list(items)
-            }
-            "with" if args.len() == 2 => {
-                let mut args = values(args);
-                let function = args.pop().unwrap_or(Value::Null);
-                self.apply_with(&function, args.pop(), vec![], Some("with"))
-            }
-            "run" if args.len() == 1 => {
-                let function = values(args).pop().unwrap_or(Value::Null);
-                self.apply_with(&function, None, vec![], Some("run"))
-            }
-            "buildList" if args.len() == 1 => {
-                let list = self.list(vec![]);
-                let function = values(args).pop().unwrap_or(Value::Null);
-                self.apply_with(&function, Some(list.clone()), vec![], Some("buildList"));
-                list
-            }
-            "super" | "this" => Value::Unit,
-            _ => self.opaque(name, None, args, span),
-        }
-    }
+/// Types whose values are parts of a query.
+fn is_query_type(name: &str) -> bool {
+    matches!(
+        name,
+        "Predicate"
+            | "BooleanExpression"
+            | "BooleanBuilder"
+            | "JPAQuery"
+            | "JPQLQuery"
+            | "JPAUpdateClause"
+            | "JPADeleteClause"
+            | "OrderSpecifier"
+            | "EntityPath"
+            | "EntityPathBase"
+            | "Expression"
+            | "StringPath"
+            | "NumberPath"
+            | "DateTimePath"
+            | "DatePath"
+            | "EnumPath"
+            | "BooleanPath"
+            | "StringExpression"
+            | "NumberExpression"
+            | "SimpleExpression"
+            | "PathBuilder"
+    )
 }
 
 fn when(guard: &Guard, e: Expr) -> Expr {
@@ -1281,6 +1413,9 @@ fn template(args: &Args, exprs: Vec<Expr>) -> Expr {
     let Some((at, text)) = text else {
         return Expr::Hole("a template that is not constant".into());
     };
-    crate::template::parse(text, &exprs[at + 1..])
+    super::template::parse(text, &exprs[at + 1..])
         .unwrap_or_else(|| Expr::Hole(format!("the template {text:?}")))
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,8 +1,6 @@
 use crate::frontend::parse;
-use crate::jpa::Model;
 use crate::program::{FileId, Program};
-use crate::report::variants;
-use crate::sql::Dialect;
+use crate::report::{Dialect, find, variants};
 
 const MODEL: &str = "package shop;
     @Entity class Item { @Id Long id; String name; int price; @ManyToOne Shop shop; }
@@ -17,9 +15,8 @@ fn statements(files: &[(&str, &str)]) -> Vec<String> {
         assert_eq!(file.errors, [], "{path}");
         program.files.push(file);
     }
-    let model = Model::new(&program);
     let mut out = vec![];
-    let sent = super::interpret(&program, &model);
+    let sent = find(&program);
     let mut places: Vec<_> = sent.iter().map(|s| (s.span, &s.function)).collect();
     places.dedup();
     for place in places {
@@ -27,7 +24,7 @@ fn statements(files: &[(&str, &str)]) -> Vec<String> {
             .iter()
             .filter(|s| (s.span, &s.function) == place)
             .collect();
-        for variant in variants(&here, &model, Dialect::MySql).0 {
+        for variant in variants(&here, Dialect::MySql).0 {
             let sql = variant.statement.sql;
             let sql = sql.replace(
                 "select i1_0.id,i1_0.name,i1_0.price,i1_0.shop_id from item i1_0",

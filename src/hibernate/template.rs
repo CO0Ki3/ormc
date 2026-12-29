@@ -1,7 +1,7 @@
 //! Reads the text of a template such as `"function('rand') + {0}"`.
 
+use super::query::{Expr, Op};
 use crate::program::Literal;
-use crate::query::{Expr, Op};
 
 /// `None` if there is anything in it that has no counterpart here.
 pub fn parse(text: &str, args: &[Expr]) -> Option<Expr> {

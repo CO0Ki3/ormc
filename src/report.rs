@@ -1,12 +1,30 @@
 //! Prints the statements of every query, with the conditions that lead to them.
 
-use crate::eval::{Sent, interpret};
+use crate::eval::Sent;
 use crate::guard::{Atom, Guard, Test, answers, describe};
-use crate::jpa::Model;
 use crate::program::{Program, Span};
-use crate::sql::{Dialect, Statement, write};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialect {
+    MySql,
+    PostgreSql,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Statement {
+    pub sql: String,
+    /// What the question marks stand for, in order.
+    pub params: Vec<String>,
+    /// What is not understood, and is a comment in the statement.
+    pub holes: Vec<(String, Span)>,
+}
+
+/// All queries of the ORMs that are known.
+pub fn find(program: &Program) -> Vec<Sent> {
+    crate::hibernate::find(program)
+}
 
 /// More conditions than this give too many statements to list.
 const LIST: usize = 4;
@@ -21,7 +39,7 @@ pub struct Variant {
 
 /// The statements that a place in the code can send, and how many conditions they depend
 /// on. A place that is reached in several ways has a query for each.
-pub fn variants(sent: &[&Sent], model: &Model, dialect: Dialect) -> (Vec<Variant>, usize) {
+pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
     let mut found: Vec<(Guard, Statement)> = vec![];
     let mut all = BTreeSet::new();
     let mut listed = true;
@@ -33,7 +51,7 @@ pub fn variants(sent: &[&Sent], model: &Model, dialect: Dialect) -> (Vec<Variant
             if !one.guard.holds(&yes) {
                 return;
             }
-            let statement = write(&one.query.choose(&yes), model, dialect);
+            let statement = one.query.write(&yes, dialect);
             let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
                 let guard = Guard::from(atom.clone());
                 all.and(if yes.contains(atom) {
@@ -138,8 +156,7 @@ fn simple(guard: &Guard, atoms: &BTreeSet<Atom>) -> String {
 }
 
 pub fn report(program: &Program, dialect: Dialect) -> String {
-    let model = Model::new(program);
-    let sent = interpret(program, &model);
+    let sent = find(program);
     let mut out = String::new();
     let (mut queries, mut partly) = (0, 0);
     let place = |span: Span| match program.files.get(span.file.0 as usize) {
@@ -160,7 +177,7 @@ pub fn report(program: &Program, dialect: Dialect) -> String {
     }
     for all in &places {
         let one = all[0];
-        let (variants, conditions) = variants(all, &model, dialect);
+        let (variants, conditions) = variants(all, dialect);
         queries += 1;
         let holes: Vec<_> = variants.iter().flat_map(|v| &v.statement.holes).collect();
         partly += !holes.is_empty() as usize;
@@ -288,10 +305,9 @@ mod tests {
                 .files
                 .extend(parse(&path.to_string_lossy(), &text, id));
         }
-        let model = Model::new(&program);
         let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for sent in interpret(&program, &model) {
-            for variant in variants(&[&sent], &model, dialect).0 {
+        for sent in find(&program) {
+            for variant in variants(&[&sent], dialect).0 {
                 let sql = plain(&variant.statement.sql);
                 ours.entry(sent.function.clone()).or_default().insert(sql);
             }
