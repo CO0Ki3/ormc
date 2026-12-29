@@ -115,7 +115,8 @@ fn is_outside(function: &str, state: &str, line: &str) -> bool {
         // Only objects of the session can be removed.
         || name == "remove" && !state.contains("loaded")
         // New objects in one that is deleted are stored for a moment.
-        || is_delete && line.starts_with("insert")
+        || is_delete && (line.starts_with("insert") || line.starts_with("select null"))
+        || name == "remove" && line.starts_with("select null")
         // Another set in an object of the session, which the code here does not show.
         || state.starts_with("loaded replaced") && line == "delete from shirt_colors where shirt_id=?"
         // `cart.items.clear()` loads them.
@@ -760,5 +761,201 @@ fn a_cleared_session_has_nothing() {
         let text = report(&[("Cart.java", model), ("Shop.java", &shop)]);
         let by_id = "from cart c1_0 where c1_0.id=?";
         assert_eq!(text.matches(by_id).count(), loads, "{between} {text}");
+    }
+}
+
+/// Entities and a service in Kotlin, and what the report says about them.
+fn kotlin(service: &str) -> String {
+    let code = format!(
+        "package shop
+import jakarta.persistence.*
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.transaction.annotation.Transactional
+@Embeddable class Size(var width: Int = 0, var note: String? = null)
+@Entity open class Mug(@Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long = 0,
+    var name: String, @Embedded var size: Size = Size())
+interface Mugs : JpaRepository<Mug, Long> {{
+    fun findByName(name: String): List<Mug>
+}}
+class Item(var id: Long = 0, val name: String)
+@Transactional class Shop(val mugs: Mugs) {{ {service} }}"
+    );
+    report(&[("Shop.kt", &code)])
+}
+
+#[test]
+fn an_id_that_cannot_be_null_is_compared_with_zero() {
+    for (made, id) in [
+        ("mugs.save(Mug(item.id, item.name))", "item.id"),
+        (
+            "mugs.saveAll(items.map { Mug(it.id, it.name) })",
+            "a value of items.map.id",
+        ),
+    ] {
+        let text = kotlin(&format!(
+            "fun a(item: Item, items: List<Item>) {{ {made} }}"
+        ));
+        assert!(text.contains(&format!("if {id} == 0\n")), "{text}");
+        assert!(
+            text.contains(&format!("if {id} != 0\n")) && !text.contains("null"),
+            "{text}"
+        );
+    }
+    let text = kotlin("fun a(id: Long?, name: String) { mugs.save(Mug(id ?: 0, name)) }");
+    assert!(text.contains("if id == null || id == 0\n"), "{text}");
+    assert!(
+        text.contains("insert into mug (name,note,width) values (?,?,?)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_change_in_an_embedded_value_changes_the_object() {
+    for (code, what) in [
+        ("mug.size.note = note", "size.note"),
+        ("mug.size = Size(1, note)", "size"),
+        ("mug.size.width = 1; mugs.save(mug)", ""),
+        ("mug.size.note", ""),
+    ] {
+        let text = kotlin(&format!(
+            "fun a(id: Long, note: String?) {{ val mug = mugs.findById(id).orElseThrow(); {code} }}"
+        ));
+        let note = format!("note: it changes {what} of mug");
+        assert_eq!(
+            text.contains("note: it changes"),
+            !what.is_empty(),
+            "{code} {text}"
+        );
+        assert!(what.is_empty() || text.contains(&note), "{code} {text}");
+    }
+}
+
+#[test]
+fn a_list_that_is_saved_as_a_whole_has_no_note() {
+    let change = "val all = mugs.findByName(name); all.forEach { it.name = \"b\" };";
+    let saved = kotlin(&format!(
+        "fun a(name: String) {{ {change} mugs.saveAll(all) }}"
+    ));
+    assert!(!saved.contains("note: it changes"), "{saved}");
+    let other = kotlin(&format!(
+        "fun a(name: String, o: List<Mug>) {{ {change} mugs.saveAll(o) }}"
+    ));
+    assert!(other.contains("note: it changes name of mug"), "{other}");
+}
+
+#[test]
+fn an_object_that_is_only_made_if_there_is_none_is_one_case() {
+    let model = "package shop;
+        @Embeddable class Box { Integer cups; Integer getCups() { return cups; } }
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; String name;
+            @Embedded Box box;
+            Box orNew() { if (box == null) { box = new Box(); } return box; }
+            Box orThis() { if (this.box == null) { this.box = new Box(); } return this.box; } }
+        interface Carts extends JpaRepository<Cart, Long> {}";
+    for name in ["orNew", "orThis"] {
+        let shop = format!(
+            "package shop; @Transactional class Shop {{ Carts carts;
+                 void a(Cart cart, Long id) {{ if (cart.{name}().getCups() == 3) carts.deleteById(id); }} }}"
+        );
+        let text = report(&[("Cart.java", model), ("Shop.java", &shop)]);
+        assert!(
+            text.contains("if cart.box != null && cart.box.cups == 3\n"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_field_without_a_value_has_the_one_of_its_type() {
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            int cups; boolean isGift; String name; @Builder Cart(String name) { this.name = name; }
+            Cart() {} }
+        interface Carts extends JpaRepository<Cart, Long> {}";
+    for (made, test, is_so) in [
+        ("new Cart()", "cart.cups == 0", true),
+        ("new Cart()", "cart.isGift", false),
+        ("new Cart()", "cart.name == null", true),
+        ("Cart.builder().name(n).build()", "cart.cups >= 1", false),
+    ] {
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts;
+                 void a(String n) {{ Cart cart = {made}; if ({test}) carts.save(cart); }} }}"
+        );
+        let text = report(&[("Cart.java", model), ("Shop.java", &shop)]);
+        assert!(!text.contains("null >="), "{made} {test} {text}");
+        let is_there = text.contains("insert into cart");
+        assert!(
+            is_there == is_so || text.contains("  if 0 >= 1\n"),
+            "{made} {test} {text}"
+        );
+    }
+}
+
+#[test]
+fn lists_that_nobody_has_read_are_not_merged() {
+    let find = "Cart cart = carts.findById(id).orElseThrow();";
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            @OneToMany(mappedBy = \"cart\") List<Item> items; List<Item> getItems() { return items; }
+            int count() { return items.size(); } }
+        @Entity class Item { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            @ManyToOne(fetch = FetchType.LAZY) Cart cart; }
+        interface Carts extends JpaRepository<Cart, Long> {}";
+    let element = "from item i1_0 where i1_0.id=?";
+    for (code, is_there) in [
+        (format!("{find} carts.delete(cart);"), false),
+        (
+            format!("{find} if (cart.getItems().isEmpty()) carts.delete(cart);"),
+            true,
+        ),
+        (
+            format!("{find} if (cart.count() == 1) carts.delete(cart);"),
+            true,
+        ),
+        ("carts.delete(given);".into(), true),
+    ] {
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts; void a(Long id, Cart given) {{ {code} }} }}"
+        );
+        let text = report(&[("Cart.java", model), ("Shop.java", &shop)]);
+        assert_eq!(text.contains(element), is_there, "{code} {text}");
+        assert!(
+            !is_there || text.contains("for each of cart.items if that was loaded"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_delete_of_its_own_is_told_by_its_parameter() {
+    let model = "package shop;
+        class Base {} class Rule {}
+        @Entity class Cart extends Base { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; }";
+    for (declared, given, want) in [
+        (
+            "long delete(Specification<Cart> which);",
+            "Specification<Cart> x",
+            "delete c1_0 from cart c1_0 where",
+        ),
+        (
+            "void delete(Rule rule);",
+            "Rule x",
+            "unknown: what delete() of a Rule does",
+        ),
+        (
+            "void delete(Cart cart);",
+            "Cart x",
+            "delete from cart where id=?",
+        ),
+        ("", "Cart x", "delete from cart where id=?"),
+    ] {
+        let model =
+            format!("{model} interface Carts extends JpaRepository<Cart, Long> {{ {declared} }}");
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts; void a({given}) {{ carts.delete(x); }} }}"
+        );
+        let text = report(&[("Cart.java", &model), ("Shop.java", &shop)]);
+        assert!(text.contains(want), "{declared} {text}");
     }
 }

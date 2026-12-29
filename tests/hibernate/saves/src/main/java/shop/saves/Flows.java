@@ -3,6 +3,7 @@ package shop.saves;
 import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -22,6 +23,11 @@ interface UpperLampQueries extends JpaRepository<Lamp, Long> {
     @Modifying @Query("delete from Lamp l where l.name = 'x'") void deleteNamed();
 }
 
+/** Spring has this method, and it is no `delete` of an object. */
+interface MugSpecs extends JpaRepository<Mug, Long> {
+    long delete(Specification<Mug> which);
+}
+
 /** What the code says about the object, and what a call does for that. */
 @Transactional
 class Flows {
@@ -37,11 +43,12 @@ class Flows {
     private final WriterRepository writers;
     private final LampQueries lamps;
     private final UpperLampQueries upperLamps;
+    private final MugSpecs mugSpecs;
 
     Flows(EntityManager em, MugRepository mugs, CartRepository carts, OrderRepository orders,
         ForkRepository forks, SpoonRepository spoons, PersonRepository persons,
         ParcelRepository parcels, BookRepository books, WriterRepository writers, LampQueries lamps,
-        UpperLampQueries upperLamps) {
+        UpperLampQueries upperLamps, MugSpecs mugSpecs) {
         this.em = em;
         this.mugs = mugs;
         this.carts = carts;
@@ -54,6 +61,7 @@ class Flows {
         this.writers = writers;
         this.lamps = lamps;
         this.upperLamps = upperLamps;
+        this.mugSpecs = mugSpecs;
     }
 
     void newMug(long id) {
@@ -83,6 +91,10 @@ class Flows {
         Mug mug = new Mug();
         mugs.save(mug);
         mugs.delete(mug);
+    }
+
+    void deleteWhich(long id) {
+        mugSpecs.delete((mug, query, builder) -> builder.equal(mug.get("name"), "x"));
     }
 
     void neverStored(long id) {

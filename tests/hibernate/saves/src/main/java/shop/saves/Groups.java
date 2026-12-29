@@ -1,9 +1,11 @@
 package shop.saves;
 
 import jakarta.persistence.*;
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 // One entity for each way to hold others.
@@ -157,4 +159,58 @@ import java.util.Set;
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
     int height;
     @ManyToOne Chair chair;
+}
+
+/** Its parts have an id of two columns, and the key to this in another one. */
+@Entity class Rack {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+    String name;
+    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true) @JoinColumn(name = "rack_id")
+    List<RackSlot> slots = new ArrayList<>();
+}
+
+class SlotId implements Serializable {
+    Long line;
+    String code;
+
+    @Override public boolean equals(Object o) {
+        return o instanceof SlotId s && Objects.equals(s.line, line) && Objects.equals(s.code, code);
+    }
+
+    @Override public int hashCode() {
+        return Objects.hash(line, code);
+    }
+}
+
+@Entity @IdClass(SlotId.class) class RackSlot {
+    @Id Long line;
+    @Id String code;
+    String name;
+}
+
+/** The key is a part of the id. */
+@Entity class Ledge {
+    @Id String id;
+    String name;
+    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true) @JoinColumn(name = "ledge_id")
+    List<LedgeSlot> slots = new ArrayList<>();
+}
+
+class LedgeSlotId implements Serializable {
+    String code;
+    String ledgeId;
+
+    @Override public boolean equals(Object o) {
+        return o instanceof LedgeSlotId s && Objects.equals(s.code, code) && Objects.equals(s.ledgeId, ledgeId);
+    }
+
+    @Override public int hashCode() {
+        return Objects.hash(code, ledgeId);
+    }
+}
+
+@Entity @IdClass(LedgeSlotId.class) class LedgeSlot {
+    @Id String code;
+    @Id @Column(name = "ledge_id") String ledgeId;
+    String name;
 }

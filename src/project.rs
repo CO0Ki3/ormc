@@ -372,6 +372,11 @@ mod tests {
             ("<spring-boot.version>4.0.0</spring-boot.version>", Some(7)),
             ("[versions]\nspring-boot = \"4.0.0\"", Some(7)),
             ("springBootVersion=1.5.6.RELEASE", Some(5)),
+            // `version "$springBootVersion"` in the settings, and this in `gradle.properties`.
+            (
+                "id 'org.springframework.boot' version \"$springBootVersion\"\nspringBootVersion=4.0.1",
+                Some(7),
+            ),
             ("ext { springBootVersion = '2.4.5' }", Some(5)),
             // What is said about Hibernate itself counts first.
             (

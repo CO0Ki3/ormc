@@ -113,6 +113,8 @@ pub struct Write {
     /// What is no longer in it is deleted.
     pub orphans: bool,
     pub is_version: bool,
+    /// It cannot be null, so 0 stands for nothing.
+    pub is_primitive: bool,
     /// `@MapsId`: the id is that of the entity that it leads to.
     pub shares_id: bool,
     /// Where an id comes from.
@@ -130,6 +132,7 @@ impl Default for Write {
             removes: false,
             orphans: false,
             is_version: false,
+            is_primitive: false,
             shares_id: false,
             id_from: IdFrom::Code,
             hole: None,
@@ -1444,6 +1447,13 @@ fn write<'p>(
     write.in_insert = !is(column, "insertable", false);
     write.in_update = !is(column, "updatable", false);
     write.is_version = has("Version").is_some();
+    write.is_primitive = match of.file.path.ends_with(".kt") {
+        true => {
+            let nullable = field.ty.as_ref().is_none_or(|ty| ty.nullable);
+            !nullable && matches!(ty, "Long" | "Int" | "Short")
+        }
+        false => matches!(ty, "long" | "int" | "short"),
+    };
     write.shares_id = has("MapsId").is_some();
     for name in [
         "Cascade",

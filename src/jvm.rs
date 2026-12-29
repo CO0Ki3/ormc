@@ -1,7 +1,7 @@
 //! What the standard libraries of Java and Kotlin do, for every ORM on the JVM.
 
 use crate::eval::{
-    Args, Interpreter, Library, Symbol, Value, choice, lower_first, symbol, unknown,
+    Args, Interpreter, Library, MADE, Symbol, Value, choice, lower_first, symbol, unknown,
 };
 use crate::guard::{Guard, Test};
 use crate::names::last;
@@ -58,12 +58,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     let property = lower_first(rest);
                     if self.names.field(o.ty, &property).is_some() {
                         L::assigned(self, o, &property, value);
-                        let old = self.member(&object, &property);
-                        let new = choice(self.path.clone(), value.clone(), old);
-                        o.fields.borrow_mut().insert(property, new);
+                        self.set_field(o, &property, value.clone());
                         return Value::Unit;
                     }
                 }
+                o.fields.borrow_mut().remove(MADE);
                 L::leaves(self, o);
                 self.symbol_call(object, name, args, span)
             }

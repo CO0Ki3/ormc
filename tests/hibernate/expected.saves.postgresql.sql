@@ -3,7 +3,7 @@ select count(*) from mug m1_0
 -- flush
 -- MugCalls.delete [new, new empty]
 -- flush
--- MugCalls.delete [same, same empty, changed, changed empty]
+-- MugCalls.delete [same, same empty, changed, changed empty, unread]
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 -- flush
 delete from mug where id=?
@@ -60,7 +60,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- flush
 -- MugCalls.deleteThese [new, new empty]
 -- flush
--- MugCalls.deleteThese [same, same empty, changed, changed empty]
+-- MugCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 -- flush
@@ -76,7 +76,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- flush
 -- MugCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- MugCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- MugCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from mug m1_0 where m1_0.id=? or m1_0.id=?
 -- flush
 -- MugCalls.deleteTheseInBatch [loaded changed]
@@ -152,7 +152,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- MugCalls.merge [new, new empty]
 insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 -- flush
--- MugCalls.merge [same, same empty]
+-- MugCalls.merge [same, same empty, unread]
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 -- flush
 -- MugCalls.merge [changed, changed empty]
@@ -171,7 +171,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- MugCalls.persist [new, new empty]
 insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 -- flush
--- MugCalls.persist [same, same empty, changed, changed empty, gone]
+-- MugCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- MugCalls.persist [loaded]
 -- flush
@@ -180,7 +180,7 @@ insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 update mug set color=?,is_sold=?,maker_id=?,name=?,price=? where id=?
 -- MugCalls.remove [new, new empty]
 -- flush
--- MugCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- MugCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from mug where id=?
 -- MugCalls.remove [gone]
@@ -197,7 +197,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- MugCalls.save [new, new empty]
 insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 -- flush
--- MugCalls.save [same, same empty]
+-- MugCalls.save [same, same empty, unread]
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 -- flush
 -- MugCalls.save [changed, changed empty]
@@ -217,7 +217,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 -- flush
--- MugCalls.saveAll [same, same empty]
+-- MugCalls.saveAll [same, same empty, unread]
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 -- flush
@@ -240,7 +240,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- MugCalls.saveAndFlush [new, new empty]
 insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 -- flush
--- MugCalls.saveAndFlush [same, same empty]
+-- MugCalls.saveAndFlush [same, same empty, unread]
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 -- flush
 -- MugCalls.saveAndFlush [changed, changed empty]
@@ -259,7 +259,7 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- MugCalls.saveTwice [new, new empty]
 insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 -- flush
--- MugCalls.saveTwice [same, same empty]
+-- MugCalls.saveTwice [same, same empty, unread]
 select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from mug m1_0 where m1_0.id=?
 -- flush
 -- MugCalls.saveTwice [changed, changed empty]
@@ -280,7 +280,7 @@ select count(*) from cup c1_0
 -- flush
 -- CupCalls.delete [new, new empty]
 -- flush
--- CupCalls.delete [same, same empty, changed, changed empty]
+-- CupCalls.delete [same, same empty, changed, changed empty, unread]
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
 delete from cup where id=?
@@ -337,7 +337,7 @@ select c1_0.id,c1_0.name from cup c1_0 where c1_0.name=?
 -- flush
 -- CupCalls.deleteThese [new, new empty]
 -- flush
--- CupCalls.deleteThese [same, same empty, changed, changed empty]
+-- CupCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
@@ -353,7 +353,7 @@ select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
 -- CupCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- CupCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- CupCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from cup c1_0 where c1_0.id=? or c1_0.id=?
 -- flush
 -- CupCalls.deleteTheseInBatch [loaded changed]
@@ -430,7 +430,7 @@ select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 select nextval('cup_seq')
 -- flush
 insert into cup (name,id) values (?,?)
--- CupCalls.merge [same, same empty]
+-- CupCalls.merge [same, same empty, unread]
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
 -- CupCalls.merge [changed, changed empty]
@@ -450,7 +450,7 @@ select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 select nextval('cup_seq')
 -- flush
 insert into cup (name,id) values (?,?)
--- CupCalls.persist [same, same empty, changed, changed empty, gone]
+-- CupCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- CupCalls.persist [loaded]
 -- flush
@@ -459,7 +459,7 @@ insert into cup (name,id) values (?,?)
 update cup set name=? where id=?
 -- CupCalls.remove [new, new empty]
 -- flush
--- CupCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- CupCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from cup where id=?
 -- CupCalls.remove [gone]
@@ -477,7 +477,7 @@ select c1_0.id,c1_0.name from cup c1_0 where c1_0.name=?
 select nextval('cup_seq')
 -- flush
 insert into cup (name,id) values (?,?)
--- CupCalls.save [same, same empty]
+-- CupCalls.save [same, same empty, unread]
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
 -- CupCalls.save [changed, changed empty]
@@ -499,7 +499,7 @@ select nextval('cup_seq')
 -- flush
 insert into cup (name,id) values (?,?)
 insert into cup (name,id) values (?,?)
--- CupCalls.saveAll [same, same empty]
+-- CupCalls.saveAll [same, same empty, unread]
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
@@ -523,7 +523,7 @@ select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 select nextval('cup_seq')
 insert into cup (name,id) values (?,?)
 -- flush
--- CupCalls.saveAndFlush [same, same empty]
+-- CupCalls.saveAndFlush [same, same empty, unread]
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
 -- CupCalls.saveAndFlush [changed, changed empty]
@@ -543,7 +543,7 @@ select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 select nextval('cup_seq')
 -- flush
 insert into cup (name,id) values (?,?)
--- CupCalls.saveTwice [same, same empty]
+-- CupCalls.saveTwice [same, same empty, unread]
 select c1_0.id,c1_0.name from cup c1_0 where c1_0.id=?
 -- flush
 -- CupCalls.saveTwice [changed, changed empty]
@@ -564,7 +564,7 @@ select count(*) from jar j1_0
 -- flush
 -- JarCalls.delete [new, new empty]
 -- flush
--- JarCalls.delete [same, same empty, changed, changed empty]
+-- JarCalls.delete [same, same empty, changed, changed empty, unread]
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
 delete from jar where id=?
@@ -621,7 +621,7 @@ select j1_0.id,j1_0.name from jar j1_0 where j1_0.name=?
 -- flush
 -- JarCalls.deleteThese [new, new empty]
 -- flush
--- JarCalls.deleteThese [same, same empty, changed, changed empty]
+-- JarCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
@@ -637,7 +637,7 @@ select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
 -- JarCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- JarCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- JarCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from jar j1_0 where j1_0.id=? or j1_0.id=?
 -- flush
 -- JarCalls.deleteTheseInBatch [loaded changed]
@@ -714,7 +714,7 @@ select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 select nextval('jar_numbers')
 -- flush
 insert into jar (name,id) values (?,?)
--- JarCalls.merge [same, same empty]
+-- JarCalls.merge [same, same empty, unread]
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
 -- JarCalls.merge [changed, changed empty]
@@ -734,7 +734,7 @@ select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 select nextval('jar_numbers')
 -- flush
 insert into jar (name,id) values (?,?)
--- JarCalls.persist [same, same empty, changed, changed empty, gone]
+-- JarCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- JarCalls.persist [loaded]
 -- flush
@@ -743,7 +743,7 @@ insert into jar (name,id) values (?,?)
 update jar set name=? where id=?
 -- JarCalls.remove [new, new empty]
 -- flush
--- JarCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- JarCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from jar where id=?
 -- JarCalls.remove [gone]
@@ -761,7 +761,7 @@ select j1_0.id,j1_0.name from jar j1_0 where j1_0.name=?
 select nextval('jar_numbers')
 -- flush
 insert into jar (name,id) values (?,?)
--- JarCalls.save [same, same empty]
+-- JarCalls.save [same, same empty, unread]
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
 -- JarCalls.save [changed, changed empty]
@@ -783,7 +783,7 @@ select nextval('jar_numbers')
 -- flush
 insert into jar (name,id) values (?,?)
 insert into jar (name,id) values (?,?)
--- JarCalls.saveAll [same, same empty]
+-- JarCalls.saveAll [same, same empty, unread]
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
@@ -807,7 +807,7 @@ select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 select nextval('jar_numbers')
 insert into jar (name,id) values (?,?)
 -- flush
--- JarCalls.saveAndFlush [same, same empty]
+-- JarCalls.saveAndFlush [same, same empty, unread]
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
 -- JarCalls.saveAndFlush [changed, changed empty]
@@ -827,7 +827,7 @@ select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 select nextval('jar_numbers')
 -- flush
 insert into jar (name,id) values (?,?)
--- JarCalls.saveTwice [same, same empty]
+-- JarCalls.saveTwice [same, same empty, unread]
 select j1_0.id,j1_0.name from jar j1_0 where j1_0.id=?
 -- flush
 -- JarCalls.saveTwice [changed, changed empty]
@@ -848,7 +848,7 @@ select count(*) from pot p1_0
 -- flush
 -- PotCalls.delete [new, new empty]
 -- flush
--- PotCalls.delete [same, same empty, changed, changed empty]
+-- PotCalls.delete [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
 delete from pot where id=?
@@ -905,7 +905,7 @@ select p1_0.id,p1_0.name from pot p1_0 where p1_0.name=?
 -- flush
 -- PotCalls.deleteThese [new, new empty]
 -- flush
--- PotCalls.deleteThese [same, same empty, changed, changed empty]
+-- PotCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
@@ -921,7 +921,7 @@ select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
 -- PotCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- PotCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- PotCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from pot p1_0 where p1_0.id=? or p1_0.id=?
 -- flush
 -- PotCalls.deleteTheseInBatch [loaded changed]
@@ -998,7 +998,7 @@ select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 select nextval('pot_numbers')
 -- flush
 insert into pot (name,id) values (?,?)
--- PotCalls.merge [same, same empty]
+-- PotCalls.merge [same, same empty, unread]
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
 -- PotCalls.merge [changed, changed empty]
@@ -1018,7 +1018,7 @@ select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 select nextval('pot_numbers')
 -- flush
 insert into pot (name,id) values (?,?)
--- PotCalls.persist [same, same empty, changed, changed empty, gone]
+-- PotCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- PotCalls.persist [loaded]
 -- flush
@@ -1027,7 +1027,7 @@ insert into pot (name,id) values (?,?)
 update pot set name=? where id=?
 -- PotCalls.remove [new, new empty]
 -- flush
--- PotCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- PotCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from pot where id=?
 -- PotCalls.remove [gone]
@@ -1045,7 +1045,7 @@ select p1_0.id,p1_0.name from pot p1_0 where p1_0.name=?
 select nextval('pot_numbers')
 -- flush
 insert into pot (name,id) values (?,?)
--- PotCalls.save [same, same empty]
+-- PotCalls.save [same, same empty, unread]
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
 -- PotCalls.save [changed, changed empty]
@@ -1067,7 +1067,7 @@ select nextval('pot_numbers')
 -- flush
 insert into pot (name,id) values (?,?)
 insert into pot (name,id) values (?,?)
--- PotCalls.saveAll [same, same empty]
+-- PotCalls.saveAll [same, same empty, unread]
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
@@ -1091,7 +1091,7 @@ select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 select nextval('pot_numbers')
 insert into pot (name,id) values (?,?)
 -- flush
--- PotCalls.saveAndFlush [same, same empty]
+-- PotCalls.saveAndFlush [same, same empty, unread]
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
 -- PotCalls.saveAndFlush [changed, changed empty]
@@ -1111,7 +1111,7 @@ select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 select nextval('pot_numbers')
 -- flush
 insert into pot (name,id) values (?,?)
--- PotCalls.saveTwice [same, same empty]
+-- PotCalls.saveTwice [same, same empty, unread]
 select p1_0.id,p1_0.name from pot p1_0 where p1_0.id=?
 -- flush
 -- PotCalls.saveTwice [changed, changed empty]
@@ -1132,7 +1132,7 @@ select count(*) from pan p1_0
 -- flush
 -- PanCalls.delete [new, new empty]
 -- flush
--- PanCalls.delete [same, same empty, changed, changed empty]
+-- PanCalls.delete [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
 delete from pan where id=?
@@ -1189,7 +1189,7 @@ select p1_0.id,p1_0.name from pan p1_0 where p1_0.name=?
 -- flush
 -- PanCalls.deleteThese [new, new empty]
 -- flush
--- PanCalls.deleteThese [same, same empty, changed, changed empty]
+-- PanCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
@@ -1205,7 +1205,7 @@ select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
 -- PanCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- PanCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- PanCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from pan p1_0 where p1_0.id=? or p1_0.id=?
 -- flush
 -- PanCalls.deleteTheseInBatch [loaded changed]
@@ -1283,7 +1283,7 @@ select tbl.next_val from hibernate_sequences tbl where tbl.sequence_name=? for u
 update hibernate_sequences set next_val=?  where next_val=? and sequence_name=?
 -- flush
 insert into pan (name,id) values (?,?)
--- PanCalls.merge [same, same empty]
+-- PanCalls.merge [same, same empty, unread]
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
 -- PanCalls.merge [changed, changed empty]
@@ -1304,7 +1304,7 @@ select tbl.next_val from hibernate_sequences tbl where tbl.sequence_name=? for u
 update hibernate_sequences set next_val=?  where next_val=? and sequence_name=?
 -- flush
 insert into pan (name,id) values (?,?)
--- PanCalls.persist [same, same empty, changed, changed empty, gone]
+-- PanCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- PanCalls.persist [loaded]
 -- flush
@@ -1313,7 +1313,7 @@ insert into pan (name,id) values (?,?)
 update pan set name=? where id=?
 -- PanCalls.remove [new, new empty]
 -- flush
--- PanCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- PanCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from pan where id=?
 -- PanCalls.remove [gone]
@@ -1332,7 +1332,7 @@ select tbl.next_val from hibernate_sequences tbl where tbl.sequence_name=? for u
 update hibernate_sequences set next_val=?  where next_val=? and sequence_name=?
 -- flush
 insert into pan (name,id) values (?,?)
--- PanCalls.save [same, same empty]
+-- PanCalls.save [same, same empty, unread]
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
 -- PanCalls.save [changed, changed empty]
@@ -1356,7 +1356,7 @@ update hibernate_sequences set next_val=?  where next_val=? and sequence_name=?
 -- flush
 insert into pan (name,id) values (?,?)
 insert into pan (name,id) values (?,?)
--- PanCalls.saveAll [same, same empty]
+-- PanCalls.saveAll [same, same empty, unread]
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
@@ -1381,7 +1381,7 @@ select tbl.next_val from hibernate_sequences tbl where tbl.sequence_name=? for u
 update hibernate_sequences set next_val=?  where next_val=? and sequence_name=?
 insert into pan (name,id) values (?,?)
 -- flush
--- PanCalls.saveAndFlush [same, same empty]
+-- PanCalls.saveAndFlush [same, same empty, unread]
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
 -- PanCalls.saveAndFlush [changed, changed empty]
@@ -1402,7 +1402,7 @@ select tbl.next_val from hibernate_sequences tbl where tbl.sequence_name=? for u
 update hibernate_sequences set next_val=?  where next_val=? and sequence_name=?
 -- flush
 insert into pan (name,id) values (?,?)
--- PanCalls.saveTwice [same, same empty]
+-- PanCalls.saveTwice [same, same empty, unread]
 select p1_0.id,p1_0.name from pan p1_0 where p1_0.id=?
 -- flush
 -- PanCalls.saveTwice [changed, changed empty]
@@ -1423,7 +1423,7 @@ select count(*) from lid l1_0
 -- flush
 -- LidCalls.delete [new, new empty]
 -- flush
--- LidCalls.delete [same, same empty, changed, changed empty]
+-- LidCalls.delete [same, same empty, changed, changed empty, unread]
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
 delete from lid where id=?
@@ -1480,7 +1480,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.name=?
 -- flush
 -- LidCalls.deleteThese [new, new empty]
 -- flush
--- LidCalls.deleteThese [same, same empty, changed, changed empty]
+-- LidCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
@@ -1496,7 +1496,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
 -- LidCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- LidCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- LidCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from lid l1_0 where l1_0.id=? or l1_0.id=?
 -- flush
 -- LidCalls.deleteTheseInBatch [loaded changed]
@@ -1572,7 +1572,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- LidCalls.merge [new, new empty]
 -- flush
 insert into lid (name,id) values (?,?)
--- LidCalls.merge [same, same empty]
+-- LidCalls.merge [same, same empty, unread]
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
 -- LidCalls.merge [changed, changed empty]
@@ -1591,7 +1591,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- LidCalls.persist [new, new empty]
 -- flush
 insert into lid (name,id) values (?,?)
--- LidCalls.persist [same, same empty, changed, changed empty, gone]
+-- LidCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- LidCalls.persist [loaded]
 -- flush
@@ -1600,7 +1600,7 @@ insert into lid (name,id) values (?,?)
 update lid set name=? where id=?
 -- LidCalls.remove [new, new empty]
 -- flush
--- LidCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- LidCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from lid where id=?
 -- LidCalls.remove [gone]
@@ -1617,7 +1617,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.name=?
 -- LidCalls.save [new, new empty]
 -- flush
 insert into lid (name,id) values (?,?)
--- LidCalls.save [same, same empty]
+-- LidCalls.save [same, same empty, unread]
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
 -- LidCalls.save [changed, changed empty]
@@ -1637,7 +1637,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
 insert into lid (name,id) values (?,?)
 insert into lid (name,id) values (?,?)
--- LidCalls.saveAll [same, same empty]
+-- LidCalls.saveAll [same, same empty, unread]
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
@@ -1660,7 +1660,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- LidCalls.saveAndFlush [new, new empty]
 insert into lid (name,id) values (?,?)
 -- flush
--- LidCalls.saveAndFlush [same, same empty]
+-- LidCalls.saveAndFlush [same, same empty, unread]
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
 -- LidCalls.saveAndFlush [changed, changed empty]
@@ -1679,7 +1679,7 @@ select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- LidCalls.saveTwice [new, new empty]
 -- flush
 insert into lid (name,id) values (?,?)
--- LidCalls.saveTwice [same, same empty]
+-- LidCalls.saveTwice [same, same empty, unread]
 select l1_0.id,l1_0.name from lid l1_0 where l1_0.id=?
 -- flush
 -- LidCalls.saveTwice [changed, changed empty]
@@ -1700,7 +1700,7 @@ select count(*) from tin t1_0
 -- flush
 -- TinCalls.delete [new, new empty]
 -- flush
--- TinCalls.delete [same, same empty, changed, changed empty]
+-- TinCalls.delete [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
 delete from tin where id=?
@@ -1757,7 +1757,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.name=?
 -- flush
 -- TinCalls.deleteThese [new, new empty]
 -- flush
--- TinCalls.deleteThese [same, same empty, changed, changed empty]
+-- TinCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
@@ -1773,7 +1773,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
 -- TinCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- TinCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- TinCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from tin t1_0 where t1_0.id=? or t1_0.id=?
 -- flush
 -- TinCalls.deleteTheseInBatch [loaded changed]
@@ -1849,7 +1849,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- TinCalls.merge [new, new empty]
 -- flush
 insert into tin (name,id) values (?,?)
--- TinCalls.merge [same, same empty]
+-- TinCalls.merge [same, same empty, unread]
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
 -- TinCalls.merge [changed, changed empty]
@@ -1868,7 +1868,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- TinCalls.persist [new, new empty]
 -- flush
 insert into tin (name,id) values (?,?)
--- TinCalls.persist [same, same empty, changed, changed empty, gone]
+-- TinCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- TinCalls.persist [loaded]
 -- flush
@@ -1877,7 +1877,7 @@ insert into tin (name,id) values (?,?)
 update tin set name=? where id=?
 -- TinCalls.remove [new, new empty]
 -- flush
--- TinCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- TinCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from tin where id=?
 -- TinCalls.remove [gone]
@@ -1894,7 +1894,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.name=?
 -- TinCalls.save [new, new empty]
 -- flush
 insert into tin (name,id) values (?,?)
--- TinCalls.save [same, same empty]
+-- TinCalls.save [same, same empty, unread]
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
 -- TinCalls.save [changed, changed empty]
@@ -1914,7 +1914,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
 insert into tin (name,id) values (?,?)
 insert into tin (name,id) values (?,?)
--- TinCalls.saveAll [same, same empty]
+-- TinCalls.saveAll [same, same empty, unread]
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
@@ -1937,7 +1937,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- TinCalls.saveAndFlush [new, new empty]
 insert into tin (name,id) values (?,?)
 -- flush
--- TinCalls.saveAndFlush [same, same empty]
+-- TinCalls.saveAndFlush [same, same empty, unread]
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
 -- TinCalls.saveAndFlush [changed, changed empty]
@@ -1956,7 +1956,7 @@ select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- TinCalls.saveTwice [new, new empty]
 -- flush
 insert into tin (name,id) values (?,?)
--- TinCalls.saveTwice [same, same empty]
+-- TinCalls.saveTwice [same, same empty, unread]
 select t1_0.id,t1_0.name from tin t1_0 where t1_0.id=?
 -- flush
 -- TinCalls.saveTwice [changed, changed empty]
@@ -1978,7 +1978,7 @@ select count(*) from fork f1_0
 -- ForkCalls.delete [new, new empty, gone]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
--- ForkCalls.delete [same, same empty, changed, changed empty]
+-- ForkCalls.delete [same, same empty, changed, changed empty, unread]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 delete from fork where id=?
@@ -2034,7 +2034,7 @@ select f1_0.id,f1_0.name from fork f1_0 where f1_0.name=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
--- ForkCalls.deleteThese [same, same empty, changed, changed empty]
+-- ForkCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
@@ -2044,7 +2044,7 @@ delete from fork where id=?
 -- flush
 delete from fork where id=?
 delete from fork where id=?
--- ForkCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone]
+-- ForkCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone, unread]
 delete from fork f1_0 where f1_0.id=? or f1_0.id=?
 -- flush
 -- ForkCalls.deleteTheseInBatch [loaded changed]
@@ -2121,7 +2121,7 @@ select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 insert into fork (name,id) values (?,?)
--- ForkCalls.merge [same, same empty]
+-- ForkCalls.merge [same, same empty, unread]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 -- ForkCalls.merge [changed, changed empty]
@@ -2136,7 +2136,7 @@ update fork set name=? where id=?
 -- ForkCalls.persist [new, new empty, gone]
 -- flush
 insert into fork (name,id) values (?,?)
--- ForkCalls.persist [same, same empty, changed, changed empty]
+-- ForkCalls.persist [same, same empty, changed, changed empty, unread]
 -- flush
 insert into fork (name,id) values (?,?)
 -- fails with JdbcSQLIntegrityConstraintViolationException
@@ -2148,7 +2148,7 @@ update fork set name=? where id=?
 -- ForkCalls.remove [new, new empty, gone]
 select null,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
--- ForkCalls.remove [same, same empty, changed, changed empty]
+-- ForkCalls.remove [same, same empty, changed, changed empty, unread]
 select null,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 delete from fork where id=?
@@ -2166,7 +2166,7 @@ select f1_0.id,f1_0.name from fork f1_0 where f1_0.name=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 insert into fork (name,id) values (?,?)
--- ForkCalls.save [same, same empty]
+-- ForkCalls.save [same, same empty, unread]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 -- ForkCalls.save [changed, changed empty]
@@ -2184,7 +2184,7 @@ select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 insert into fork (name,id) values (?,?)
 insert into fork (name,id) values (?,?)
--- ForkCalls.saveAll [same, same empty]
+-- ForkCalls.saveAll [same, same empty, unread]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
@@ -2204,7 +2204,7 @@ update fork set name=? where id=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 insert into fork (name,id) values (?,?)
 -- flush
--- ForkCalls.saveAndFlush [same, same empty]
+-- ForkCalls.saveAndFlush [same, same empty, unread]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 -- ForkCalls.saveAndFlush [changed, changed empty]
@@ -2220,7 +2220,7 @@ update fork set name=? where id=?
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 insert into fork (name,id) values (?,?)
--- ForkCalls.saveTwice [same, same empty]
+-- ForkCalls.saveTwice [same, same empty, unread]
 select f1_0.id,f1_0.name from fork f1_0 where f1_0.id=?
 -- flush
 -- ForkCalls.saveTwice [changed, changed empty]
@@ -2237,7 +2237,7 @@ select count(*) from spoon s1_0
 -- flush
 -- SpoonCalls.delete [new, new empty]
 -- flush
--- SpoonCalls.delete [same, same empty, changed, changed empty]
+-- SpoonCalls.delete [same, same empty, changed, changed empty, unread]
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
 delete from spoon where id=? and version=?
@@ -2294,7 +2294,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.name=?
 -- flush
 -- SpoonCalls.deleteThese [new, new empty]
 -- flush
--- SpoonCalls.deleteThese [same, same empty, changed, changed empty]
+-- SpoonCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
@@ -2310,7 +2310,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
 -- SpoonCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- SpoonCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- SpoonCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from spoon s1_0 where s1_0.id=? or s1_0.id=?
 -- flush
 -- SpoonCalls.deleteTheseInBatch [loaded changed]
@@ -2386,7 +2386,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- SpoonCalls.merge [new, new empty]
 -- flush
 insert into spoon (name,version,id) values (?,?,?)
--- SpoonCalls.merge [same, same empty]
+-- SpoonCalls.merge [same, same empty, unread]
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
 -- SpoonCalls.merge [changed, changed empty]
@@ -2405,7 +2405,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- SpoonCalls.persist [new, new empty]
 -- flush
 insert into spoon (name,version,id) values (?,?,?)
--- SpoonCalls.persist [same, same empty, changed, changed empty, gone]
+-- SpoonCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- SpoonCalls.persist [loaded]
 -- flush
@@ -2414,7 +2414,7 @@ insert into spoon (name,version,id) values (?,?,?)
 update spoon set name=?,version=? where id=? and version=?
 -- SpoonCalls.remove [new, new empty]
 -- flush
--- SpoonCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- SpoonCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from spoon where id=? and version=?
 -- SpoonCalls.remove [gone]
@@ -2431,7 +2431,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.name=?
 -- SpoonCalls.save [new, new empty]
 -- flush
 insert into spoon (name,version,id) values (?,?,?)
--- SpoonCalls.save [same, same empty]
+-- SpoonCalls.save [same, same empty, unread]
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
 -- SpoonCalls.save [changed, changed empty]
@@ -2451,7 +2451,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
 insert into spoon (name,version,id) values (?,?,?)
 insert into spoon (name,version,id) values (?,?,?)
--- SpoonCalls.saveAll [same, same empty]
+-- SpoonCalls.saveAll [same, same empty, unread]
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
@@ -2474,7 +2474,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- SpoonCalls.saveAndFlush [new, new empty]
 insert into spoon (name,version,id) values (?,?,?)
 -- flush
--- SpoonCalls.saveAndFlush [same, same empty]
+-- SpoonCalls.saveAndFlush [same, same empty, unread]
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
 -- SpoonCalls.saveAndFlush [changed, changed empty]
@@ -2493,7 +2493,7 @@ select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- SpoonCalls.saveTwice [new, new empty]
 -- flush
 insert into spoon (name,version,id) values (?,?,?)
--- SpoonCalls.saveTwice [same, same empty]
+-- SpoonCalls.saveTwice [same, same empty, unread]
 select s1_0.id,s1_0.name,s1_0.version from spoon s1_0 where s1_0.id=?
 -- flush
 -- SpoonCalls.saveTwice [changed, changed empty]
@@ -2514,7 +2514,7 @@ select count(*) from plate p1_0
 -- flush
 -- PlateCalls.delete [new, new empty]
 -- flush
--- PlateCalls.delete [same, same empty, changed, changed empty]
+-- PlateCalls.delete [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
 delete from plate where id=? and version=?
@@ -2571,7 +2571,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.name=?
 -- flush
 -- PlateCalls.deleteThese [new, new empty]
 -- flush
--- PlateCalls.deleteThese [same, same empty, changed, changed empty]
+-- PlateCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
@@ -2587,7 +2587,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
 -- PlateCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- PlateCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- PlateCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from plate p1_0 where p1_0.id=? or p1_0.id=?
 -- flush
 -- PlateCalls.deleteTheseInBatch [loaded changed]
@@ -2663,7 +2663,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- PlateCalls.merge [new, new empty]
 insert into plate (name,version) values (?,?)
 -- flush
--- PlateCalls.merge [same, same empty]
+-- PlateCalls.merge [same, same empty, unread]
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
 -- PlateCalls.merge [changed, changed empty]
@@ -2682,7 +2682,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- PlateCalls.persist [new, new empty]
 insert into plate (name,version) values (?,?)
 -- flush
--- PlateCalls.persist [same, same empty, changed, changed empty, gone]
+-- PlateCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- PlateCalls.persist [loaded]
 -- flush
@@ -2691,7 +2691,7 @@ insert into plate (name,version) values (?,?)
 update plate set name=?,version=? where id=? and version=?
 -- PlateCalls.remove [new, new empty]
 -- flush
--- PlateCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- PlateCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from plate where id=? and version=?
 -- PlateCalls.remove [gone]
@@ -2708,7 +2708,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.name=?
 -- PlateCalls.save [new, new empty]
 insert into plate (name,version) values (?,?)
 -- flush
--- PlateCalls.save [same, same empty]
+-- PlateCalls.save [same, same empty, unread]
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
 -- PlateCalls.save [changed, changed empty]
@@ -2728,7 +2728,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 insert into plate (name,version) values (?,?)
 insert into plate (name,version) values (?,?)
 -- flush
--- PlateCalls.saveAll [same, same empty]
+-- PlateCalls.saveAll [same, same empty, unread]
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
@@ -2751,7 +2751,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- PlateCalls.saveAndFlush [new, new empty]
 insert into plate (name,version) values (?,?)
 -- flush
--- PlateCalls.saveAndFlush [same, same empty]
+-- PlateCalls.saveAndFlush [same, same empty, unread]
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
 -- PlateCalls.saveAndFlush [changed, changed empty]
@@ -2770,7 +2770,7 @@ select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- PlateCalls.saveTwice [new, new empty]
 insert into plate (name,version) values (?,?)
 -- flush
--- PlateCalls.saveTwice [same, same empty]
+-- PlateCalls.saveTwice [same, same empty, unread]
 select p1_0.id,p1_0.name,p1_0.version from plate p1_0 where p1_0.id=?
 -- flush
 -- PlateCalls.saveTwice [changed, changed empty]
@@ -2791,7 +2791,7 @@ select count(*) from knife k1_0
 -- flush
 -- KnifeCalls.delete [new, new empty]
 -- flush
--- KnifeCalls.delete [same, same empty, changed, changed empty]
+-- KnifeCalls.delete [same, same empty, changed, changed empty, unread]
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
 delete from knife where id=?
@@ -2848,7 +2848,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.name=?
 -- flush
 -- KnifeCalls.deleteThese [new, new empty]
 -- flush
--- KnifeCalls.deleteThese [same, same empty, changed, changed empty]
+-- KnifeCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
@@ -2864,7 +2864,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
 -- KnifeCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- KnifeCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- KnifeCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from knife k1_0 where k1_0.id=? or k1_0.id=?
 -- flush
 -- KnifeCalls.deleteTheseInBatch [loaded changed]
@@ -2940,7 +2940,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- KnifeCalls.merge [new, new empty]
 insert into knife (name) values (?)
 -- flush
--- KnifeCalls.merge [same, same empty]
+-- KnifeCalls.merge [same, same empty, unread]
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
 -- KnifeCalls.merge [changed, changed empty]
@@ -2959,7 +2959,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- KnifeCalls.persist [new, new empty]
 insert into knife (name) values (?)
 -- flush
--- KnifeCalls.persist [same, same empty, changed, changed empty, gone]
+-- KnifeCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- KnifeCalls.persist [loaded]
 -- flush
@@ -2968,7 +2968,7 @@ insert into knife (name) values (?)
 update knife set name=? where id=?
 -- KnifeCalls.remove [new, new empty]
 -- flush
--- KnifeCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- KnifeCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from knife where id=?
 -- KnifeCalls.remove [gone]
@@ -2985,7 +2985,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.name=?
 -- KnifeCalls.save [new, new empty]
 insert into knife (name) values (?)
 -- flush
--- KnifeCalls.save [same, same empty]
+-- KnifeCalls.save [same, same empty, unread]
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
 -- KnifeCalls.save [changed, changed empty]
@@ -3005,7 +3005,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 insert into knife (name) values (?)
 insert into knife (name) values (?)
 -- flush
--- KnifeCalls.saveAll [same, same empty]
+-- KnifeCalls.saveAll [same, same empty, unread]
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
@@ -3028,7 +3028,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- KnifeCalls.saveAndFlush [new, new empty]
 insert into knife (name) values (?)
 -- flush
--- KnifeCalls.saveAndFlush [same, same empty]
+-- KnifeCalls.saveAndFlush [same, same empty, unread]
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
 -- KnifeCalls.saveAndFlush [changed, changed empty]
@@ -3047,7 +3047,7 @@ select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- KnifeCalls.saveTwice [new, new empty]
 insert into knife (name) values (?)
 -- flush
--- KnifeCalls.saveTwice [same, same empty]
+-- KnifeCalls.saveTwice [same, same empty, unread]
 select k1_0.id,k1_0.name from knife k1_0 where k1_0.id=?
 -- flush
 -- KnifeCalls.saveTwice [changed, changed empty]
@@ -3068,7 +3068,7 @@ select count(*) from tray t1_0
 -- flush
 -- TrayCalls.delete [new, new empty]
 -- flush
--- TrayCalls.delete [same, same empty, changed, changed empty]
+-- TrayCalls.delete [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
 delete from tray where id=?
@@ -3125,7 +3125,7 @@ select t1_0.id,t1_0.name from tray t1_0 where t1_0.name=?
 -- flush
 -- TrayCalls.deleteThese [new, new empty]
 -- flush
--- TrayCalls.deleteThese [same, same empty, changed, changed empty]
+-- TrayCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
@@ -3139,7 +3139,7 @@ delete from tray where id=?
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
--- TrayCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone]
+-- TrayCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone, unread]
 delete from tray t1_0 where t1_0.id=? or t1_0.id=?
 -- flush
 -- TrayCalls.deleteTheseInBatch [loaded changed]
@@ -3216,7 +3216,7 @@ select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
 insert into tray (name,id) values (?,?)
--- TrayCalls.merge [same, same empty]
+-- TrayCalls.merge [same, same empty, unread]
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
 -- TrayCalls.merge [changed, changed empty]
@@ -3231,7 +3231,7 @@ update tray set name=? where id=?
 -- TrayCalls.persist [new, new empty, gone]
 -- flush
 insert into tray (name,id) values (?,?)
--- TrayCalls.persist [same, same empty, changed, changed empty]
+-- TrayCalls.persist [same, same empty, changed, changed empty, unread]
 -- flush
 insert into tray (name,id) values (?,?)
 -- fails with JdbcSQLIntegrityConstraintViolationException
@@ -3243,7 +3243,7 @@ update tray set name=? where id=?
 -- TrayCalls.remove [new, new empty, gone]
 select null,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
--- TrayCalls.remove [same, same empty, changed, changed empty]
+-- TrayCalls.remove [same, same empty, changed, changed empty, unread]
 select null,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
 delete from tray where id=?
@@ -3260,7 +3260,7 @@ select t1_0.id,t1_0.name from tray t1_0 where t1_0.name=?
 -- TrayCalls.save [new, new empty]
 -- flush
 insert into tray (name,id) values (?,?)
--- TrayCalls.save [same, same empty]
+-- TrayCalls.save [same, same empty, unread]
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
 -- TrayCalls.save [changed, changed empty]
@@ -3280,7 +3280,7 @@ insert into tray (name,id) values (?,?)
 -- flush
 insert into tray (name,id) values (?,?)
 insert into tray (name,id) values (?,?)
--- TrayCalls.saveAll [same, same empty]
+-- TrayCalls.saveAll [same, same empty, unread]
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
@@ -3305,7 +3305,7 @@ insert into tray (name,id) values (?,?)
 -- TrayCalls.saveAndFlush [new, new empty]
 insert into tray (name,id) values (?,?)
 -- flush
--- TrayCalls.saveAndFlush [same, same empty]
+-- TrayCalls.saveAndFlush [same, same empty, unread]
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
 -- TrayCalls.saveAndFlush [changed, changed empty]
@@ -3324,7 +3324,7 @@ insert into tray (name,id) values (?,?)
 -- TrayCalls.saveTwice [new, new empty]
 -- flush
 insert into tray (name,id) values (?,?)
--- TrayCalls.saveTwice [same, same empty]
+-- TrayCalls.saveTwice [same, same empty, unread]
 select t1_0.id,t1_0.name from tray t1_0 where t1_0.id=?
 -- flush
 -- TrayCalls.saveTwice [changed, changed empty]
@@ -3346,7 +3346,7 @@ select count(*) from dish d1_0
 -- DishCalls.delete [new, new empty, gone]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
--- DishCalls.delete [same, same empty, changed, changed empty]
+-- DishCalls.delete [same, same empty, changed, changed empty, unread]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 delete from dish where code=? and shop=?
@@ -3402,7 +3402,7 @@ select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where d1_0.name=?
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
--- DishCalls.deleteThese [same, same empty, changed, changed empty]
+-- DishCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
@@ -3412,7 +3412,7 @@ delete from dish where code=? and shop=?
 -- flush
 delete from dish where code=? and shop=?
 delete from dish where code=? and shop=?
--- DishCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone]
+-- DishCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone, unread]
 delete from dish d1_0 where (d1_0.code,d1_0.shop)=(?,?) or (d1_0.code,d1_0.shop)=(?,?)
 -- flush
 -- DishCalls.deleteTheseInBatch [loaded changed]
@@ -3489,7 +3489,7 @@ select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) 
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 insert into dish (name,code,shop) values (?,?,?)
--- DishCalls.merge [same, same empty]
+-- DishCalls.merge [same, same empty, unread]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 -- DishCalls.merge [changed, changed empty]
@@ -3504,7 +3504,7 @@ update dish set name=? where code=? and shop=?
 -- DishCalls.persist [new, new empty, gone]
 -- flush
 insert into dish (name,code,shop) values (?,?,?)
--- DishCalls.persist [same, same empty, changed, changed empty]
+-- DishCalls.persist [same, same empty, changed, changed empty, unread]
 -- flush
 insert into dish (name,code,shop) values (?,?,?)
 -- fails with JdbcSQLIntegrityConstraintViolationException
@@ -3516,7 +3516,7 @@ update dish set name=? where code=? and shop=?
 -- DishCalls.remove [new, new empty, gone]
 select null,d1_0.name from dish d1_0 where d1_0.code=? and d1_0.shop=?
 -- flush
--- DishCalls.remove [same, same empty, changed, changed empty]
+-- DishCalls.remove [same, same empty, changed, changed empty, unread]
 select null,d1_0.name from dish d1_0 where d1_0.code=? and d1_0.shop=?
 -- flush
 delete from dish where code=? and shop=?
@@ -3534,7 +3534,7 @@ select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where d1_0.name=?
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 insert into dish (name,code,shop) values (?,?,?)
--- DishCalls.save [same, same empty]
+-- DishCalls.save [same, same empty, unread]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 -- DishCalls.save [changed, changed empty]
@@ -3552,7 +3552,7 @@ select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) 
 -- flush
 insert into dish (name,code,shop) values (?,?,?)
 insert into dish (name,code,shop) values (?,?,?)
--- DishCalls.saveAll [same, same empty]
+-- DishCalls.saveAll [same, same empty, unread]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
@@ -3572,7 +3572,7 @@ update dish set name=? where code=? and shop=?
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 insert into dish (name,code,shop) values (?,?,?)
 -- flush
--- DishCalls.saveAndFlush [same, same empty]
+-- DishCalls.saveAndFlush [same, same empty, unread]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 -- DishCalls.saveAndFlush [changed, changed empty]
@@ -3588,7 +3588,7 @@ update dish set name=? where code=? and shop=?
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 insert into dish (name,code,shop) values (?,?,?)
--- DishCalls.saveTwice [same, same empty]
+-- DishCalls.saveTwice [same, same empty, unread]
 select d1_0.code,d1_0.shop,d1_0.name from dish d1_0 where (d1_0.code,d1_0.shop) in ((?,?))
 -- flush
 -- DishCalls.saveTwice [changed, changed empty]
@@ -3605,7 +3605,7 @@ select count(*) from wok w1_0
 -- flush
 -- WokCalls.delete [new, new empty]
 -- flush
--- WokCalls.delete [same, same empty, changed, changed empty]
+-- WokCalls.delete [same, same empty, changed, changed empty, unread]
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
 delete from wok where id=?
@@ -3662,7 +3662,7 @@ select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.name=?
 -- flush
 -- WokCalls.deleteThese [new, new empty]
 -- flush
--- WokCalls.deleteThese [same, same empty, changed, changed empty]
+-- WokCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
@@ -3678,7 +3678,7 @@ select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
 -- WokCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- WokCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- WokCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from wok w1_0 where w1_0.id=? or w1_0.id=?
 -- flush
 -- WokCalls.deleteTheseInBatch [loaded changed]
@@ -3757,7 +3757,7 @@ insert into wok (price) values (?)
 -- WokCalls.merge [new empty]
 insert into wok default values
 -- flush
--- WokCalls.merge [same, same empty]
+-- WokCalls.merge [same, same empty, unread]
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
 -- WokCalls.merge [changed, changed empty]
@@ -3779,7 +3779,7 @@ insert into wok (price) values (?)
 -- WokCalls.persist [new empty]
 insert into wok default values
 -- flush
--- WokCalls.persist [same, same empty, changed, changed empty, gone]
+-- WokCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- WokCalls.persist [loaded]
 -- flush
@@ -3788,7 +3788,7 @@ insert into wok default values
 update wok set name=? where id=?
 -- WokCalls.remove [new, new empty]
 -- flush
--- WokCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- WokCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from wok where id=?
 -- WokCalls.remove [gone]
@@ -3808,7 +3808,7 @@ insert into wok (price) values (?)
 -- WokCalls.save [new empty]
 insert into wok default values
 -- flush
--- WokCalls.save [same, same empty]
+-- WokCalls.save [same, same empty, unread]
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
 -- WokCalls.save [changed, changed empty]
@@ -3832,7 +3832,7 @@ insert into wok (price) values (?)
 insert into wok default values
 insert into wok default values
 -- flush
--- WokCalls.saveAll [same, same empty]
+-- WokCalls.saveAll [same, same empty, unread]
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
@@ -3858,7 +3858,7 @@ insert into wok (price) values (?)
 -- WokCalls.saveAndFlush [new empty]
 insert into wok default values
 -- flush
--- WokCalls.saveAndFlush [same, same empty]
+-- WokCalls.saveAndFlush [same, same empty, unread]
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
 -- WokCalls.saveAndFlush [changed, changed empty]
@@ -3880,7 +3880,7 @@ insert into wok (price) values (?)
 -- WokCalls.saveTwice [new empty]
 insert into wok default values
 -- flush
--- WokCalls.saveTwice [same, same empty]
+-- WokCalls.saveTwice [same, same empty, unread]
 select w1_0.id,w1_0.name,w1_0.price from wok w1_0 where w1_0.id=?
 -- flush
 -- WokCalls.saveTwice [changed, changed empty]
@@ -3901,7 +3901,7 @@ select count(*) from kettle k1_0
 -- flush
 -- KettleCalls.delete [new, new empty]
 -- flush
--- KettleCalls.delete [same, same empty, changed, changed empty]
+-- KettleCalls.delete [same, same empty, changed, changed empty, unread]
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 -- flush
 delete from kettle where id=?
@@ -3958,7 +3958,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 -- flush
 -- KettleCalls.deleteThese [new, new empty]
 -- flush
--- KettleCalls.deleteThese [same, same empty, changed, changed empty]
+-- KettleCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 -- flush
@@ -3974,7 +3974,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 -- flush
 -- KettleCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- KettleCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- KettleCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from kettle k1_0 where k1_0.id=? or k1_0.id=?
 -- flush
 -- KettleCalls.deleteTheseInBatch [loaded changed]
@@ -4050,7 +4050,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 -- KettleCalls.merge [new, new empty]
 insert into kettle (created_at,name,updated_at) values (?,?,?)
 -- flush
--- KettleCalls.merge [same, same empty]
+-- KettleCalls.merge [same, same empty, unread]
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 -- flush
 -- KettleCalls.merge [changed, changed empty]
@@ -4069,7 +4069,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 -- KettleCalls.persist [new, new empty]
 insert into kettle (created_at,name,updated_at) values (?,?,?)
 -- flush
--- KettleCalls.persist [same, same empty, changed, changed empty, gone]
+-- KettleCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- KettleCalls.persist [loaded]
 -- flush
@@ -4078,7 +4078,7 @@ insert into kettle (created_at,name,updated_at) values (?,?,?)
 update kettle set created_at=?,name=?,updated_at=? where id=?
 -- KettleCalls.remove [new, new empty]
 -- flush
--- KettleCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- KettleCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from kettle where id=?
 -- KettleCalls.remove [gone]
@@ -4095,7 +4095,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 -- KettleCalls.save [new, new empty]
 insert into kettle (created_at,name,updated_at) values (?,?,?)
 -- flush
--- KettleCalls.save [same, same empty]
+-- KettleCalls.save [same, same empty, unread]
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 -- flush
 -- KettleCalls.save [changed, changed empty]
@@ -4115,7 +4115,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 insert into kettle (created_at,name,updated_at) values (?,?,?)
 insert into kettle (created_at,name,updated_at) values (?,?,?)
 -- flush
--- KettleCalls.saveAll [same, same empty]
+-- KettleCalls.saveAll [same, same empty, unread]
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 -- flush
@@ -4138,7 +4138,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 -- KettleCalls.saveAndFlush [new, new empty]
 insert into kettle (created_at,name,updated_at) values (?,?,?)
 -- flush
--- KettleCalls.saveAndFlush [same, same empty]
+-- KettleCalls.saveAndFlush [same, same empty, unread]
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 -- flush
 -- KettleCalls.saveAndFlush [changed, changed empty]
@@ -4157,7 +4157,7 @@ select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where 
 -- KettleCalls.saveTwice [new, new empty]
 insert into kettle (created_at,name,updated_at) values (?,?,?)
 -- flush
--- KettleCalls.saveTwice [same, same empty]
+-- KettleCalls.saveTwice [same, same empty, unread]
 select k1_0.id,k1_0.created_at,k1_0.name,k1_0.updated_at from kettle k1_0 where k1_0.id=?
 -- flush
 -- KettleCalls.saveTwice [changed, changed empty]
@@ -4178,7 +4178,7 @@ select count(*) from drink d1_0
 -- flush
 -- DrinkCalls.delete [new, new empty]
 -- flush
--- DrinkCalls.delete [same, changed]
+-- DrinkCalls.delete [same, changed, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 delete from drink where id=?
@@ -4239,7 +4239,7 @@ select d1_0.id,d1_0.kind,d1_0.name,d1_0.leaf from drink d1_0 where d1_0.name=?
 -- flush
 -- DrinkCalls.deleteThese [new, new empty]
 -- flush
--- DrinkCalls.deleteThese [same, changed]
+-- DrinkCalls.deleteThese [same, changed, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
@@ -4261,7 +4261,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_
 -- flush
 -- DrinkCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- DrinkCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- DrinkCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from drink d1_0 where d1_0.id=? or d1_0.id=?
 -- flush
 -- DrinkCalls.deleteTheseInBatch [loaded changed]
@@ -4344,7 +4344,7 @@ insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- DrinkCalls.merge [new empty]
 insert into drink (name,kind) values (?,'Drink')
 -- flush
--- DrinkCalls.merge [same]
+-- DrinkCalls.merge [same, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- DrinkCalls.merge [same empty]
@@ -4373,7 +4373,7 @@ insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- DrinkCalls.persist [new empty]
 insert into drink (name,kind) values (?,'Drink')
 -- flush
--- DrinkCalls.persist [same, same empty, changed, changed empty, gone]
+-- DrinkCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- DrinkCalls.persist [loaded]
 -- flush
@@ -4382,7 +4382,7 @@ insert into drink (name,kind) values (?,'Drink')
 update drink set name=?,leaf=? where id=?
 -- DrinkCalls.remove [new, new empty]
 -- flush
--- DrinkCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- DrinkCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from drink where id=?
 -- DrinkCalls.remove [gone]
@@ -4402,7 +4402,7 @@ insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- DrinkCalls.save [new empty]
 insert into drink (name,kind) values (?,'Drink')
 -- flush
--- DrinkCalls.save [same]
+-- DrinkCalls.save [same, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- DrinkCalls.save [same empty]
@@ -4433,7 +4433,7 @@ insert into drink (name,leaf,kind) values (?,?,'TEA')
 insert into drink (name,kind) values (?,'Drink')
 insert into drink (name,kind) values (?,'Drink')
 -- flush
--- DrinkCalls.saveAll [same]
+-- DrinkCalls.saveAll [same, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
@@ -4469,7 +4469,7 @@ insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- DrinkCalls.saveAndFlush [new empty]
 insert into drink (name,kind) values (?,'Drink')
 -- flush
--- DrinkCalls.saveAndFlush [same]
+-- DrinkCalls.saveAndFlush [same, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- DrinkCalls.saveAndFlush [same empty]
@@ -4498,7 +4498,7 @@ insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- DrinkCalls.saveTwice [new empty]
 insert into drink (name,kind) values (?,'Drink')
 -- flush
--- DrinkCalls.saveTwice [same]
+-- DrinkCalls.saveTwice [same, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- DrinkCalls.saveTwice [same empty]
@@ -4526,7 +4526,7 @@ select count(*) from drink t1_0 where t1_0.kind='TEA'
 -- flush
 -- TeaCalls.delete [new, new empty]
 -- flush
--- TeaCalls.delete [same, same empty, changed, changed empty]
+-- TeaCalls.delete [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 delete from drink where id=?
@@ -4583,7 +4583,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.name=? and t1_0.ki
 -- flush
 -- TeaCalls.deleteThese [new, new empty]
 -- flush
--- TeaCalls.deleteThese [same, same empty, changed, changed empty]
+-- TeaCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
@@ -4599,7 +4599,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_
 -- flush
 -- TeaCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- TeaCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- TeaCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from drink t1_0 where (t1_0.id=? or t1_0.id=?) and t1_0.kind='TEA'
 -- flush
 -- TeaCalls.deleteTheseInBatch [loaded changed]
@@ -4675,7 +4675,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_
 -- TeaCalls.merge [new, new empty]
 insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- flush
--- TeaCalls.merge [same, same empty]
+-- TeaCalls.merge [same, same empty, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- TeaCalls.merge [changed, changed empty]
@@ -4694,7 +4694,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_
 -- TeaCalls.persist [new, new empty]
 insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- flush
--- TeaCalls.persist [same, same empty, changed, changed empty, gone]
+-- TeaCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- TeaCalls.persist [loaded]
 -- flush
@@ -4703,7 +4703,7 @@ insert into drink (name,leaf,kind) values (?,?,'TEA')
 update drink set name=?,leaf=? where id=?
 -- TeaCalls.remove [new, new empty]
 -- flush
--- TeaCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- TeaCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from drink where id=?
 -- TeaCalls.remove [gone]
@@ -4720,7 +4720,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.name=? and t1_0.ki
 -- TeaCalls.save [new, new empty]
 insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- flush
--- TeaCalls.save [same, same empty]
+-- TeaCalls.save [same, same empty, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- TeaCalls.save [changed, changed empty]
@@ -4740,7 +4740,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_
 insert into drink (name,leaf,kind) values (?,?,'TEA')
 insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- flush
--- TeaCalls.saveAll [same, same empty]
+-- TeaCalls.saveAll [same, same empty, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
@@ -4763,7 +4763,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_
 -- TeaCalls.saveAndFlush [new, new empty]
 insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- flush
--- TeaCalls.saveAndFlush [same, same empty]
+-- TeaCalls.saveAndFlush [same, same empty, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- TeaCalls.saveAndFlush [changed, changed empty]
@@ -4782,7 +4782,7 @@ select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_
 -- TeaCalls.saveTwice [new, new empty]
 insert into drink (name,leaf,kind) values (?,?,'TEA')
 -- flush
--- TeaCalls.saveTwice [same, same empty]
+-- TeaCalls.saveTwice [same, same empty, unread]
 select t1_0.id,t1_0.name,t1_0.leaf from drink t1_0 where t1_0.kind='TEA' and t1_0.id=?
 -- flush
 -- TeaCalls.saveTwice [changed, changed empty]
@@ -4803,7 +4803,7 @@ select count(*) from lamp l1_0
 -- flush
 -- LampCalls.delete [new, new empty]
 -- flush
--- LampCalls.delete [same, changed]
+-- LampCalls.delete [same, changed, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 delete from desk_lamp where id=?
@@ -4894,7 +4894,7 @@ select l1_0.id,case when l1_1.id is not null then 1 when l1_0.id is not null the
 -- flush
 -- LampCalls.deleteThese [new, new empty]
 -- flush
--- LampCalls.deleteThese [same, changed]
+-- LampCalls.deleteThese [same, changed, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
@@ -4920,7 +4920,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 -- flush
 -- LampCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- LampCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- LampCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 with id_cte (id) as materialized (select l1_0.id from lamp l1_0 left join desk_lamp l1_1 on l1_0.id=l1_1.id where l1_0.id=? or l1_0.id=?),delete_cte_desk_lamp (id) as (delete from desk_lamp l1_1 where l1_1.id in (select id.id from id_cte id) returning id),delete_cte_lamp (id) as (delete from lamp l1_0 where l1_0.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
 -- fails with SQLGrammarException
 -- LampCalls.deleteTheseInBatch [loaded changed]
@@ -5006,7 +5006,7 @@ insert into desk_lamp (height,id) values (?,?)
 -- LampCalls.merge [new empty]
 insert into lamp (name) values (?)
 -- flush
--- LampCalls.merge [same]
+-- LampCalls.merge [same, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- LampCalls.merge [same empty]
@@ -5036,7 +5036,7 @@ insert into desk_lamp (height,id) values (?,?)
 -- LampCalls.persist [new empty]
 insert into lamp (name) values (?)
 -- flush
--- LampCalls.persist [same, same empty, changed, changed empty, gone]
+-- LampCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- LampCalls.persist [loaded]
 -- flush
@@ -5045,7 +5045,7 @@ insert into lamp (name) values (?)
 update lamp set name=? where id=?
 -- LampCalls.remove [new, new empty]
 -- flush
--- LampCalls.remove [same, changed, loaded, loaded changed]
+-- LampCalls.remove [same, changed, loaded, loaded changed, unread]
 -- flush
 delete from desk_lamp where id=?
 delete from lamp where id=?
@@ -5075,7 +5075,7 @@ insert into desk_lamp (height,id) values (?,?)
 -- LampCalls.save [new empty]
 insert into lamp (name) values (?)
 -- flush
--- LampCalls.save [same]
+-- LampCalls.save [same, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- LampCalls.save [same empty]
@@ -5108,7 +5108,7 @@ insert into desk_lamp (height,id) values (?,?)
 insert into lamp (name) values (?)
 insert into lamp (name) values (?)
 -- flush
--- LampCalls.saveAll [same]
+-- LampCalls.saveAll [same, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
@@ -5145,7 +5145,7 @@ insert into desk_lamp (height,id) values (?,?)
 -- LampCalls.saveAndFlush [new empty]
 insert into lamp (name) values (?)
 -- flush
--- LampCalls.saveAndFlush [same]
+-- LampCalls.saveAndFlush [same, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- LampCalls.saveAndFlush [same empty]
@@ -5175,7 +5175,7 @@ insert into desk_lamp (height,id) values (?,?)
 -- LampCalls.saveTwice [new empty]
 insert into lamp (name) values (?)
 -- flush
--- LampCalls.saveTwice [same]
+-- LampCalls.saveTwice [same, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- LampCalls.saveTwice [same empty]
@@ -5203,7 +5203,7 @@ select count(*) from desk_lamp dl1_0
 -- flush
 -- DeskLampCalls.delete [new, new empty]
 -- flush
--- DeskLampCalls.delete [same, same empty, changed, changed empty]
+-- DeskLampCalls.delete [same, same empty, changed, changed empty, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 delete from desk_lamp where id=?
@@ -5271,7 +5271,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 -- flush
 -- DeskLampCalls.deleteThese [new, new empty]
 -- flush
--- DeskLampCalls.deleteThese [same, same empty, changed, changed empty]
+-- DeskLampCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
@@ -5291,7 +5291,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 -- flush
 -- DeskLampCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- DeskLampCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- DeskLampCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 with id_cte (id) as materialized (select dl1_0.id from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=? or dl1_0.id=?),delete_cte_desk_lamp (id) as (delete from desk_lamp dl1_0 where dl1_0.id in (select id.id from id_cte id) returning id),delete_cte_lamp (id) as (delete from lamp dl1_1 where dl1_1.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
 -- fails with SQLGrammarException
 -- DeskLampCalls.deleteTheseInBatch [loaded changed]
@@ -5372,7 +5372,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 insert into lamp (name) values (?)
 insert into desk_lamp (height,id) values (?,?)
 -- flush
--- DeskLampCalls.merge [same, same empty]
+-- DeskLampCalls.merge [same, same empty, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- DeskLampCalls.merge [changed, changed empty]
@@ -5394,7 +5394,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 insert into lamp (name) values (?)
 insert into desk_lamp (height,id) values (?,?)
 -- flush
--- DeskLampCalls.persist [same, same empty, changed, changed empty, gone]
+-- DeskLampCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- DeskLampCalls.persist [loaded]
 -- flush
@@ -5404,7 +5404,7 @@ update lamp set name=? where id=?
 update desk_lamp set height=? where id=?
 -- DeskLampCalls.remove [new, new empty]
 -- flush
--- DeskLampCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- DeskLampCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from desk_lamp where id=?
 delete from lamp where id=?
@@ -5424,7 +5424,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 insert into lamp (name) values (?)
 insert into desk_lamp (height,id) values (?,?)
 -- flush
--- DeskLampCalls.save [same, same empty]
+-- DeskLampCalls.save [same, same empty, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- DeskLampCalls.save [changed, changed empty]
@@ -5448,7 +5448,7 @@ insert into desk_lamp (height,id) values (?,?)
 insert into lamp (name) values (?)
 insert into desk_lamp (height,id) values (?,?)
 -- flush
--- DeskLampCalls.saveAll [same, same empty]
+-- DeskLampCalls.saveAll [same, same empty, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
@@ -5476,7 +5476,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 insert into lamp (name) values (?)
 insert into desk_lamp (height,id) values (?,?)
 -- flush
--- DeskLampCalls.saveAndFlush [same, same empty]
+-- DeskLampCalls.saveAndFlush [same, same empty, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- DeskLampCalls.saveAndFlush [changed, changed empty]
@@ -5498,7 +5498,7 @@ select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on 
 insert into lamp (name) values (?)
 insert into desk_lamp (height,id) values (?,?)
 -- flush
--- DeskLampCalls.saveTwice [same, same empty]
+-- DeskLampCalls.saveTwice [same, same empty, unread]
 select dl1_0.id,dl1_1.name,dl1_0.height from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.id=?
 -- flush
 -- DeskLampCalls.saveTwice [changed, changed empty]
@@ -5521,7 +5521,7 @@ select count(*) from crate c1_0
 -- flush
 -- CrateCalls.delete [new, new empty]
 -- flush
--- CrateCalls.delete [same, same empty, changed, changed empty]
+-- CrateCalls.delete [same, same empty, changed, changed empty, unread]
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
 delete from crate where id=?
@@ -5578,7 +5578,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.name=
 -- flush
 -- CrateCalls.deleteThese [new, new empty]
 -- flush
--- CrateCalls.deleteThese [same, same empty, changed, changed empty]
+-- CrateCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
@@ -5594,7 +5594,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
 -- CrateCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- CrateCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- CrateCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from crate c1_0 where c1_0.id=? or c1_0.id=?
 -- flush
 -- CrateCalls.deleteTheseInBatch [loaded changed]
@@ -5670,7 +5670,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- CrateCalls.merge [new, new empty]
 insert into crate (name,height,width) values (?,?,?)
 -- flush
--- CrateCalls.merge [same, same empty]
+-- CrateCalls.merge [same, same empty, unread]
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
 -- CrateCalls.merge [changed, changed empty]
@@ -5689,7 +5689,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- CrateCalls.persist [new, new empty]
 insert into crate (name,height,width) values (?,?,?)
 -- flush
--- CrateCalls.persist [same, same empty, changed, changed empty, gone]
+-- CrateCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- CrateCalls.persist [loaded]
 -- flush
@@ -5698,7 +5698,7 @@ insert into crate (name,height,width) values (?,?,?)
 update crate set name=?,height=?,width=? where id=?
 -- CrateCalls.remove [new, new empty]
 -- flush
--- CrateCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- CrateCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from crate where id=?
 -- CrateCalls.remove [gone]
@@ -5715,7 +5715,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.name=
 -- CrateCalls.save [new, new empty]
 insert into crate (name,height,width) values (?,?,?)
 -- flush
--- CrateCalls.save [same, same empty]
+-- CrateCalls.save [same, same empty, unread]
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
 -- CrateCalls.save [changed, changed empty]
@@ -5735,7 +5735,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 insert into crate (name,height,width) values (?,?,?)
 insert into crate (name,height,width) values (?,?,?)
 -- flush
--- CrateCalls.saveAll [same, same empty]
+-- CrateCalls.saveAll [same, same empty, unread]
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
@@ -5758,7 +5758,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- CrateCalls.saveAndFlush [new, new empty]
 insert into crate (name,height,width) values (?,?,?)
 -- flush
--- CrateCalls.saveAndFlush [same, same empty]
+-- CrateCalls.saveAndFlush [same, same empty, unread]
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
 -- CrateCalls.saveAndFlush [changed, changed empty]
@@ -5777,7 +5777,7 @@ select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- CrateCalls.saveTwice [new, new empty]
 insert into crate (name,height,width) values (?,?,?)
 -- flush
--- CrateCalls.saveTwice [same, same empty]
+-- CrateCalls.saveTwice [same, same empty, unread]
 select c1_0.id,c1_0.name,c1_0.height,c1_0.width from crate c1_0 where c1_0.id=?
 -- flush
 -- CrateCalls.saveTwice [changed, changed empty]
@@ -5798,7 +5798,7 @@ select count(*) from note n1_0
 -- flush
 -- NoteCalls.delete [new, new empty]
 -- flush
--- NoteCalls.delete [same, same empty, changed, changed empty]
+-- NoteCalls.delete [same, same empty, changed, changed empty, unread]
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 -- flush
 delete from note where id=?
@@ -5855,7 +5855,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 -- flush
 -- NoteCalls.deleteThese [new, new empty]
 -- flush
--- NoteCalls.deleteThese [same, same empty, changed, changed empty]
+-- NoteCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 -- flush
@@ -5871,7 +5871,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 -- flush
 -- NoteCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- NoteCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- NoteCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from note n1_0 where n1_0.id=? or n1_0.id=?
 -- flush
 -- NoteCalls.deleteTheseInBatch [loaded changed]
@@ -5947,7 +5947,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 -- NoteCalls.merge [new, new empty]
 insert into note (author,maker_id,name) values (?,?,?)
 -- flush
--- NoteCalls.merge [same, same empty]
+-- NoteCalls.merge [same, same empty, unread]
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 -- flush
 -- NoteCalls.merge [changed, changed empty]
@@ -5966,7 +5966,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 -- NoteCalls.persist [new, new empty]
 insert into note (author,maker_id,name) values (?,?,?)
 -- flush
--- NoteCalls.persist [same, same empty, changed, changed empty, gone]
+-- NoteCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- NoteCalls.persist [loaded]
 -- flush
@@ -5975,7 +5975,7 @@ insert into note (author,maker_id,name) values (?,?,?)
 update note set editor=?,maker_id=?,name=? where id=?
 -- NoteCalls.remove [new, new empty]
 -- flush
--- NoteCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- NoteCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from note where id=?
 -- NoteCalls.remove [gone]
@@ -5992,7 +5992,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 -- NoteCalls.save [new, new empty]
 insert into note (author,maker_id,name) values (?,?,?)
 -- flush
--- NoteCalls.save [same, same empty]
+-- NoteCalls.save [same, same empty, unread]
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 -- flush
 -- NoteCalls.save [changed, changed empty]
@@ -6012,7 +6012,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 insert into note (author,maker_id,name) values (?,?,?)
 insert into note (author,maker_id,name) values (?,?,?)
 -- flush
--- NoteCalls.saveAll [same, same empty]
+-- NoteCalls.saveAll [same, same empty, unread]
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 -- flush
@@ -6035,7 +6035,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 -- NoteCalls.saveAndFlush [new, new empty]
 insert into note (author,maker_id,name) values (?,?,?)
 -- flush
--- NoteCalls.saveAndFlush [same, same empty]
+-- NoteCalls.saveAndFlush [same, same empty, unread]
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 -- flush
 -- NoteCalls.saveAndFlush [changed, changed empty]
@@ -6054,7 +6054,7 @@ select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) 
 -- NoteCalls.saveTwice [new, new empty]
 insert into note (author,maker_id,name) values (?,?,?)
 -- flush
--- NoteCalls.saveTwice [same, same empty]
+-- NoteCalls.saveTwice [same, same empty, unread]
 select n1_0.id,n1_0.author,n1_0.editor,n1_0.maker_id,n1_0.name,upper(n1_0.name) from note n1_0 where n1_0.id=?
 -- flush
 -- NoteCalls.saveTwice [changed, changed empty]
@@ -6075,7 +6075,7 @@ select count(*) from toy t1_0 where (t1_0.is_gone = false)
 -- flush
 -- ToyCalls.delete [new, new empty]
 -- flush
--- ToyCalls.delete [same, same empty, changed, changed empty]
+-- ToyCalls.delete [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 -- flush
 update toy set is_gone = true where id = ?
@@ -6132,7 +6132,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where (t1_0.is_gone = false)
 -- flush
 -- ToyCalls.deleteThese [new, new empty]
 -- flush
--- ToyCalls.deleteThese [same, same empty, changed, changed empty]
+-- ToyCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 -- flush
@@ -6148,7 +6148,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is
 -- flush
 -- ToyCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ToyCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- ToyCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from toy t1_0 where (t1_0.id=? or t1_0.id=?) and (t1_0.is_gone = false)
 -- flush
 -- ToyCalls.deleteTheseInBatch [loaded changed]
@@ -6224,7 +6224,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is
 -- ToyCalls.merge [new, new empty]
 insert into toy (is_gone,name) values (?,?)
 -- flush
--- ToyCalls.merge [same, same empty]
+-- ToyCalls.merge [same, same empty, unread]
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 -- flush
 -- ToyCalls.merge [changed, changed empty]
@@ -6243,7 +6243,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is
 -- ToyCalls.persist [new, new empty]
 insert into toy (is_gone,name) values (?,?)
 -- flush
--- ToyCalls.persist [same, same empty, changed, changed empty, gone]
+-- ToyCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- ToyCalls.persist [loaded]
 -- flush
@@ -6252,7 +6252,7 @@ insert into toy (is_gone,name) values (?,?)
 update toy set is_gone=?,name=? where id=?
 -- ToyCalls.remove [new, new empty]
 -- flush
--- ToyCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, gone]
+-- ToyCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, gone, unread]
 -- flush
 update toy set is_gone = true where id = ?
 -- ToyCalls.removeByName [there, there empty]
@@ -6265,7 +6265,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where (t1_0.is_gone = false)
 -- ToyCalls.save [new, new empty]
 insert into toy (is_gone,name) values (?,?)
 -- flush
--- ToyCalls.save [same, same empty]
+-- ToyCalls.save [same, same empty, unread]
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 -- flush
 -- ToyCalls.save [changed, changed empty]
@@ -6285,7 +6285,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is
 insert into toy (is_gone,name) values (?,?)
 insert into toy (is_gone,name) values (?,?)
 -- flush
--- ToyCalls.saveAll [same, same empty]
+-- ToyCalls.saveAll [same, same empty, unread]
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 -- flush
@@ -6308,7 +6308,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is
 -- ToyCalls.saveAndFlush [new, new empty]
 insert into toy (is_gone,name) values (?,?)
 -- flush
--- ToyCalls.saveAndFlush [same, same empty]
+-- ToyCalls.saveAndFlush [same, same empty, unread]
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 -- flush
 -- ToyCalls.saveAndFlush [changed, changed empty]
@@ -6327,7 +6327,7 @@ select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is
 -- ToyCalls.saveTwice [new, new empty]
 insert into toy (is_gone,name) values (?,?)
 -- flush
--- ToyCalls.saveTwice [same, same empty]
+-- ToyCalls.saveTwice [same, same empty, unread]
 select t1_0.id,t1_0.is_gone,t1_0.name from toy t1_0 where t1_0.id=? and (t1_0.is_gone = false)
 -- flush
 -- ToyCalls.saveTwice [changed, changed empty]
@@ -6348,7 +6348,7 @@ select count(*) from doll d1_0
 -- flush
 -- DollCalls.delete [new, new empty]
 -- flush
--- DollCalls.delete [same, same empty, changed, changed empty]
+-- DollCalls.delete [same, same empty, changed, changed empty, unread]
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
 delete from doll where id=?
@@ -6405,7 +6405,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.name=?
 -- flush
 -- DollCalls.deleteThese [new, new empty]
 -- flush
--- DollCalls.deleteThese [same, same empty, changed, changed empty]
+-- DollCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
@@ -6421,7 +6421,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
 -- DollCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- DollCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- DollCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from doll d1_0 where d1_0.id=? or d1_0.id=?
 -- flush
 -- DollCalls.deleteTheseInBatch [loaded changed]
@@ -6497,7 +6497,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- DollCalls.merge [new, new empty]
 insert into doll (is_gone,name) values (?,?)
 -- flush
--- DollCalls.merge [same, same empty]
+-- DollCalls.merge [same, same empty, unread]
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
 -- DollCalls.merge [changed, changed empty]
@@ -6516,7 +6516,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- DollCalls.persist [new, new empty]
 insert into doll (is_gone,name) values (?,?)
 -- flush
--- DollCalls.persist [same, same empty, changed, changed empty, gone]
+-- DollCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- DollCalls.persist [loaded]
 -- flush
@@ -6525,7 +6525,7 @@ insert into doll (is_gone,name) values (?,?)
 update doll set is_gone=?,name=? where id=?
 -- DollCalls.remove [new, new empty]
 -- flush
--- DollCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- DollCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from doll where id=?
 -- DollCalls.remove [gone]
@@ -6542,7 +6542,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.name=?
 -- DollCalls.save [new, new empty]
 insert into doll (is_gone,name) values (?,?)
 -- flush
--- DollCalls.save [same, same empty]
+-- DollCalls.save [same, same empty, unread]
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
 -- DollCalls.save [changed, changed empty]
@@ -6562,7 +6562,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 insert into doll (is_gone,name) values (?,?)
 insert into doll (is_gone,name) values (?,?)
 -- flush
--- DollCalls.saveAll [same, same empty]
+-- DollCalls.saveAll [same, same empty, unread]
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
@@ -6585,7 +6585,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- DollCalls.saveAndFlush [new, new empty]
 insert into doll (is_gone,name) values (?,?)
 -- flush
--- DollCalls.saveAndFlush [same, same empty]
+-- DollCalls.saveAndFlush [same, same empty, unread]
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
 -- DollCalls.saveAndFlush [changed, changed empty]
@@ -6604,7 +6604,7 @@ select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- DollCalls.saveTwice [new, new empty]
 insert into doll (is_gone,name) values (?,?)
 -- flush
--- DollCalls.saveTwice [same, same empty]
+-- DollCalls.saveTwice [same, same empty, unread]
 select d1_0.id,d1_0.is_gone,d1_0.name from doll d1_0 where d1_0.id=?
 -- flush
 -- DollCalls.saveTwice [changed, changed empty]
@@ -6626,7 +6626,7 @@ select count(*) from price p1_0
 -- PriceCalls.delete [new, new empty, gone]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
--- PriceCalls.delete [same, same empty, changed, changed empty]
+-- PriceCalls.delete [same, same empty, changed, changed empty, unread]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 delete from price where code=? and shop=?
@@ -6682,7 +6682,7 @@ select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where p1_0.name=?
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
--- PriceCalls.deleteThese [same, same empty, changed, changed empty]
+-- PriceCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
@@ -6692,7 +6692,7 @@ delete from price where code=? and shop=?
 -- flush
 delete from price where code=? and shop=?
 delete from price where code=? and shop=?
--- PriceCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone]
+-- PriceCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone, unread]
 delete from price p1_0 where (p1_0.code,p1_0.shop)=(?,?) or (p1_0.code,p1_0.shop)=(?,?)
 -- flush
 -- PriceCalls.deleteTheseInBatch [loaded changed]
@@ -6772,7 +6772,7 @@ select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop)
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 insert into price (name,code,shop) values (?,?,?)
--- PriceCalls.merge [same, same empty]
+-- PriceCalls.merge [same, same empty, unread]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 -- PriceCalls.merge [changed, changed empty]
@@ -6787,7 +6787,7 @@ update price set name=? where code=? and shop=?
 -- PriceCalls.persist [new, new empty, gone]
 -- flush
 insert into price (name,code,shop) values (?,?,?)
--- PriceCalls.persist [same, same empty, changed, changed empty]
+-- PriceCalls.persist [same, same empty, changed, changed empty, unread]
 -- flush
 insert into price (name,code,shop) values (?,?,?)
 -- fails with JdbcSQLIntegrityConstraintViolationException
@@ -6799,7 +6799,7 @@ update price set name=? where code=? and shop=?
 -- PriceCalls.remove [new, new empty, gone]
 select null,p1_0.name from price p1_0 where p1_0.code=? and p1_0.shop=?
 -- flush
--- PriceCalls.remove [same, same empty, changed, changed empty]
+-- PriceCalls.remove [same, same empty, changed, changed empty, unread]
 select null,p1_0.name from price p1_0 where p1_0.code=? and p1_0.shop=?
 -- flush
 delete from price where code=? and shop=?
@@ -6817,7 +6817,7 @@ select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where p1_0.name=?
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 insert into price (name,code,shop) values (?,?,?)
--- PriceCalls.save [same, same empty]
+-- PriceCalls.save [same, same empty, unread]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 -- PriceCalls.save [changed, changed empty]
@@ -6835,7 +6835,7 @@ select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop)
 -- flush
 insert into price (name,code,shop) values (?,?,?)
 insert into price (name,code,shop) values (?,?,?)
--- PriceCalls.saveAll [same, same empty]
+-- PriceCalls.saveAll [same, same empty, unread]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
@@ -6855,7 +6855,7 @@ update price set name=? where code=? and shop=?
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 insert into price (name,code,shop) values (?,?,?)
 -- flush
--- PriceCalls.saveAndFlush [same, same empty]
+-- PriceCalls.saveAndFlush [same, same empty, unread]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 -- PriceCalls.saveAndFlush [changed, changed empty]
@@ -6871,7 +6871,7 @@ update price set name=? where code=? and shop=?
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 insert into price (name,code,shop) values (?,?,?)
--- PriceCalls.saveTwice [same, same empty]
+-- PriceCalls.saveTwice [same, same empty, unread]
 select p1_0.code,p1_0.shop,p1_0.name from price p1_0 where (p1_0.code,p1_0.shop) in ((?,?))
 -- flush
 -- PriceCalls.saveTwice [changed, changed empty]
@@ -6889,7 +6889,7 @@ select count(*) from seat s1_0
 -- SeatCalls.delete [new, new empty, gone]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
--- SeatCalls.delete [same, same empty, changed, changed empty]
+-- SeatCalls.delete [same, same empty, changed, changed empty, unread]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
 delete from seat where guest_id=? and plan_id=?
@@ -6945,7 +6945,7 @@ select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where s1_0.name=?
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
--- SeatCalls.deleteThese [same, same empty, changed, changed empty]
+-- SeatCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
@@ -6955,7 +6955,7 @@ delete from seat where guest_id=? and plan_id=?
 -- flush
 delete from seat where guest_id=? and plan_id=?
 delete from seat where guest_id=? and plan_id=?
--- SeatCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone]
+-- SeatCalls.deleteTheseInBatch [new, new empty, same, same empty, changed, changed empty, loaded, gone, unread]
 delete from seat s1_0 where (s1_0.guest_id,s1_0.plan_id)=(?,?) or (s1_0.guest_id,s1_0.plan_id)=(?,?)
 -- flush
 -- SeatCalls.deleteTheseInBatch [loaded changed]
@@ -7032,7 +7032,7 @@ select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
 insert into seat (name,guest_id,plan_id) values (?,?,?)
--- SeatCalls.merge [same, same empty]
+-- SeatCalls.merge [same, same empty, unread]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
 -- SeatCalls.merge [changed, changed empty]
@@ -7066,10 +7066,12 @@ update seat set name=? where guest_id=? and plan_id=?
 insert into guest (id) values (?)
 insert into plan (id) values (?)
 insert into seat (name,guest_id,plan_id) values (?,?,?)
+-- SeatCalls.persist [unread]
+-- fails with EntityExistsException
 -- SeatCalls.remove [new, new empty, gone]
 select null,s1_0.guest_id,s1_0.name,s1_0.plan_id from seat s1_0 where s1_0.guest_id=? and s1_0.plan_id=?
 -- flush
--- SeatCalls.remove [same, same empty, changed, changed empty]
+-- SeatCalls.remove [same, same empty, changed, changed empty, unread]
 select null,s1_0.guest_id,s1_0.name,s1_0.plan_id from seat s1_0 where s1_0.guest_id=? and s1_0.plan_id=?
 -- flush
 delete from seat where guest_id=? and plan_id=?
@@ -7087,7 +7089,7 @@ select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where s1_0.name=?
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
 insert into seat (name,guest_id,plan_id) values (?,?,?)
--- SeatCalls.save [same, same empty]
+-- SeatCalls.save [same, same empty, unread]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
 -- SeatCalls.save [changed, changed empty]
@@ -7110,7 +7112,7 @@ select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,
 -- flush
 insert into seat (name,guest_id,plan_id) values (?,?,?)
 insert into seat (name,guest_id,plan_id) values (?,?,?)
--- SeatCalls.saveAll [same, same empty]
+-- SeatCalls.saveAll [same, same empty, unread]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
@@ -7136,7 +7138,7 @@ insert into seat (name,guest_id,plan_id) values (?,?,?)
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 insert into seat (name,guest_id,plan_id) values (?,?,?)
 -- flush
--- SeatCalls.saveAndFlush [same, same empty]
+-- SeatCalls.saveAndFlush [same, same empty, unread]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
 -- SeatCalls.saveAndFlush [changed, changed empty]
@@ -7160,7 +7162,7 @@ insert into seat (name,guest_id,plan_id) values (?,?,?)
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- fails with EntityExistsException
--- SeatCalls.saveTwice [same, same empty]
+-- SeatCalls.saveTwice [same, same empty, unread]
 select s1_0.guest_id,s1_0.plan_id,s1_0.name from seat s1_0 where (s1_0.guest_id,s1_0.plan_id) in ((?,?))
 -- flush
 -- SeatCalls.saveTwice [changed, changed empty]
@@ -7182,7 +7184,7 @@ select count(*) from bill b1_0
 -- flush
 -- BillCalls.delete [new, new empty]
 -- flush
--- BillCalls.delete [same, changed]
+-- BillCalls.delete [same, changed, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 delete from once_bill where id=?
@@ -7280,7 +7282,7 @@ select b1_0.id,b1_0.kind,b1_0.name,b1_1.due,b1_2.paid from bill b1_0 left join m
 -- flush
 -- BillCalls.deleteThese [new, new empty]
 -- flush
--- BillCalls.deleteThese [same, changed]
+-- BillCalls.deleteThese [same, changed, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
@@ -7308,7 +7310,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 -- flush
 -- BillCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- BillCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- BillCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 with id_cte (id) as materialized (select b1_0.id from bill b1_0 left join monthly_bill b1_1 on b1_0.id=b1_1.id left join once_bill b1_2 on b1_0.id=b1_2.id where b1_0.id=? or b1_0.id=?),delete_cte_monthly_bill (id) as (delete from monthly_bill b1_1 where b1_1.id in (select id.id from id_cte id) returning id),delete_cte_once_bill (id) as (delete from once_bill b1_2 where b1_2.id in (select id.id from id_cte id) returning id),delete_cte_bill (id) as (delete from bill b1_0 where b1_0.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
 -- fails with SQLGrammarException
 -- BillCalls.deleteTheseInBatch [loaded changed]
@@ -7396,7 +7398,7 @@ insert into once_bill (paid,id) values (?,?)
 insert into bill (name,kind) values (?,'MonthlyBill')
 insert into monthly_bill (due,id) values (?,?)
 -- flush
--- BillCalls.merge [same]
+-- BillCalls.merge [same, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- BillCalls.merge [same empty]
@@ -7427,7 +7429,7 @@ insert into once_bill (paid,id) values (?,?)
 insert into bill (name,kind) values (?,'MonthlyBill')
 insert into monthly_bill (due,id) values (?,?)
 -- flush
--- BillCalls.persist [same, same empty, changed, changed empty, gone]
+-- BillCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- BillCalls.persist [loaded]
 -- flush
@@ -7436,7 +7438,7 @@ insert into monthly_bill (due,id) values (?,?)
 update bill set name=? where id=?
 -- BillCalls.remove [new, new empty]
 -- flush
--- BillCalls.remove [same, changed, loaded, loaded changed]
+-- BillCalls.remove [same, changed, loaded, loaded changed, unread]
 -- flush
 delete from once_bill where id=?
 delete from bill where id=?
@@ -7469,7 +7471,7 @@ insert into once_bill (paid,id) values (?,?)
 insert into bill (name,kind) values (?,'MonthlyBill')
 insert into monthly_bill (due,id) values (?,?)
 -- flush
--- BillCalls.save [same]
+-- BillCalls.save [same, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- BillCalls.save [same empty]
@@ -7504,7 +7506,7 @@ insert into monthly_bill (due,id) values (?,?)
 insert into bill (name,kind) values (?,'MonthlyBill')
 insert into monthly_bill (due,id) values (?,?)
 -- flush
--- BillCalls.saveAll [same]
+-- BillCalls.saveAll [same, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
@@ -7542,7 +7544,7 @@ insert into once_bill (paid,id) values (?,?)
 insert into bill (name,kind) values (?,'MonthlyBill')
 insert into monthly_bill (due,id) values (?,?)
 -- flush
--- BillCalls.saveAndFlush [same]
+-- BillCalls.saveAndFlush [same, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- BillCalls.saveAndFlush [same empty]
@@ -7573,7 +7575,7 @@ insert into once_bill (paid,id) values (?,?)
 insert into bill (name,kind) values (?,'MonthlyBill')
 insert into monthly_bill (due,id) values (?,?)
 -- flush
--- BillCalls.saveTwice [same]
+-- BillCalls.saveTwice [same, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- BillCalls.saveTwice [same empty]
@@ -7601,7 +7603,7 @@ select count(*) from once_bill ob1_0
 -- flush
 -- OnceBillCalls.delete [new, new empty]
 -- flush
--- OnceBillCalls.delete [same, same empty, changed, changed empty]
+-- OnceBillCalls.delete [same, same empty, changed, changed empty, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 delete from once_bill where id=?
@@ -7669,7 +7671,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 -- flush
 -- OnceBillCalls.deleteThese [new, new empty]
 -- flush
--- OnceBillCalls.deleteThese [same, same empty, changed, changed empty]
+-- OnceBillCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
@@ -7689,7 +7691,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 -- flush
 -- OnceBillCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- OnceBillCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- OnceBillCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 with id_cte (id) as materialized (select ob1_0.id from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=? or ob1_0.id=?),delete_cte_once_bill (id) as (delete from once_bill ob1_0 where ob1_0.id in (select id.id from id_cte id) returning id),delete_cte_bill (id) as (delete from bill ob1_1 where ob1_1.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
 -- fails with SQLGrammarException
 -- OnceBillCalls.deleteTheseInBatch [loaded changed]
@@ -7770,7 +7772,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 insert into bill (name,kind) values (?,'ONCE')
 insert into once_bill (paid,id) values (?,?)
 -- flush
--- OnceBillCalls.merge [same, same empty]
+-- OnceBillCalls.merge [same, same empty, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- OnceBillCalls.merge [changed, changed empty]
@@ -7792,7 +7794,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 insert into bill (name,kind) values (?,'ONCE')
 insert into once_bill (paid,id) values (?,?)
 -- flush
--- OnceBillCalls.persist [same, same empty, changed, changed empty, gone]
+-- OnceBillCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- OnceBillCalls.persist [loaded]
 -- flush
@@ -7802,7 +7804,7 @@ update bill set name=? where id=?
 update once_bill set paid=? where id=?
 -- OnceBillCalls.remove [new, new empty]
 -- flush
--- OnceBillCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- OnceBillCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from once_bill where id=?
 delete from bill where id=?
@@ -7822,7 +7824,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 insert into bill (name,kind) values (?,'ONCE')
 insert into once_bill (paid,id) values (?,?)
 -- flush
--- OnceBillCalls.save [same, same empty]
+-- OnceBillCalls.save [same, same empty, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- OnceBillCalls.save [changed, changed empty]
@@ -7846,7 +7848,7 @@ insert into once_bill (paid,id) values (?,?)
 insert into bill (name,kind) values (?,'ONCE')
 insert into once_bill (paid,id) values (?,?)
 -- flush
--- OnceBillCalls.saveAll [same, same empty]
+-- OnceBillCalls.saveAll [same, same empty, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
@@ -7874,7 +7876,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 insert into bill (name,kind) values (?,'ONCE')
 insert into once_bill (paid,id) values (?,?)
 -- flush
--- OnceBillCalls.saveAndFlush [same, same empty]
+-- OnceBillCalls.saveAndFlush [same, same empty, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- OnceBillCalls.saveAndFlush [changed, changed empty]
@@ -7896,7 +7898,7 @@ select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob
 insert into bill (name,kind) values (?,'ONCE')
 insert into once_bill (paid,id) values (?,?)
 -- flush
--- OnceBillCalls.saveTwice [same, same empty]
+-- OnceBillCalls.saveTwice [same, same empty, unread]
 select ob1_0.id,ob1_1.name,ob1_0.paid from once_bill ob1_0 join bill ob1_1 on ob1_0.id=ob1_1.id where ob1_0.id=?
 -- flush
 -- OnceBillCalls.saveTwice [changed, changed empty]
@@ -7919,7 +7921,7 @@ select count(*) from shop_info si1_0
 -- flush
 -- ShopInfoCalls.delete [new, new empty]
 -- flush
--- ShopInfoCalls.delete [same, same empty, changed, changed empty]
+-- ShopInfoCalls.delete [same, same empty, changed, changed empty, unread]
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
 delete from shop_info where id=?
@@ -7976,7 +7978,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.name=?
 -- flush
 -- ShopInfoCalls.deleteThese [new, new empty]
 -- flush
--- ShopInfoCalls.deleteThese [same, same empty, changed, changed empty]
+-- ShopInfoCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
@@ -7992,7 +7994,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
 -- ShopInfoCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ShopInfoCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- ShopInfoCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from shop_info si1_0 where si1_0.id=? or si1_0.id=?
 -- flush
 -- ShopInfoCalls.deleteTheseInBatch [loaded changed]
@@ -8068,7 +8070,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- ShopInfoCalls.merge [new, new empty]
 insert into shop_info (name) values (?)
 -- flush
--- ShopInfoCalls.merge [same, same empty]
+-- ShopInfoCalls.merge [same, same empty, unread]
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
 -- ShopInfoCalls.merge [changed, changed empty]
@@ -8087,7 +8089,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- ShopInfoCalls.persist [new, new empty]
 insert into shop_info (name) values (?)
 -- flush
--- ShopInfoCalls.persist [same, same empty, changed, changed empty, gone]
+-- ShopInfoCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- ShopInfoCalls.persist [loaded]
 -- flush
@@ -8096,7 +8098,7 @@ insert into shop_info (name) values (?)
 update shop_info set name=? where id=?
 -- ShopInfoCalls.remove [new, new empty]
 -- flush
--- ShopInfoCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- ShopInfoCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from shop_info where id=?
 -- ShopInfoCalls.remove [gone]
@@ -8113,7 +8115,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.name=?
 -- ShopInfoCalls.save [new, new empty]
 insert into shop_info (name) values (?)
 -- flush
--- ShopInfoCalls.save [same, same empty]
+-- ShopInfoCalls.save [same, same empty, unread]
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
 -- ShopInfoCalls.save [changed, changed empty]
@@ -8133,7 +8135,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 insert into shop_info (name) values (?)
 insert into shop_info (name) values (?)
 -- flush
--- ShopInfoCalls.saveAll [same, same empty]
+-- ShopInfoCalls.saveAll [same, same empty, unread]
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
@@ -8156,7 +8158,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- ShopInfoCalls.saveAndFlush [new, new empty]
 insert into shop_info (name) values (?)
 -- flush
--- ShopInfoCalls.saveAndFlush [same, same empty]
+-- ShopInfoCalls.saveAndFlush [same, same empty, unread]
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
 -- ShopInfoCalls.saveAndFlush [changed, changed empty]
@@ -8175,7 +8177,7 @@ select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- ShopInfoCalls.saveTwice [new, new empty]
 insert into shop_info (name) values (?)
 -- flush
--- ShopInfoCalls.saveTwice [same, same empty]
+-- ShopInfoCalls.saveTwice [same, same empty, unread]
 select si1_0.id,si1_0.name from shop_info si1_0 where si1_0.id=?
 -- flush
 -- ShopInfoCalls.saveTwice [changed, changed empty]
@@ -8196,7 +8198,7 @@ select count(*) from rule r1_0
 -- flush
 -- RuleCalls.delete [new, new empty]
 -- flush
--- RuleCalls.delete [same, same empty, changed, changed empty]
+-- RuleCalls.delete [same, same empty, changed, changed empty, unread]
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
 delete from rule where id=?
@@ -8253,7 +8255,7 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.name=?
 -- flush
 -- RuleCalls.deleteThese [new, new empty]
 -- flush
--- RuleCalls.deleteThese [same, same empty, changed, changed empty]
+-- RuleCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
@@ -8269,7 +8271,7 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
 -- RuleCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- RuleCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, loaded changed, gone]
+-- RuleCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, loaded changed, gone, unread]
 delete from rule r1_0 where r1_0.id=? or r1_0.id=?
 -- flush
 -- RuleCalls.dropByName [there, there empty, gone]
@@ -8338,7 +8340,7 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- RuleCalls.merge [new, new empty]
 insert into rule (name) values (?)
 -- flush
--- RuleCalls.merge [same, same empty, changed, changed empty]
+-- RuleCalls.merge [same, same empty, changed, changed empty, unread]
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
 -- RuleCalls.merge [loaded, loaded changed]
@@ -8350,13 +8352,13 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- RuleCalls.persist [new, new empty]
 insert into rule (name) values (?)
 -- flush
--- RuleCalls.persist [same, same empty, changed, changed empty, gone]
+-- RuleCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- RuleCalls.persist [loaded, loaded changed]
 -- flush
 -- RuleCalls.remove [new, new empty]
 -- flush
--- RuleCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- RuleCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from rule where id=?
 -- RuleCalls.remove [gone]
@@ -8373,7 +8375,7 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.name=?
 -- RuleCalls.save [new, new empty]
 insert into rule (name) values (?)
 -- flush
--- RuleCalls.save [same, same empty, changed, changed empty]
+-- RuleCalls.save [same, same empty, changed, changed empty, unread]
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
 -- RuleCalls.save [loaded, loaded changed]
@@ -8386,7 +8388,7 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 insert into rule (name) values (?)
 insert into rule (name) values (?)
 -- flush
--- RuleCalls.saveAll [same, same empty, changed, changed empty]
+-- RuleCalls.saveAll [same, same empty, changed, changed empty, unread]
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
@@ -8399,7 +8401,7 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- RuleCalls.saveAndFlush [new, new empty]
 insert into rule (name) values (?)
 -- flush
--- RuleCalls.saveAndFlush [same, same empty, changed, changed empty]
+-- RuleCalls.saveAndFlush [same, same empty, changed, changed empty, unread]
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
 -- RuleCalls.saveAndFlush [loaded, loaded changed]
@@ -8411,7 +8413,7 @@ select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- RuleCalls.saveTwice [new, new empty]
 insert into rule (name) values (?)
 -- flush
--- RuleCalls.saveTwice [same, same empty, changed, changed empty]
+-- RuleCalls.saveTwice [same, same empty, changed, changed empty, unread]
 select r1_0.id,r1_0.name from rule r1_0 where r1_0.id=?
 -- flush
 -- RuleCalls.saveTwice [loaded, loaded changed]
@@ -8443,6 +8445,11 @@ delete from shirt where id=?
 -- ShirtCalls.delete [gone]
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 -- flush
+-- ShirtCalls.delete [unread]
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+-- flush
+delete from shirt_colors where shirt_id=?
+delete from shirt where id=?
 -- ShirtCalls.delete [loaded replaced empty]
 -- flush
 delete from shirt where id=?
@@ -8532,13 +8539,21 @@ delete from shirt where id=?
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 -- flush
+-- ShirtCalls.deleteThese [unread]
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+-- flush
+delete from shirt_colors where shirt_id=?
+delete from shirt_colors where shirt_id=?
+delete from shirt where id=?
+delete from shirt where id=?
 -- ShirtCalls.deleteThese [loaded replaced empty]
 -- flush
 delete from shirt where id=?
 delete from shirt where id=?
 -- ShirtCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ShirtCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, replaced, replaced empty]
+-- ShirtCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread, replaced, replaced empty]
 delete from shirt_colors to_delete_ where to_delete_.shirt_id in (select s1_0.id from shirt s1_0 where s1_0.id=? or s1_0.id=?)
 delete from shirt s1_0 where s1_0.id=? or s1_0.id=?
 -- flush
@@ -8670,6 +8685,9 @@ insert into shirt_colors (shirt_id,colors) values (?,?)
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 -- fails with OptimisticLockException
+-- ShirtCalls.merge [unread]
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+-- flush
 -- ShirtCalls.merge [replaced]
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select c1_0.shirt_id,c1_0.colors from shirt_colors c1_0 where c1_0.shirt_id=?
@@ -8697,7 +8715,7 @@ insert into shirt_colors (shirt_id,colors) values (?,?)
 -- ShirtCalls.persist [new empty]
 insert into shirt (name) values (?)
 -- flush
--- ShirtCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty]
+-- ShirtCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty]
 -- fails with EntityExistsException
 -- ShirtCalls.persist [loaded]
 -- flush
@@ -8715,7 +8733,7 @@ insert into shirt_colors (shirt_id,colors) values (?,?)
 insert into shirt_colors (shirt_id,colors) values (?,?)
 -- ShirtCalls.remove [new, new empty]
 -- flush
--- ShirtCalls.remove [same, changed, loaded, loaded changed, replaced, replaced empty, loaded replaced]
+-- ShirtCalls.remove [same, changed, loaded, loaded changed, unread, replaced, replaced empty, loaded replaced]
 -- flush
 delete from shirt_colors where shirt_id=?
 delete from shirt where id=?
@@ -8771,6 +8789,9 @@ insert into shirt_colors (shirt_id,colors) values (?,?)
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 -- fails with OptimisticLockException
+-- ShirtCalls.save [unread]
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+-- flush
 -- ShirtCalls.save [replaced]
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select c1_0.shirt_id,c1_0.colors from shirt_colors c1_0 where c1_0.shirt_id=?
@@ -8844,6 +8865,10 @@ insert into shirt_colors (shirt_id,colors) values (?,?)
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 -- fails with OptimisticLockException
+-- ShirtCalls.saveAll [unread]
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+-- flush
 -- ShirtCalls.saveAll [replaced]
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select c1_0.shirt_id,c1_0.colors from shirt_colors c1_0 where c1_0.shirt_id=?
@@ -8910,6 +8935,9 @@ insert into shirt_colors (shirt_id,colors) values (?,?)
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 -- fails with OptimisticLockException
+-- ShirtCalls.saveAndFlush [unread]
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+-- flush
 -- ShirtCalls.saveAndFlush [replaced]
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select c1_0.shirt_id,c1_0.colors from shirt_colors c1_0 where c1_0.shirt_id=?
@@ -8965,6 +8993,9 @@ insert into shirt_colors (shirt_id,colors) values (?,?)
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 -- fails with OptimisticLockException
+-- ShirtCalls.saveTwice [unread]
+select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
+-- flush
 -- ShirtCalls.saveTwice [replaced]
 select s1_0.id,s1_0.name from shirt s1_0 where s1_0.id=?
 select c1_0.shirt_id,c1_0.colors from shirt_colors c1_0 where c1_0.shirt_id=?
@@ -9007,6 +9038,11 @@ delete from coat where id=?
 -- CoatCalls.delete [gone]
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 -- flush
+-- CoatCalls.delete [unread]
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+-- flush
+delete from coat_sizes where coat_id=?
+delete from coat where id=?
 -- CoatCalls.delete [loaded replaced empty]
 -- flush
 delete from coat where id=?
@@ -9096,13 +9132,21 @@ delete from coat where id=?
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 -- flush
+-- CoatCalls.deleteThese [unread]
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+-- flush
+delete from coat_sizes where coat_id=?
+delete from coat_sizes where coat_id=?
+delete from coat where id=?
+delete from coat where id=?
 -- CoatCalls.deleteThese [loaded replaced empty]
 -- flush
 delete from coat where id=?
 delete from coat where id=?
 -- CoatCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- CoatCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, replaced, replaced empty]
+-- CoatCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread, replaced, replaced empty]
 delete from coat_sizes to_delete_ where to_delete_.coat_id in (select c1_0.id from coat c1_0 where c1_0.id=? or c1_0.id=?)
 delete from coat c1_0 where c1_0.id=? or c1_0.id=?
 -- flush
@@ -9238,6 +9282,9 @@ insert into coat_sizes (coat_id,sizes) values (?,?)
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 -- fails with OptimisticLockException
+-- CoatCalls.merge [unread]
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+-- flush
 -- CoatCalls.merge [replaced]
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select s1_0.coat_id,s1_0.sizes from coat_sizes s1_0 where s1_0.coat_id=?
@@ -9264,7 +9311,7 @@ insert into coat_sizes (coat_id,sizes) values (?,?)
 -- CoatCalls.persist [new empty]
 insert into coat (name) values (?)
 -- flush
--- CoatCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty]
+-- CoatCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty]
 -- fails with EntityExistsException
 -- CoatCalls.persist [loaded]
 -- flush
@@ -9283,7 +9330,7 @@ insert into coat_sizes (coat_id,sizes) values (?,?)
 insert into coat_sizes (coat_id,sizes) values (?,?)
 -- CoatCalls.remove [new, new empty]
 -- flush
--- CoatCalls.remove [same, changed, loaded, loaded changed, replaced, replaced empty, loaded replaced]
+-- CoatCalls.remove [same, changed, loaded, loaded changed, unread, replaced, replaced empty, loaded replaced]
 -- flush
 delete from coat_sizes where coat_id=?
 delete from coat where id=?
@@ -9341,6 +9388,9 @@ insert into coat_sizes (coat_id,sizes) values (?,?)
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 -- fails with OptimisticLockException
+-- CoatCalls.save [unread]
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+-- flush
 -- CoatCalls.save [replaced]
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select s1_0.coat_id,s1_0.sizes from coat_sizes s1_0 where s1_0.coat_id=?
@@ -9417,6 +9467,10 @@ insert into coat_sizes (coat_id,sizes) values (?,?)
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 -- fails with OptimisticLockException
+-- CoatCalls.saveAll [unread]
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+-- flush
 -- CoatCalls.saveAll [replaced]
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select s1_0.coat_id,s1_0.sizes from coat_sizes s1_0 where s1_0.coat_id=?
@@ -9483,6 +9537,9 @@ insert into coat_sizes (coat_id,sizes) values (?,?)
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 -- fails with OptimisticLockException
+-- CoatCalls.saveAndFlush [unread]
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+-- flush
 -- CoatCalls.saveAndFlush [replaced]
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select s1_0.coat_id,s1_0.sizes from coat_sizes s1_0 where s1_0.coat_id=?
@@ -9539,6 +9596,9 @@ insert into coat_sizes (coat_id,sizes) values (?,?)
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 -- fails with OptimisticLockException
+-- CoatCalls.saveTwice [unread]
+select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
+-- flush
 -- CoatCalls.saveTwice [replaced]
 select c1_0.id,c1_0.name from coat c1_0 where c1_0.id=?
 select s1_0.coat_id,s1_0.sizes from coat_sizes s1_0 where s1_0.coat_id=?
@@ -9580,6 +9640,11 @@ delete from writer where id=?
 -- WriterCalls.delete [gone]
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- flush
+-- WriterCalls.delete [unread]
+select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
+-- flush
+delete from writer where id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
 -- WriterCalls.deleteAll [there]
 select w1_0.id,w1_0.name from writer w1_0
 -- flush
@@ -9675,9 +9740,15 @@ delete from writer where id=?
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- flush
+-- WriterCalls.deleteThese [unread]
+select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
+select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
+-- flush
+delete from writer where id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
 -- WriterCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- WriterCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- WriterCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from book_writer to_delete_ where to_delete_.writers_id in (select w1_0.id from writer w1_0 where w1_0.id=? or w1_0.id=?)
 delete from writer w1_0 where w1_0.id=? or w1_0.id=?
 -- flush
@@ -9767,7 +9838,7 @@ select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.writers_id,b1_1.id,b1_1.name from book_writer b1_0 join book b1_1 on b1_1.id=b1_0.books_id where b1_0.writers_id=?
 -- flush
--- WriterCalls.merge [same empty]
+-- WriterCalls.merge [same empty, unread]
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- flush
 -- WriterCalls.merge [changed]
@@ -9792,7 +9863,7 @@ select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- WriterCalls.persist [new, new empty]
 insert into writer (name) values (?)
 -- flush
--- WriterCalls.persist [same, same empty, changed, changed empty, gone]
+-- WriterCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- WriterCalls.persist [loaded]
 -- flush
@@ -9801,7 +9872,7 @@ insert into writer (name) values (?)
 update writer set name=? where id=?
 -- WriterCalls.remove [new, new empty]
 -- flush
--- WriterCalls.remove [same, changed, loaded, loaded changed]
+-- WriterCalls.remove [same, changed, loaded, loaded changed, unread]
 -- flush
 delete from writer where id=?
 -- fails with JdbcSQLIntegrityConstraintViolationException
@@ -9832,7 +9903,7 @@ select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.writers_id,b1_1.id,b1_1.name from book_writer b1_0 join book b1_1 on b1_1.id=b1_0.books_id where b1_0.writers_id=?
 -- flush
--- WriterCalls.save [same empty]
+-- WriterCalls.save [same empty, unread]
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- flush
 -- WriterCalls.save [changed]
@@ -9866,7 +9937,7 @@ select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.writers_id,b1_1.id,b1_1.name from book_writer b1_0 join book b1_1 on b1_1.id=b1_0.books_id where b1_0.writers_id=?
 -- flush
--- WriterCalls.saveAll [same empty]
+-- WriterCalls.saveAll [same empty, unread]
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- flush
@@ -9904,7 +9975,7 @@ select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.writers_id,b1_1.id,b1_1.name from book_writer b1_0 join book b1_1 on b1_1.id=b1_0.books_id where b1_0.writers_id=?
 -- flush
--- WriterCalls.saveAndFlush [same empty]
+-- WriterCalls.saveAndFlush [same empty, unread]
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- flush
 -- WriterCalls.saveAndFlush [changed]
@@ -9934,7 +10005,7 @@ select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.writers_id,b1_1.id,b1_1.name from book_writer b1_0 join book b1_1 on b1_1.id=b1_0.books_id where b1_0.writers_id=?
 -- flush
--- WriterCalls.saveTwice [same empty]
+-- WriterCalls.saveTwice [same empty, unread]
 select w1_0.id,w1_0.name from writer w1_0 where w1_0.id=?
 -- flush
 -- WriterCalls.saveTwice [changed]
@@ -9979,6 +10050,11 @@ delete from book where id=?
 -- BookCalls.delete [gone]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 -- flush
+-- BookCalls.delete [unread]
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+-- flush
+delete from book_writer where books_id=?
+delete from book where id=?
 -- BookCalls.delete [replaced]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select w1_0.books_id,w1_1.id,w1_1.name from book_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.books_id=?
@@ -10081,6 +10157,14 @@ delete from book where id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 -- flush
+-- BookCalls.deleteThese [unread]
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+-- flush
+delete from book_writer where books_id=?
+delete from book_writer where books_id=?
+delete from book where id=?
+delete from book where id=?
 -- BookCalls.deleteThese [replaced]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select w1_0.books_id,w1_1.id,w1_1.name from book_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.books_id=?
@@ -10109,7 +10193,7 @@ delete from book where id=?
 delete from book where id=?
 -- BookCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- BookCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, replaced, replaced empty]
+-- BookCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread, replaced, replaced empty]
 delete from book_writer to_delete_ where to_delete_.books_id in (select b1_0.id from book b1_0 where b1_0.id=? or b1_0.id=?)
 delete from book b1_0 where b1_0.id=? or b1_0.id=?
 -- flush
@@ -10228,6 +10312,9 @@ delete from book_writer where books_id=? and writers_id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 -- fails with OptimisticLockException
+-- BookCalls.merge [unread]
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+-- flush
 -- BookCalls.merge [replaced, replaced empty]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select w1_0.books_id,w1_1.id,w1_1.name from book_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.books_id=?
@@ -10246,7 +10333,7 @@ insert into book_writer (books_id,writers_id) values (?,?)
 -- BookCalls.persist [new empty]
 insert into book (name) values (?)
 -- flush
--- BookCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty]
+-- BookCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty]
 -- fails with EntityExistsException
 -- BookCalls.persist [loaded]
 -- flush
@@ -10259,7 +10346,7 @@ delete from book_writer where books_id=? and writers_id=?
 insert into book_writer (books_id,writers_id) values (?,?)
 -- BookCalls.remove [new, new empty]
 -- flush
--- BookCalls.remove [same, changed, loaded, loaded changed, replaced, loaded replaced]
+-- BookCalls.remove [same, changed, loaded, loaded changed, unread, replaced, loaded replaced]
 -- flush
 delete from book_writer where books_id=?
 delete from book where id=?
@@ -10312,6 +10399,9 @@ delete from book_writer where books_id=? and writers_id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 -- fails with OptimisticLockException
+-- BookCalls.save [unread]
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+-- flush
 -- BookCalls.save [replaced, replaced empty]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select w1_0.books_id,w1_1.id,w1_1.name from book_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.books_id=?
@@ -10370,6 +10460,10 @@ delete from book_writer where books_id=? and writers_id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 -- fails with OptimisticLockException
+-- BookCalls.saveAll [unread]
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+-- flush
 -- BookCalls.saveAll [replaced, replaced empty]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select w1_0.books_id,w1_1.id,w1_1.name from book_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.books_id=?
@@ -10419,6 +10513,9 @@ delete from book_writer where books_id=? and writers_id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 -- fails with OptimisticLockException
+-- BookCalls.saveAndFlush [unread]
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+-- flush
 -- BookCalls.saveAndFlush [replaced, replaced empty]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select w1_0.books_id,w1_1.id,w1_1.name from book_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.books_id=?
@@ -10462,6 +10559,9 @@ delete from book_writer where books_id=? and writers_id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 -- fails with OptimisticLockException
+-- BookCalls.saveTwice [unread]
+select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
+-- flush
 -- BookCalls.saveTwice [replaced, replaced empty]
 select b1_0.id,b1_0.name from book b1_0 where b1_0.id=?
 select w1_0.books_id,w1_1.id,w1_1.name from book_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.books_id=?
@@ -10495,6 +10595,11 @@ delete from film where id=?
 -- FilmCalls.delete [gone]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 -- flush
+-- FilmCalls.delete [unread]
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+-- flush
+delete from film_writer where film_id=?
+delete from film where id=?
 -- FilmCalls.delete [replaced]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select w1_0.film_id,w1_1.id,w1_1.name from film_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.film_id=?
@@ -10597,6 +10702,14 @@ delete from film where id=?
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 -- flush
+-- FilmCalls.deleteThese [unread]
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+-- flush
+delete from film_writer where film_id=?
+delete from film_writer where film_id=?
+delete from film where id=?
+delete from film where id=?
 -- FilmCalls.deleteThese [replaced]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select w1_0.film_id,w1_1.id,w1_1.name from film_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.film_id=?
@@ -10625,7 +10738,7 @@ delete from film where id=?
 delete from film where id=?
 -- FilmCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- FilmCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, replaced, replaced empty]
+-- FilmCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread, replaced, replaced empty]
 delete from film_writer to_delete_ where to_delete_.film_id in (select f1_0.id from film f1_0 where f1_0.id=? or f1_0.id=?)
 delete from film f1_0 where f1_0.id=? or f1_0.id=?
 -- flush
@@ -10760,6 +10873,9 @@ insert into film_writer (film_id,writers_id) values (?,?)
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 -- fails with OptimisticLockException
+-- FilmCalls.merge [unread]
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+-- flush
 -- FilmCalls.merge [replaced]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select w1_0.film_id,w1_1.id,w1_1.name from film_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.film_id=?
@@ -10794,7 +10910,7 @@ insert into film_writer (film_id,writers_id) values (?,?)
 -- FilmCalls.persist [new empty]
 insert into film (name) values (?)
 -- flush
--- FilmCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty]
+-- FilmCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty]
 -- fails with EntityExistsException
 -- FilmCalls.persist [loaded]
 -- flush
@@ -10814,7 +10930,7 @@ insert into film_writer (film_id,writers_id) values (?,?)
 insert into film_writer (film_id,writers_id) values (?,?)
 -- FilmCalls.remove [new, new empty]
 -- flush
--- FilmCalls.remove [same, changed, loaded, loaded changed, replaced, loaded replaced]
+-- FilmCalls.remove [same, changed, loaded, loaded changed, unread, replaced, loaded replaced]
 -- flush
 delete from film_writer where film_id=?
 delete from film where id=?
@@ -10869,6 +10985,9 @@ insert into film_writer (film_id,writers_id) values (?,?)
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 -- fails with OptimisticLockException
+-- FilmCalls.save [unread]
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+-- flush
 -- FilmCalls.save [replaced]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select w1_0.film_id,w1_1.id,w1_1.name from film_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.film_id=?
@@ -10947,6 +11066,10 @@ insert into film_writer (film_id,writers_id) values (?,?)
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 -- fails with OptimisticLockException
+-- FilmCalls.saveAll [unread]
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+-- flush
 -- FilmCalls.saveAll [replaced]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select w1_0.film_id,w1_1.id,w1_1.name from film_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.film_id=?
@@ -11026,6 +11149,9 @@ insert into film_writer (film_id,writers_id) values (?,?)
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 -- fails with OptimisticLockException
+-- FilmCalls.saveAndFlush [unread]
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+-- flush
 -- FilmCalls.saveAndFlush [replaced]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select w1_0.film_id,w1_1.id,w1_1.name from film_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.film_id=?
@@ -11087,6 +11213,9 @@ insert into film_writer (film_id,writers_id) values (?,?)
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 -- fails with OptimisticLockException
+-- FilmCalls.saveTwice [unread]
+select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
+-- flush
 -- FilmCalls.saveTwice [replaced]
 select f1_0.id,f1_0.name from film f1_0 where f1_0.id=?
 select w1_0.film_id,w1_1.id,w1_1.name from film_writer w1_0 join writer w1_1 on w1_1.id=w1_0.writers_id where w1_0.film_id=?
@@ -11168,6 +11297,17 @@ delete from cart where id=?
 -- CartCalls.delete [gone]
 select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
 -- flush
+-- CartCalls.delete [unread]
+select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
+select i1_0.cart_id,i1_0.id,i1_0.amount from cart_item i1_0 where i1_0.cart_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+-- flush
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart where id=?
 -- CartCalls.deleteAll [there]
 select c1_0.id,c1_0.name from cart c1_0
 select i1_0.cart_id,i1_0.id,i1_0.amount from cart_item i1_0 where i1_0.cart_id=?
@@ -11388,9 +11528,29 @@ delete from cart where id=?
 select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
 -- flush
+-- CartCalls.deleteThese [unread]
+select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
+select i1_0.cart_id,i1_0.id,i1_0.amount from cart_item i1_0 where i1_0.cart_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
+select i1_0.cart_id,i1_0.id,i1_0.amount from cart_item i1_0 where i1_0.cart_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+-- flush
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart where id=?
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart where id=?
 -- CartCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- CartCalls.deleteTheseInBatch [same, changed, loaded]
+-- CartCalls.deleteTheseInBatch [same, changed, loaded, unread]
 delete from cart c1_0 where c1_0.id=? or c1_0.id=?
 -- fails with ConstraintViolationException
 -- CartCalls.deleteTheseInBatch [same empty, changed empty, gone]
@@ -11507,7 +11667,7 @@ insert into cart_option (item_id,text) values (?,?)
 -- CartCalls.merge [new empty]
 insert into cart (name) values (?)
 -- flush
--- CartCalls.merge [same]
+-- CartCalls.merge [same, unread]
 select c1_0.id,c1_0.name,i1_0.cart_id,i1_0.id,i1_0.amount from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
@@ -11558,7 +11718,7 @@ insert into cart_option (item_id,text) values (?,?)
 -- CartCalls.persist [new empty]
 insert into cart (name) values (?)
 -- flush
--- CartCalls.persist [same, same empty, changed, changed empty, gone]
+-- CartCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- CartCalls.persist [loaded]
 -- flush
@@ -11587,6 +11747,16 @@ delete from cart where id=?
 -- flush
 delete from cart_option where id=?
 -- fails with StaleObjectStateException
+-- CartCalls.remove [unread]
+select i1_0.cart_id,i1_0.id,i1_0.amount from cart_item i1_0 where i1_0.cart_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
+-- flush
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart_option where id=?
+delete from cart_item where id=?
+delete from cart where id=?
 -- CartCalls.removeByName [there]
 select c1_0.id,c1_0.name from cart c1_0 where c1_0.name=?
 select i1_0.cart_id,i1_0.id,i1_0.amount from cart_item i1_0 where i1_0.cart_id=?
@@ -11616,7 +11786,7 @@ insert into cart_option (item_id,text) values (?,?)
 -- CartCalls.save [new empty]
 insert into cart (name) values (?)
 -- flush
--- CartCalls.save [same]
+-- CartCalls.save [same, unread]
 select c1_0.id,c1_0.name,i1_0.cart_id,i1_0.id,i1_0.amount from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
@@ -11673,7 +11843,7 @@ insert into cart_option (item_id,text) values (?,?)
 insert into cart (name) values (?)
 insert into cart (name) values (?)
 -- flush
--- CartCalls.saveAll [same]
+-- CartCalls.saveAll [same, unread]
 select c1_0.id,c1_0.name,i1_0.cart_id,i1_0.id,i1_0.amount from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
@@ -11749,7 +11919,7 @@ insert into cart_option (item_id,text) values (?,?)
 -- CartCalls.saveAndFlush [new empty]
 insert into cart (name) values (?)
 -- flush
--- CartCalls.saveAndFlush [same]
+-- CartCalls.saveAndFlush [same, unread]
 select c1_0.id,c1_0.name,i1_0.cart_id,i1_0.id,i1_0.amount from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
@@ -11800,7 +11970,7 @@ insert into cart_option (item_id,text) values (?,?)
 -- CartCalls.saveTwice [new empty]
 insert into cart (name) values (?)
 -- flush
--- CartCalls.saveTwice [same]
+-- CartCalls.saveTwice [same, unread]
 select c1_0.id,c1_0.name,i1_0.cart_id,i1_0.id,i1_0.amount from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
 select o1_0.item_id,o1_0.id,o1_0.text from cart_option o1_0 where o1_0.item_id=?
@@ -11890,6 +12060,13 @@ delete from orders where id=?
 -- OrderCalls.delete [gone]
 select o1_0.id,o1_0.name from orders o1_0 where o1_0.id=?
 -- flush
+-- OrderCalls.delete [unread]
+select o1_0.id,o1_0.name from orders o1_0 where o1_0.id=?
+select l1_0.order_id,l1_0.id,l1_0.amount from order_line l1_0 where l1_0.order_id=?
+-- flush
+delete from order_line where id=?
+delete from order_line where id=?
+delete from orders where id=?
 -- OrderCalls.deleteAll [there]
 select o1_0.id,o1_0.name from orders o1_0
 select l1_0.order_id,l1_0.id,l1_0.amount from order_line l1_0 where l1_0.order_id=?
@@ -12060,9 +12237,21 @@ delete from orders where id=?
 select o1_0.id,o1_0.name from orders o1_0 where o1_0.id=?
 select o1_0.id,o1_0.name from orders o1_0 where o1_0.id=?
 -- flush
+-- OrderCalls.deleteThese [unread]
+select o1_0.id,o1_0.name from orders o1_0 where o1_0.id=?
+select l1_0.order_id,l1_0.id,l1_0.amount from order_line l1_0 where l1_0.order_id=?
+select o1_0.id,o1_0.name from orders o1_0 where o1_0.id=?
+select l1_0.order_id,l1_0.id,l1_0.amount from order_line l1_0 where l1_0.order_id=?
+-- flush
+delete from order_line where id=?
+delete from order_line where id=?
+delete from orders where id=?
+delete from order_line where id=?
+delete from order_line where id=?
+delete from orders where id=?
 -- OrderCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- OrderCalls.deleteTheseInBatch [same, changed, loaded]
+-- OrderCalls.deleteTheseInBatch [same, changed, loaded, unread]
 delete from orders o1_0 where o1_0.id=? or o1_0.id=?
 -- fails with ConstraintViolationException
 -- OrderCalls.deleteTheseInBatch [same empty, changed empty, gone]
@@ -12169,7 +12358,7 @@ insert into order_line (amount,order_id,id) values (?,?,?)
 select nextval('orders_seq')
 -- flush
 insert into orders (name,id) values (?,?)
--- OrderCalls.merge [same, same empty]
+-- OrderCalls.merge [same, same empty, unread]
 select o1_0.id,o1_0.name,l1_0.order_id,l1_0.id,l1_0.amount from orders o1_0 left join order_line l1_0 on o1_0.id=l1_0.order_id where o1_0.id=?
 -- flush
 -- OrderCalls.merge [changed]
@@ -12208,7 +12397,7 @@ insert into order_line (amount,order_id,id) values (?,?,?)
 select nextval('orders_seq')
 -- flush
 insert into orders (name,id) values (?,?)
--- OrderCalls.persist [same, same empty, changed, changed empty, gone]
+-- OrderCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- OrderCalls.persist [loaded]
 -- flush
@@ -12232,6 +12421,12 @@ delete from orders where id=?
 -- flush
 delete from order_line where id=?
 -- fails with StaleObjectStateException
+-- OrderCalls.remove [unread]
+select l1_0.order_id,l1_0.id,l1_0.amount from order_line l1_0 where l1_0.order_id=?
+-- flush
+delete from order_line where id=?
+delete from order_line where id=?
+delete from orders where id=?
 -- OrderCalls.removeByName [there]
 select o1_0.id,o1_0.name from orders o1_0 where o1_0.name=?
 select l1_0.order_id,l1_0.id,l1_0.amount from order_line l1_0 where l1_0.order_id=?
@@ -12259,7 +12454,7 @@ insert into order_line (amount,order_id,id) values (?,?,?)
 select nextval('orders_seq')
 -- flush
 insert into orders (name,id) values (?,?)
--- OrderCalls.save [same, same empty]
+-- OrderCalls.save [same, same empty, unread]
 select o1_0.id,o1_0.name,l1_0.order_id,l1_0.id,l1_0.amount from orders o1_0 left join order_line l1_0 on o1_0.id=l1_0.order_id where o1_0.id=?
 -- flush
 -- OrderCalls.save [changed]
@@ -12304,7 +12499,7 @@ select nextval('orders_seq')
 -- flush
 insert into orders (name,id) values (?,?)
 insert into orders (name,id) values (?,?)
--- OrderCalls.saveAll [same, same empty]
+-- OrderCalls.saveAll [same, same empty, unread]
 select o1_0.id,o1_0.name,l1_0.order_id,l1_0.id,l1_0.amount from orders o1_0 left join order_line l1_0 on o1_0.id=l1_0.order_id where o1_0.id=?
 select o1_0.id,o1_0.name,l1_0.order_id,l1_0.id,l1_0.amount from orders o1_0 left join order_line l1_0 on o1_0.id=l1_0.order_id where o1_0.id=?
 -- flush
@@ -12356,7 +12551,7 @@ insert into order_line (amount,order_id,id) values (?,?,?)
 select nextval('orders_seq')
 insert into orders (name,id) values (?,?)
 -- flush
--- OrderCalls.saveAndFlush [same, same empty]
+-- OrderCalls.saveAndFlush [same, same empty, unread]
 select o1_0.id,o1_0.name,l1_0.order_id,l1_0.id,l1_0.amount from orders o1_0 left join order_line l1_0 on o1_0.id=l1_0.order_id where o1_0.id=?
 -- flush
 -- OrderCalls.saveAndFlush [changed]
@@ -12395,7 +12590,7 @@ insert into order_line (amount,order_id,id) values (?,?,?)
 select nextval('orders_seq')
 -- flush
 insert into orders (name,id) values (?,?)
--- OrderCalls.saveTwice [same, same empty]
+-- OrderCalls.saveTwice [same, same empty, unread]
 select o1_0.id,o1_0.name,l1_0.order_id,l1_0.id,l1_0.amount from orders o1_0 left join order_line l1_0 on o1_0.id=l1_0.order_id where o1_0.id=?
 -- flush
 -- OrderCalls.saveTwice [changed]
@@ -12408,7 +12603,6 @@ update orders set name=? where id=?
 update order_line set amount=?,order_id=? where id=?
 -- OrderCalls.saveTwice [changed empty]
 select o1_0.id,o1_0.name,l1_0.order_id,l1_0.id,l1_0.amount from orders o1_0 left join order_line l1_0 on o1_0.id=l1_0.order_id where o1_0.id=?
-select nextval('order_line_seq')
 -- flush
 insert into order_line (amount,order_id,id) values (?,?,?)
 insert into order_line (amount,order_id,id) values (?,?,?)
@@ -12445,6 +12639,11 @@ delete from shelf where id=?
 -- ShelfCalls.delete [gone]
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- flush
+-- ShelfCalls.delete [unread]
+select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
+-- flush
+delete from shelf where id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
 -- ShelfCalls.deleteAll [there]
 select s1_0.id,s1_0.name from shelf s1_0
 -- flush
@@ -12538,9 +12737,15 @@ delete from shelf where id=?
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- flush
+-- ShelfCalls.deleteThese [unread]
+select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
+select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
+-- flush
+delete from shelf where id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
 -- ShelfCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ShelfCalls.deleteTheseInBatch [same, changed, loaded]
+-- ShelfCalls.deleteTheseInBatch [same, changed, loaded, unread]
 delete from shelf s1_0 where s1_0.id=? or s1_0.id=?
 -- fails with ConstraintViolationException
 -- ShelfCalls.deleteTheseInBatch [same empty, changed empty, gone]
@@ -12631,7 +12836,7 @@ insert into shelf (name) values (?)
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 select si1_0.id,si1_0.shelf_id from shelf_item si1_0 where si1_0.id=?
 -- flush
--- ShelfCalls.merge [same empty]
+-- ShelfCalls.merge [same empty, unread]
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- flush
 -- ShelfCalls.merge [changed]
@@ -12655,7 +12860,7 @@ select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- ShelfCalls.persist [new, new empty]
 insert into shelf (name) values (?)
 -- flush
--- ShelfCalls.persist [same, same empty, changed, changed empty, gone]
+-- ShelfCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- ShelfCalls.persist [loaded]
 -- flush
@@ -12664,7 +12869,7 @@ insert into shelf (name) values (?)
 update shelf set name=? where id=?
 -- ShelfCalls.remove [new, new empty]
 -- flush
--- ShelfCalls.remove [same, changed]
+-- ShelfCalls.remove [same, changed, unread]
 -- flush
 delete from shelf where id=?
 -- fails with JdbcSQLIntegrityConstraintViolationException
@@ -12697,7 +12902,7 @@ insert into shelf (name) values (?)
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 select si1_0.id,si1_0.shelf_id from shelf_item si1_0 where si1_0.id=?
 -- flush
--- ShelfCalls.save [same empty]
+-- ShelfCalls.save [same empty, unread]
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- flush
 -- ShelfCalls.save [changed]
@@ -12728,7 +12933,7 @@ select si1_0.id,si1_0.shelf_id from shelf_item si1_0 where si1_0.id=?
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 select si1_0.id,si1_0.shelf_id from shelf_item si1_0 where si1_0.id=?
 -- flush
--- ShelfCalls.saveAll [same empty]
+-- ShelfCalls.saveAll [same empty, unread]
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- flush
@@ -12763,7 +12968,7 @@ insert into shelf (name) values (?)
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 select si1_0.id,si1_0.shelf_id from shelf_item si1_0 where si1_0.id=?
 -- flush
--- ShelfCalls.saveAndFlush [same empty]
+-- ShelfCalls.saveAndFlush [same empty, unread]
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- flush
 -- ShelfCalls.saveAndFlush [changed]
@@ -12791,7 +12996,7 @@ insert into shelf (name) values (?)
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 select si1_0.id,si1_0.shelf_id from shelf_item si1_0 where si1_0.id=?
 -- flush
--- ShelfCalls.saveTwice [same empty]
+-- ShelfCalls.saveTwice [same empty, unread]
 select s1_0.id,s1_0.name from shelf s1_0 where s1_0.id=?
 -- flush
 -- ShelfCalls.saveTwice [changed]
@@ -12859,6 +13064,14 @@ delete from box where id=?
 -- BoxCalls.delete [gone]
 select b1_0.id,b1_0.name from box b1_0 where b1_0.id=?
 -- flush
+-- BoxCalls.delete [unread]
+select b1_0.id,b1_0.name from box b1_0 where b1_0.id=?
+select p1_0.box_id,p1_0.id,p1_0.name from box_part p1_0 where p1_0.box_id=?
+-- flush
+update box_part set box_id=null where box_id=?
+delete from box_part where id=?
+delete from box_part where id=?
+delete from box where id=?
 -- BoxCalls.deleteAll [there]
 select b1_0.id,b1_0.name from box b1_0
 select p1_0.box_id,p1_0.id,p1_0.name from box_part p1_0 where p1_0.box_id=?
@@ -13042,9 +13255,23 @@ delete from box where id=?
 select b1_0.id,b1_0.name from box b1_0 where b1_0.id=?
 select b1_0.id,b1_0.name from box b1_0 where b1_0.id=?
 -- flush
+-- BoxCalls.deleteThese [unread]
+select b1_0.id,b1_0.name from box b1_0 where b1_0.id=?
+select p1_0.box_id,p1_0.id,p1_0.name from box_part p1_0 where p1_0.box_id=?
+select b1_0.id,b1_0.name from box b1_0 where b1_0.id=?
+select p1_0.box_id,p1_0.id,p1_0.name from box_part p1_0 where p1_0.box_id=?
+-- flush
+update box_part set box_id=null where box_id=?
+update box_part set box_id=null where box_id=?
+delete from box_part where id=?
+delete from box_part where id=?
+delete from box where id=?
+delete from box_part where id=?
+delete from box_part where id=?
+delete from box where id=?
 -- BoxCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- BoxCalls.deleteTheseInBatch [same, changed, loaded]
+-- BoxCalls.deleteTheseInBatch [same, changed, loaded, unread]
 delete from box b1_0 where b1_0.id=? or b1_0.id=?
 -- fails with ConstraintViolationException
 -- BoxCalls.deleteTheseInBatch [same empty, changed empty, gone]
@@ -13155,7 +13382,7 @@ update box_part set box_id=? where id=?
 -- BoxCalls.merge [new empty]
 insert into box (name) values (?)
 -- flush
--- BoxCalls.merge [same, same empty]
+-- BoxCalls.merge [same, same empty, unread]
 select b1_0.id,b1_0.name,p1_0.box_id,p1_0.id,p1_0.name from box b1_0 left join box_part p1_0 on b1_0.id=p1_0.box_id where b1_0.id=?
 -- flush
 -- BoxCalls.merge [changed]
@@ -13197,7 +13424,7 @@ update box_part set box_id=? where id=?
 -- BoxCalls.persist [new empty]
 insert into box (name) values (?)
 -- flush
--- BoxCalls.persist [same, same empty, changed, changed empty, gone]
+-- BoxCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- BoxCalls.persist [loaded]
 -- flush
@@ -13225,6 +13452,13 @@ delete from box where id=?
 update box_part set box_id=null where box_id=?
 delete from box_part where id=?
 -- fails with StaleObjectStateException
+-- BoxCalls.remove [unread]
+select p1_0.box_id,p1_0.id,p1_0.name from box_part p1_0 where p1_0.box_id=?
+-- flush
+update box_part set box_id=null where box_id=?
+delete from box_part where id=?
+delete from box_part where id=?
+delete from box where id=?
 -- BoxCalls.removeByName [there]
 select b1_0.id,b1_0.name from box b1_0 where b1_0.name=?
 select p1_0.box_id,p1_0.id,p1_0.name from box_part p1_0 where p1_0.box_id=?
@@ -13251,7 +13485,7 @@ update box_part set box_id=? where id=?
 -- BoxCalls.save [new empty]
 insert into box (name) values (?)
 -- flush
--- BoxCalls.save [same, same empty]
+-- BoxCalls.save [same, same empty, unread]
 select b1_0.id,b1_0.name,p1_0.box_id,p1_0.id,p1_0.name from box b1_0 left join box_part p1_0 on b1_0.id=p1_0.box_id where b1_0.id=?
 -- flush
 -- BoxCalls.save [changed]
@@ -13299,7 +13533,7 @@ update box_part set box_id=? where id=?
 insert into box (name) values (?)
 insert into box (name) values (?)
 -- flush
--- BoxCalls.saveAll [same, same empty]
+-- BoxCalls.saveAll [same, same empty, unread]
 select b1_0.id,b1_0.name,p1_0.box_id,p1_0.id,p1_0.name from box b1_0 left join box_part p1_0 on b1_0.id=p1_0.box_id where b1_0.id=?
 select b1_0.id,b1_0.name,p1_0.box_id,p1_0.id,p1_0.name from box b1_0 left join box_part p1_0 on b1_0.id=p1_0.box_id where b1_0.id=?
 -- flush
@@ -13359,7 +13593,7 @@ update box_part set box_id=? where id=?
 -- BoxCalls.saveAndFlush [new empty]
 insert into box (name) values (?)
 -- flush
--- BoxCalls.saveAndFlush [same, same empty]
+-- BoxCalls.saveAndFlush [same, same empty, unread]
 select b1_0.id,b1_0.name,p1_0.box_id,p1_0.id,p1_0.name from box b1_0 left join box_part p1_0 on b1_0.id=p1_0.box_id where b1_0.id=?
 -- flush
 -- BoxCalls.saveAndFlush [changed]
@@ -13401,7 +13635,7 @@ update box_part set box_id=? where id=?
 -- BoxCalls.saveTwice [new empty]
 insert into box (name) values (?)
 -- flush
--- BoxCalls.saveTwice [same, same empty]
+-- BoxCalls.saveTwice [same, same empty, unread]
 select b1_0.id,b1_0.name,p1_0.box_id,p1_0.id,p1_0.name from box b1_0 left join box_part p1_0 on b1_0.id=p1_0.box_id where b1_0.id=?
 -- flush
 -- BoxCalls.saveTwice [changed]
@@ -13435,6 +13669,1368 @@ delete from box_part where id=?
 select b1_0.id,b1_0.name,p1_0.box_id,p1_0.id,p1_0.name from box b1_0 left join box_part p1_0 on b1_0.id=p1_0.box_id where b1_0.id=?
 select b1_0.id,b1_0.name from box b1_0 where b1_0.id=?
 -- fails with OptimisticLockException
+-- RackCalls.count [there, there empty, gone]
+select count(*) from rack r1_0
+-- flush
+-- RackCalls.delete [new, new empty]
+-- flush
+-- RackCalls.delete [same]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.delete [same empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+-- RackCalls.delete [changed]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.delete [changed empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.delete [loaded]
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.delete [loaded changed]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.delete [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.delete [unread]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteAll [there]
+select r1_0.id,r1_0.name from rack r1_0
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteAll [there empty]
+select r1_0.id,r1_0.name from rack r1_0
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+delete from rack where id=?
+-- RackCalls.deleteAll [gone]
+select r1_0.id,r1_0.name from rack r1_0
+-- flush
+-- RackCalls.deleteAllById [there]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteAllById [there empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+delete from rack where id=?
+-- RackCalls.deleteAllById [loaded]
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteAllById [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.deleteAllByIdInBatch [there, loaded]
+delete from rack r1_0 where r1_0.id in (?,?)
+-- fails with ConstraintViolationException
+-- RackCalls.deleteAllByIdInBatch [there empty, gone]
+delete from rack r1_0 where r1_0.id in (?,?)
+-- flush
+-- RackCalls.deleteAllInBatch [there]
+delete from rack r1_0
+-- fails with ConstraintViolationException
+-- RackCalls.deleteAllInBatch [there empty, gone]
+delete from rack r1_0
+-- flush
+-- RackCalls.deleteById [there]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteById [there empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+-- RackCalls.deleteById [loaded]
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteById [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.deleteByName [there]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.name=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteByName [there empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.name=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+-- RackCalls.deleteByName [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.name=?
+-- flush
+-- RackCalls.deleteThese [new, new empty]
+-- flush
+-- RackCalls.deleteThese [same]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteThese [same empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+delete from rack where id=?
+-- RackCalls.deleteThese [changed]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteThese [changed empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteThese [loaded]
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteThese [loaded changed]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteThese [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.deleteThese [unread]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.deleteTheseInBatch [new, new empty]
+-- fails with IllegalStateException
+-- RackCalls.deleteTheseInBatch [same, changed, loaded, unread]
+delete from rack r1_0 where r1_0.id=? or r1_0.id=?
+-- fails with ConstraintViolationException
+-- RackCalls.deleteTheseInBatch [same empty, changed empty, gone]
+delete from rack r1_0 where r1_0.id=? or r1_0.id=?
+-- flush
+-- RackCalls.deleteTheseInBatch [loaded changed]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack r1_0 where r1_0.id=? or r1_0.id=?
+-- fails with ConstraintViolationException
+-- RackCalls.dropByName [there]
+delete from rack r1_0 where r1_0.name=?
+-- fails with ConstraintViolationException
+-- RackCalls.dropByName [there empty, gone]
+delete from rack r1_0 where r1_0.name=?
+-- flush
+-- RackCalls.existsById [there, there empty, loaded, gone]
+select count(*) from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.find [there, there empty, gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.find [loaded]
+-- flush
+-- RackCalls.findAll [there, there empty, gone]
+select r1_0.id,r1_0.name from rack r1_0
+-- flush
+-- RackCalls.findAllById [there, there empty, loaded, gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id in (?,?)
+-- flush
+-- RackCalls.findAllSorted [there, there empty, gone]
+select r1_0.id,r1_0.name from rack r1_0 order by r1_0.name
+-- flush
+-- RackCalls.findAndDelete [there]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.findAndDelete [there empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+-- RackCalls.findAndDelete [loaded]
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.findAndDelete [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- fails with NoSuchElementException
+-- RackCalls.findAndSave [there, there empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+update rack set name=? where id=?
+-- RackCalls.findAndSave [loaded]
+-- flush
+update rack set name=? where id=?
+-- RackCalls.findAndSave [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- fails with NoSuchElementException
+-- RackCalls.findById [there, there empty, gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.findById [loaded]
+-- flush
+-- RackCalls.findPage [there, there empty]
+select r1_0.id,r1_0.name from rack r1_0 offset ? rows fetch first ? rows only
+select count(r1_0.id) from rack r1_0
+-- flush
+-- RackCalls.findPage [gone]
+select r1_0.id,r1_0.name from rack r1_0 offset ? rows fetch first ? rows only
+-- flush
+-- RackCalls.findTwice [there, there empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.findTwice [loaded]
+-- flush
+-- RackCalls.findTwice [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- flush
+-- RackCalls.getReference [there, there empty, loaded, gone]
+-- flush
+-- RackCalls.getReferenceById [there, there empty, loaded, gone]
+-- flush
+-- RackCalls.merge [new]
+insert into rack (name) values (?)
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.merge [new empty]
+insert into rack (name) values (?)
+-- flush
+-- RackCalls.merge [same, same empty, unread]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+-- flush
+-- RackCalls.merge [changed]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.merge [changed empty]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.merge [loaded]
+-- flush
+-- RackCalls.merge [loaded changed]
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.merge [gone]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- fails with OptimisticLockException
+-- RackCalls.persist [new]
+insert into rack (name) values (?)
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.persist [new empty]
+insert into rack (name) values (?)
+-- flush
+-- RackCalls.persist [same, same empty, changed, changed empty, gone, unread]
+-- fails with EntityExistsException
+-- RackCalls.persist [loaded]
+-- flush
+-- RackCalls.persist [loaded changed]
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.remove [new]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+-- RackCalls.remove [new empty]
+-- flush
+-- RackCalls.remove [same]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.remove [same empty]
+-- flush
+delete from rack where id=?
+-- RackCalls.remove [changed]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.remove [changed empty]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+delete from rack where id=?
+-- RackCalls.remove [loaded]
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.remove [loaded changed]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.remove [gone]
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+select null,rs1_0.name from rack_slot rs1_0 where rs1_0.code=? and rs1_0.line=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack where id=?
+-- fails with StaleObjectStateException
+-- RackCalls.remove [unread]
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.removeByName [there]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.name=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+update rack_slot set rack_id=null where rack_id=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack where id=?
+-- RackCalls.removeByName [there empty]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.name=?
+select s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack_slot s1_0 where s1_0.rack_id=?
+-- flush
+delete from rack where id=?
+-- RackCalls.removeByName [gone]
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.name=?
+-- flush
+-- RackCalls.save [new]
+insert into rack (name) values (?)
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.save [new empty]
+insert into rack (name) values (?)
+-- flush
+-- RackCalls.save [same, same empty, unread]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+-- flush
+-- RackCalls.save [changed]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.save [changed empty]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.save [loaded]
+-- flush
+-- RackCalls.save [loaded changed]
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.save [gone]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- fails with OptimisticLockException
+-- RackCalls.saveAll [new]
+insert into rack (name) values (?)
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack (name) values (?)
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.saveAll [new empty]
+insert into rack (name) values (?)
+insert into rack (name) values (?)
+-- flush
+-- RackCalls.saveAll [same, same empty, unread]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+-- flush
+-- RackCalls.saveAll [changed]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.saveAll [changed empty]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack set name=? where id=?
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.saveAll [loaded]
+-- flush
+-- RackCalls.saveAll [loaded changed]
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.saveAll [gone]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- fails with OptimisticLockException
+-- RackCalls.saveAndFlush [new]
+insert into rack (name) values (?)
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+-- flush
+-- RackCalls.saveAndFlush [new empty]
+insert into rack (name) values (?)
+-- flush
+-- RackCalls.saveAndFlush [same, same empty, unread]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+-- flush
+-- RackCalls.saveAndFlush [changed]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- flush
+-- RackCalls.saveAndFlush [changed empty]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set rack_id=? where code=? and line=?
+-- flush
+-- RackCalls.saveAndFlush [loaded]
+-- flush
+-- RackCalls.saveAndFlush [loaded changed]
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- flush
+-- RackCalls.saveAndFlush [gone]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- fails with OptimisticLockException
+-- RackCalls.saveTwice [new]
+insert into rack (name) values (?)
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack_slot set rack_id=? where code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.saveTwice [new empty]
+insert into rack (name) values (?)
+-- flush
+-- RackCalls.saveTwice [same, same empty, unread]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+-- flush
+-- RackCalls.saveTwice [changed]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.saveTwice [changed empty]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set rack_id=? where code=? and line=?
+-- RackCalls.saveTwice [loaded]
+-- flush
+-- RackCalls.saveTwice [loaded changed]
+select rs1_0.code,rs1_0.line,rs1_0.name from rack_slot rs1_0 where (rs1_0.code,rs1_0.line) in ((?,?))
+-- flush
+insert into rack_slot (name,code,line) values (?,?,?)
+update rack set name=? where id=?
+update rack_slot set name=? where code=? and line=?
+update rack_slot set rack_id=null where rack_id=? and code=? and line=?
+update rack_slot set rack_id=? where code=? and line=?
+delete from rack_slot where code=? and line=?
+-- RackCalls.saveTwice [gone]
+select r1_0.id,r1_0.name,s1_0.rack_id,s1_0.code,s1_0.line,s1_0.name from rack r1_0 left join rack_slot s1_0 on r1_0.id=s1_0.rack_id where r1_0.id=?
+select r1_0.id,r1_0.name from rack r1_0 where r1_0.id=?
+-- fails with OptimisticLockException
+-- LedgeCalls.count [there, there empty, gone]
+select count(*) from ledge l1_0
+-- flush
+-- LedgeCalls.delete [new, new empty, gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.delete [same]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.delete [same empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+-- LedgeCalls.delete [changed]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.delete [changed empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+delete from ledge_slot where code=? and ledge_id=?
+delete from ledge where id=?
+-- LedgeCalls.delete [loaded]
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.delete [loaded changed]
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.delete [unread]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteAll [there]
+select l1_0.id,l1_0.name from ledge l1_0
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteAll [there empty]
+select l1_0.id,l1_0.name from ledge l1_0
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+delete from ledge where id=?
+-- LedgeCalls.deleteAll [gone]
+select l1_0.id,l1_0.name from ledge l1_0
+-- flush
+-- LedgeCalls.deleteAllById [there]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteAllById [there empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+delete from ledge where id=?
+-- LedgeCalls.deleteAllById [loaded]
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteAllById [gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.deleteAllByIdInBatch [there, loaded]
+delete from ledge l1_0 where l1_0.id in (?,?)
+-- fails with ConstraintViolationException
+-- LedgeCalls.deleteAllByIdInBatch [there empty, gone]
+delete from ledge l1_0 where l1_0.id in (?,?)
+-- flush
+-- LedgeCalls.deleteAllInBatch [there]
+delete from ledge l1_0
+-- fails with ConstraintViolationException
+-- LedgeCalls.deleteAllInBatch [there empty, gone]
+delete from ledge l1_0
+-- flush
+-- LedgeCalls.deleteById [there]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteById [there empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+-- LedgeCalls.deleteById [loaded]
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteById [gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.deleteByName [there]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.name=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteByName [there empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.name=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+-- LedgeCalls.deleteByName [gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.name=?
+-- flush
+-- LedgeCalls.deleteThese [new, new empty, gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.deleteThese [same]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteThese [same empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+delete from ledge where id=?
+-- LedgeCalls.deleteThese [changed]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteThese [changed empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+delete from ledge_slot where code=? and ledge_id=?
+delete from ledge where id=?
+delete from ledge_slot where code=? and ledge_id=?
+delete from ledge where id=?
+-- LedgeCalls.deleteThese [loaded]
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteThese [loaded changed]
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteThese [unread]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.deleteTheseInBatch [new, new empty, same empty, changed empty, gone]
+delete from ledge l1_0 where l1_0.id=? or l1_0.id=?
+-- flush
+-- LedgeCalls.deleteTheseInBatch [same, changed, loaded, unread]
+delete from ledge l1_0 where l1_0.id=? or l1_0.id=?
+-- fails with ConstraintViolationException
+-- LedgeCalls.deleteTheseInBatch [loaded changed]
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with DataException
+-- LedgeCalls.dropByName [there]
+delete from ledge l1_0 where l1_0.name=?
+-- fails with ConstraintViolationException
+-- LedgeCalls.dropByName [there empty, gone]
+delete from ledge l1_0 where l1_0.name=?
+-- flush
+-- LedgeCalls.existsById [there, there empty, loaded, gone]
+select count(*) from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.find [there, there empty, gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.find [loaded]
+-- flush
+-- LedgeCalls.findAll [there, there empty, gone]
+select l1_0.id,l1_0.name from ledge l1_0
+-- flush
+-- LedgeCalls.findAllById [there, there empty, loaded, gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id in (?,?)
+-- flush
+-- LedgeCalls.findAllSorted [there, there empty, gone]
+select l1_0.id,l1_0.name from ledge l1_0 order by l1_0.name
+-- flush
+-- LedgeCalls.findAndDelete [there]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.findAndDelete [there empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+-- LedgeCalls.findAndDelete [loaded]
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.findAndDelete [gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- fails with NoSuchElementException
+-- LedgeCalls.findAndSave [there, there empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+update ledge set name=? where id=?
+-- LedgeCalls.findAndSave [loaded]
+-- flush
+update ledge set name=? where id=?
+-- LedgeCalls.findAndSave [gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- fails with NoSuchElementException
+-- LedgeCalls.findById [there, there empty, gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.findById [loaded]
+-- flush
+-- LedgeCalls.findPage [there, there empty]
+select l1_0.id,l1_0.name from ledge l1_0 offset ? rows fetch first ? rows only
+select count(l1_0.id) from ledge l1_0
+-- flush
+-- LedgeCalls.findPage [gone]
+select l1_0.id,l1_0.name from ledge l1_0 offset ? rows fetch first ? rows only
+-- flush
+-- LedgeCalls.findTwice [there, there empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.findTwice [loaded]
+-- flush
+-- LedgeCalls.findTwice [gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.getReference [there, there empty, loaded, gone]
+-- flush
+-- LedgeCalls.getReferenceById [there, there empty, loaded, gone]
+-- flush
+-- LedgeCalls.merge [new, gone]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.merge [new empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+insert into ledge (name,id) values (?,?)
+-- LedgeCalls.merge [same, same empty, unread]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+-- LedgeCalls.merge [changed]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.merge [changed empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.merge [loaded]
+-- flush
+-- LedgeCalls.merge [loaded changed]
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.persist [new]
+-- flush
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.persist [new empty]
+-- flush
+insert into ledge (name,id) values (?,?)
+-- LedgeCalls.persist [same, same empty, changed empty, unread]
+-- flush
+insert into ledge (name,id) values (?,?)
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.persist [changed]
+-- flush
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+insert into ledge (name,id) values (?,?)
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.persist [loaded]
+-- flush
+-- LedgeCalls.persist [loaded changed]
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.persist [gone]
+-- flush
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+-- LedgeCalls.remove [new, gone]
+select null,l1_0.name from ledge l1_0 where l1_0.id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+-- flush
+-- LedgeCalls.remove [new empty]
+select null,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+-- LedgeCalls.remove [same]
+select null,l1_0.name from ledge l1_0 where l1_0.id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.remove [same empty]
+select null,l1_0.name from ledge l1_0 where l1_0.id=?
+-- flush
+delete from ledge where id=?
+-- LedgeCalls.remove [changed]
+select null,l1_0.name from ledge l1_0 where l1_0.id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.remove [changed empty]
+select null,l1_0.name from ledge l1_0 where l1_0.id=?
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+-- LedgeCalls.remove [loaded]
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.remove [loaded changed]
+select null,ls1_0.name from ledge_slot ls1_0 where ls1_0.code=? and ls1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.remove [unread]
+select null,l1_0.name from ledge l1_0 where l1_0.id=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.removeByName [there]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.name=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+update ledge_slot set ledge_id=null where ledge_id=?
+-- fails with JdbcSQLIntegrityConstraintViolationException
+-- LedgeCalls.removeByName [there empty]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.name=?
+select s1_0.ledge_id,s1_0.code,s1_0.name from ledge_slot s1_0 where s1_0.ledge_id=?
+-- flush
+delete from ledge where id=?
+-- LedgeCalls.removeByName [gone]
+select l1_0.id,l1_0.name from ledge l1_0 where l1_0.name=?
+-- flush
+-- LedgeCalls.save [new, gone]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.save [new empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+insert into ledge (name,id) values (?,?)
+-- LedgeCalls.save [same, same empty, unread]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+-- LedgeCalls.save [changed]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.save [changed empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.save [loaded]
+-- flush
+-- LedgeCalls.save [loaded changed]
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.saveAll [new, gone]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.saveAll [new empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+insert into ledge (name,id) values (?,?)
+insert into ledge (name,id) values (?,?)
+-- LedgeCalls.saveAll [same, same empty, unread]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+-- LedgeCalls.saveAll [changed]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.saveAll [changed empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge set name=? where id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.saveAll [loaded]
+-- flush
+-- LedgeCalls.saveAll [loaded changed]
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.saveAndFlush [new, gone]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- flush
+-- LedgeCalls.saveAndFlush [new empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+insert into ledge (name,id) values (?,?)
+-- flush
+-- LedgeCalls.saveAndFlush [same, same empty, unread]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+-- LedgeCalls.saveAndFlush [changed]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with DataException
+-- LedgeCalls.saveAndFlush [changed empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- flush
+-- LedgeCalls.saveAndFlush [loaded]
+-- flush
+-- LedgeCalls.saveAndFlush [loaded changed]
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with DataException
+-- LedgeCalls.saveTwice [new, gone]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge (name,id) values (?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.saveTwice [new empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+insert into ledge (name,id) values (?,?)
+-- LedgeCalls.saveTwice [same, same empty, unread]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+-- flush
+-- LedgeCalls.saveTwice [changed]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
+-- LedgeCalls.saveTwice [changed empty]
+select l1_0.id,l1_0.name,s1_0.ledge_id,s1_0.code,s1_0.name from ledge l1_0 left join ledge_slot s1_0 on l1_0.id=s1_0.ledge_id where l1_0.id=?
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set ledge_id=? where code=? and ledge_id=?
+-- LedgeCalls.saveTwice [loaded]
+-- flush
+-- LedgeCalls.saveTwice [loaded changed]
+select ls1_0.code,ls1_0.ledge_id,ls1_0.name from ledge_slot ls1_0 where (ls1_0.code,ls1_0.ledge_id) in ((?,?))
+-- flush
+insert into ledge_slot (name,code,ledge_id) values (?,?,?)
+update ledge set name=? where id=?
+update ledge_slot set name=? where code=? and ledge_id=?
+update ledge_slot set ledge_id=null where ledge_id=? and code=? and ledge_id=?
+-- fails with JdbcSQLDataException
 -- ChestCalls.count [there, there empty, gone]
 select count(*) from chest c1_0
 -- flush
@@ -13486,6 +15082,14 @@ delete from chest where id=?
 -- ChestCalls.delete [gone]
 select c1_0.id,c1_0.name from chest c1_0 where c1_0.id=?
 -- flush
+-- ChestCalls.delete [unread]
+select c1_0.id,c1_0.name from chest c1_0 where c1_0.id=?
+select p1_0.chest_id,p1_1.id,p1_1.name from chest_chest_part p1_0 join chest_part p1_1 on p1_1.id=p1_0.parts_id where p1_0.chest_id=?
+-- flush
+delete from chest_chest_part where chest_id=?
+delete from chest_part where id=?
+delete from chest_part where id=?
+delete from chest where id=?
 -- ChestCalls.deleteAll [there]
 select c1_0.id,c1_0.name from chest c1_0
 select p1_0.chest_id,p1_1.id,p1_1.name from chest_chest_part p1_0 join chest_part p1_1 on p1_1.id=p1_0.parts_id where p1_0.chest_id=?
@@ -13671,9 +15275,23 @@ delete from chest where id=?
 select c1_0.id,c1_0.name from chest c1_0 where c1_0.id=?
 select c1_0.id,c1_0.name from chest c1_0 where c1_0.id=?
 -- flush
+-- ChestCalls.deleteThese [unread]
+select c1_0.id,c1_0.name from chest c1_0 where c1_0.id=?
+select p1_0.chest_id,p1_1.id,p1_1.name from chest_chest_part p1_0 join chest_part p1_1 on p1_1.id=p1_0.parts_id where p1_0.chest_id=?
+select c1_0.id,c1_0.name from chest c1_0 where c1_0.id=?
+select p1_0.chest_id,p1_1.id,p1_1.name from chest_chest_part p1_0 join chest_part p1_1 on p1_1.id=p1_0.parts_id where p1_0.chest_id=?
+-- flush
+delete from chest_chest_part where chest_id=?
+delete from chest_chest_part where chest_id=?
+delete from chest_part where id=?
+delete from chest_part where id=?
+delete from chest where id=?
+delete from chest_part where id=?
+delete from chest_part where id=?
+delete from chest where id=?
 -- ChestCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ChestCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- ChestCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from chest_chest_part to_delete_ where to_delete_.chest_id in (select c1_0.id from chest c1_0 where c1_0.id=? or c1_0.id=?)
 delete from chest c1_0 where c1_0.id=? or c1_0.id=?
 -- flush
@@ -13781,7 +15399,7 @@ insert into chest_chest_part (chest_id,parts_id) values (?,?)
 -- ChestCalls.merge [new empty]
 insert into chest (name) values (?)
 -- flush
--- ChestCalls.merge [same, same empty]
+-- ChestCalls.merge [same, same empty, unread]
 select c1_0.id,c1_0.name,p1_0.chest_id,p1_1.id,p1_1.name from chest c1_0 left join chest_chest_part p1_0 on c1_0.id=p1_0.chest_id left join chest_part p1_1 on p1_1.id=p1_0.parts_id where c1_0.id=?
 -- flush
 -- ChestCalls.merge [changed]
@@ -13823,7 +15441,7 @@ insert into chest_chest_part (chest_id,parts_id) values (?,?)
 -- ChestCalls.persist [new empty]
 insert into chest (name) values (?)
 -- flush
--- ChestCalls.persist [same, same empty, changed, changed empty, gone]
+-- ChestCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- ChestCalls.persist [loaded]
 -- flush
@@ -13856,6 +15474,13 @@ delete from chest where id=?
 delete from chest_chest_part where chest_id=?
 delete from chest_part where id=?
 -- fails with StaleObjectStateException
+-- ChestCalls.remove [unread]
+select p1_0.chest_id,p1_1.id,p1_1.name from chest_chest_part p1_0 join chest_part p1_1 on p1_1.id=p1_0.parts_id where p1_0.chest_id=?
+-- flush
+delete from chest_chest_part where chest_id=?
+delete from chest_part where id=?
+delete from chest_part where id=?
+delete from chest where id=?
 -- ChestCalls.removeByName [there]
 select c1_0.id,c1_0.name from chest c1_0 where c1_0.name=?
 select p1_0.chest_id,p1_1.id,p1_1.name from chest_chest_part p1_0 join chest_part p1_1 on p1_1.id=p1_0.parts_id where p1_0.chest_id=?
@@ -13882,7 +15507,7 @@ insert into chest_chest_part (chest_id,parts_id) values (?,?)
 -- ChestCalls.save [new empty]
 insert into chest (name) values (?)
 -- flush
--- ChestCalls.save [same, same empty]
+-- ChestCalls.save [same, same empty, unread]
 select c1_0.id,c1_0.name,p1_0.chest_id,p1_1.id,p1_1.name from chest c1_0 left join chest_chest_part p1_0 on c1_0.id=p1_0.chest_id left join chest_part p1_1 on p1_1.id=p1_0.parts_id where c1_0.id=?
 -- flush
 -- ChestCalls.save [changed]
@@ -13930,7 +15555,7 @@ insert into chest_chest_part (chest_id,parts_id) values (?,?)
 insert into chest (name) values (?)
 insert into chest (name) values (?)
 -- flush
--- ChestCalls.saveAll [same, same empty]
+-- ChestCalls.saveAll [same, same empty, unread]
 select c1_0.id,c1_0.name,p1_0.chest_id,p1_1.id,p1_1.name from chest c1_0 left join chest_chest_part p1_0 on c1_0.id=p1_0.chest_id left join chest_part p1_1 on p1_1.id=p1_0.parts_id where c1_0.id=?
 select c1_0.id,c1_0.name,p1_0.chest_id,p1_1.id,p1_1.name from chest c1_0 left join chest_chest_part p1_0 on c1_0.id=p1_0.chest_id left join chest_part p1_1 on p1_1.id=p1_0.parts_id where c1_0.id=?
 -- flush
@@ -13990,7 +15615,7 @@ insert into chest_chest_part (chest_id,parts_id) values (?,?)
 -- ChestCalls.saveAndFlush [new empty]
 insert into chest (name) values (?)
 -- flush
--- ChestCalls.saveAndFlush [same, same empty]
+-- ChestCalls.saveAndFlush [same, same empty, unread]
 select c1_0.id,c1_0.name,p1_0.chest_id,p1_1.id,p1_1.name from chest c1_0 left join chest_chest_part p1_0 on c1_0.id=p1_0.chest_id left join chest_part p1_1 on p1_1.id=p1_0.parts_id where c1_0.id=?
 -- flush
 -- ChestCalls.saveAndFlush [changed]
@@ -14032,7 +15657,7 @@ insert into chest_chest_part (chest_id,parts_id) values (?,?)
 -- ChestCalls.saveTwice [new empty]
 insert into chest (name) values (?)
 -- flush
--- ChestCalls.saveTwice [same, same empty]
+-- ChestCalls.saveTwice [same, same empty, unread]
 select c1_0.id,c1_0.name,p1_0.chest_id,p1_1.id,p1_1.name from chest c1_0 left join chest_chest_part p1_0 on c1_0.id=p1_0.chest_id left join chest_part p1_1 on p1_1.id=p1_0.parts_id where c1_0.id=?
 -- flush
 -- ChestCalls.saveTwice [changed]
@@ -14071,7 +15696,7 @@ select count(*) from person p1_0
 -- flush
 -- PersonCalls.delete [new, new empty]
 -- flush
--- PersonCalls.delete [same, changed, replaced]
+-- PersonCalls.delete [same, changed, unread, replaced]
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 -- flush
 delete from profile where id=?
@@ -14183,7 +15808,7 @@ select p1_0.id,p1_0.name from person p1_0 where p1_0.name=?
 -- flush
 -- PersonCalls.deleteThese [new, new empty]
 -- flush
--- PersonCalls.deleteThese [same, changed]
+-- PersonCalls.deleteThese [same, changed, unread]
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 -- flush
@@ -14237,7 +15862,7 @@ delete from person where id=?
 delete from person where id=?
 -- PersonCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- PersonCalls.deleteTheseInBatch [same, changed, loaded, replaced, loaded replaced]
+-- PersonCalls.deleteTheseInBatch [same, changed, loaded, unread, replaced, loaded replaced]
 delete from person p1_0 where p1_0.id=? or p1_0.id=?
 -- fails with ConstraintViolationException
 -- PersonCalls.deleteTheseInBatch [same empty, changed empty, gone, replaced empty]
@@ -14352,7 +15977,7 @@ insert into profile (person_id,text) values (?,?)
 -- PersonCalls.merge [new empty]
 insert into person (name) values (?)
 -- flush
--- PersonCalls.merge [same, same empty]
+-- PersonCalls.merge [same, same empty, unread]
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 -- flush
 -- PersonCalls.merge [changed]
@@ -14395,7 +16020,7 @@ insert into profile (person_id,text) values (?,?)
 -- PersonCalls.persist [new empty]
 insert into person (name) values (?)
 -- flush
--- PersonCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty]
+-- PersonCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty]
 -- fails with EntityExistsException
 -- PersonCalls.persist [loaded]
 -- flush
@@ -14411,7 +16036,7 @@ insert into profile (person_id,text) values (?,?)
 -- flush
 -- PersonCalls.remove [new, new empty]
 -- flush
--- PersonCalls.remove [same, changed, loaded, loaded changed, loaded replaced]
+-- PersonCalls.remove [same, changed, loaded, loaded changed, unread, loaded replaced]
 -- flush
 delete from profile where id=?
 delete from person where id=?
@@ -14447,7 +16072,7 @@ insert into profile (person_id,text) values (?,?)
 -- PersonCalls.save [new empty]
 insert into person (name) values (?)
 -- flush
--- PersonCalls.save [same, same empty]
+-- PersonCalls.save [same, same empty, unread]
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 -- flush
 -- PersonCalls.save [changed]
@@ -14493,7 +16118,7 @@ insert into profile (person_id,text) values (?,?)
 insert into person (name) values (?)
 insert into person (name) values (?)
 -- flush
--- PersonCalls.saveAll [same, same empty]
+-- PersonCalls.saveAll [same, same empty, unread]
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 -- flush
@@ -14550,7 +16175,7 @@ insert into profile (person_id,text) values (?,?)
 -- PersonCalls.saveAndFlush [new empty]
 insert into person (name) values (?)
 -- flush
--- PersonCalls.saveAndFlush [same, same empty]
+-- PersonCalls.saveAndFlush [same, same empty, unread]
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 -- flush
 -- PersonCalls.saveAndFlush [changed]
@@ -14593,7 +16218,7 @@ insert into profile (person_id,text) values (?,?)
 -- PersonCalls.saveTwice [new empty]
 insert into person (name) values (?)
 -- flush
--- PersonCalls.saveTwice [same, same empty]
+-- PersonCalls.saveTwice [same, same empty, unread]
 select p1_0.id,p1_0.name,p2_0.id,p2_0.text from person p1_0 left join profile p2_0 on p1_0.id=p2_0.person_id where p1_0.id=?
 -- flush
 -- PersonCalls.saveTwice [changed]
@@ -14635,7 +16260,7 @@ select count(*) from profile p1_0
 -- flush
 -- ProfileCalls.delete [new, new empty]
 -- flush
--- ProfileCalls.delete [same, same empty, changed, changed empty]
+-- ProfileCalls.delete [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
 delete from profile where id=?
@@ -14691,7 +16316,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.text=?
 -- flush
 -- ProfileCalls.deleteThese [new, new empty]
 -- flush
--- ProfileCalls.deleteThese [same, same empty, changed, changed empty]
+-- ProfileCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
@@ -14706,7 +16331,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
 -- ProfileCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ProfileCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- ProfileCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from profile p1_0 where p1_0.id=? or p1_0.id=?
 -- flush
 -- ProfileCalls.deleteTheseInBatch [loaded changed]
@@ -14782,7 +16407,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- ProfileCalls.merge [new, new empty]
 insert into profile (person_id,text) values (?,?)
 -- flush
--- ProfileCalls.merge [same, same empty]
+-- ProfileCalls.merge [same, same empty, unread]
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
 -- ProfileCalls.merge [changed, changed empty]
@@ -14801,7 +16426,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- ProfileCalls.persist [new, new empty]
 insert into profile (person_id,text) values (?,?)
 -- flush
--- ProfileCalls.persist [same, same empty, changed, changed empty, gone]
+-- ProfileCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- ProfileCalls.persist [loaded]
 -- flush
@@ -14810,7 +16435,7 @@ insert into profile (person_id,text) values (?,?)
 update profile set person_id=?,text=? where id=?
 -- ProfileCalls.remove [new, new empty]
 -- flush
--- ProfileCalls.remove [same, same empty, changed, changed empty]
+-- ProfileCalls.remove [same, same empty, changed, changed empty, unread]
 -- flush
 delete from profile where id=?
 -- ProfileCalls.remove [loaded, loaded changed]
@@ -14830,7 +16455,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.text=?
 -- ProfileCalls.save [new, new empty]
 insert into profile (person_id,text) values (?,?)
 -- flush
--- ProfileCalls.save [same, same empty]
+-- ProfileCalls.save [same, same empty, unread]
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
 -- ProfileCalls.save [changed, changed empty]
@@ -14850,7 +16475,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 insert into profile (person_id,text) values (?,?)
 insert into profile (person_id,text) values (?,?)
 -- flush
--- ProfileCalls.saveAll [same, same empty]
+-- ProfileCalls.saveAll [same, same empty, unread]
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
@@ -14873,7 +16498,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- ProfileCalls.saveAndFlush [new, new empty]
 insert into profile (person_id,text) values (?,?)
 -- flush
--- ProfileCalls.saveAndFlush [same, same empty]
+-- ProfileCalls.saveAndFlush [same, same empty, unread]
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
 -- ProfileCalls.saveAndFlush [changed, changed empty]
@@ -14892,7 +16517,7 @@ select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- ProfileCalls.saveTwice [new, new empty]
 insert into profile (person_id,text) values (?,?)
 -- flush
--- ProfileCalls.saveTwice [same, same empty]
+-- ProfileCalls.saveTwice [same, same empty, unread]
 select p1_0.id,p1_0.person_id,p1_0.text from profile p1_0 where p1_0.id=?
 -- flush
 -- ProfileCalls.saveTwice [changed, changed empty]
@@ -14913,7 +16538,7 @@ select count(*) from parcel p1_0
 -- flush
 -- ParcelCalls.delete [new, new empty]
 -- flush
--- ParcelCalls.delete [same, changed]
+-- ParcelCalls.delete [same, changed, unread]
 select p1_0.id,p1_0.address_id,p1_0.name from parcel p1_0 where p1_0.id=?
 select a1_0.id,a1_0.city from address a1_0 where a1_0.id=?
 -- flush
@@ -15020,7 +16645,7 @@ select p1_0.id,p1_0.address_id,p1_0.name from parcel p1_0 where p1_0.name=?
 -- flush
 -- ParcelCalls.deleteThese [new, new empty]
 -- flush
--- ParcelCalls.deleteThese [same, changed]
+-- ParcelCalls.deleteThese [same, changed, unread]
 select p1_0.id,p1_0.address_id,p1_0.name from parcel p1_0 where p1_0.id=?
 select a1_0.id,a1_0.city from address a1_0 where a1_0.id=?
 select p1_0.id,p1_0.address_id,p1_0.name from parcel p1_0 where p1_0.id=?
@@ -15062,7 +16687,7 @@ delete from parcel where id=?
 delete from parcel where id=?
 -- ParcelCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ParcelCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, replaced, replaced empty]
+-- ParcelCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread, replaced, replaced empty]
 delete from parcel p1_0 where p1_0.id=? or p1_0.id=?
 -- flush
 -- ParcelCalls.deleteTheseInBatch [loaded changed]
@@ -15158,7 +16783,7 @@ insert into parcel (address_id,name) values (?,?)
 -- ParcelCalls.merge [new empty]
 insert into parcel (address_id,name) values (?,?)
 -- flush
--- ParcelCalls.merge [same, same empty]
+-- ParcelCalls.merge [same, same empty, unread]
 select p1_0.id,a1_0.id,a1_0.city,p1_0.name from parcel p1_0 left join address a1_0 on a1_0.id=p1_0.address_id where p1_0.id=?
 -- flush
 -- ParcelCalls.merge [changed]
@@ -15196,7 +16821,7 @@ insert into parcel (address_id,name) values (?,?)
 -- ParcelCalls.persist [new empty]
 insert into parcel (address_id,name) values (?,?)
 -- flush
--- ParcelCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty]
+-- ParcelCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty]
 -- fails with EntityExistsException
 -- ParcelCalls.persist [loaded]
 -- flush
@@ -15221,6 +16846,11 @@ delete from parcel where id=?
 -- flush
 delete from parcel where id=?
 -- fails with StaleObjectStateException
+-- ParcelCalls.remove [unread]
+select a1_0.id,a1_0.city from address a1_0 where a1_0.id=?
+-- flush
+delete from parcel where id=?
+delete from address where id=?
 -- ParcelCalls.remove [replaced, replaced empty]
 -- flush
 -- fails with TransientObjectException
@@ -15244,7 +16874,7 @@ insert into parcel (address_id,name) values (?,?)
 -- ParcelCalls.save [new empty]
 insert into parcel (address_id,name) values (?,?)
 -- flush
--- ParcelCalls.save [same, same empty]
+-- ParcelCalls.save [same, same empty, unread]
 select p1_0.id,a1_0.id,a1_0.city,p1_0.name from parcel p1_0 left join address a1_0 on a1_0.id=p1_0.address_id where p1_0.id=?
 -- flush
 -- ParcelCalls.save [changed]
@@ -15285,7 +16915,7 @@ insert into parcel (address_id,name) values (?,?)
 insert into parcel (address_id,name) values (?,?)
 insert into parcel (address_id,name) values (?,?)
 -- flush
--- ParcelCalls.saveAll [same, same empty]
+-- ParcelCalls.saveAll [same, same empty, unread]
 select p1_0.id,a1_0.id,a1_0.city,p1_0.name from parcel p1_0 left join address a1_0 on a1_0.id=p1_0.address_id where p1_0.id=?
 select p1_0.id,a1_0.id,a1_0.city,p1_0.name from parcel p1_0 left join address a1_0 on a1_0.id=p1_0.address_id where p1_0.id=?
 -- flush
@@ -15336,7 +16966,7 @@ insert into parcel (address_id,name) values (?,?)
 -- ParcelCalls.saveAndFlush [new empty]
 insert into parcel (address_id,name) values (?,?)
 -- flush
--- ParcelCalls.saveAndFlush [same, same empty]
+-- ParcelCalls.saveAndFlush [same, same empty, unread]
 select p1_0.id,a1_0.id,a1_0.city,p1_0.name from parcel p1_0 left join address a1_0 on a1_0.id=p1_0.address_id where p1_0.id=?
 -- flush
 -- ParcelCalls.saveAndFlush [changed]
@@ -15374,7 +17004,7 @@ insert into parcel (address_id,name) values (?,?)
 -- ParcelCalls.saveTwice [new empty]
 insert into parcel (address_id,name) values (?,?)
 -- flush
--- ParcelCalls.saveTwice [same, same empty]
+-- ParcelCalls.saveTwice [same, same empty, unread]
 select p1_0.id,a1_0.id,a1_0.city,p1_0.name from parcel p1_0 left join address a1_0 on a1_0.id=p1_0.address_id where p1_0.id=?
 -- flush
 -- ParcelCalls.saveTwice [changed]
@@ -15411,7 +17041,7 @@ select count(*) from letter l1_0
 -- flush
 -- LetterCalls.delete [new, new empty]
 -- flush
--- LetterCalls.delete [same, same empty, changed, changed empty, replaced, replaced empty]
+-- LetterCalls.delete [same, same empty, changed, changed empty, unread, replaced, replaced empty]
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
 delete from letter where id=?
@@ -15468,7 +17098,7 @@ select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.name=?
 -- flush
 -- LetterCalls.deleteThese [new, new empty]
 -- flush
--- LetterCalls.deleteThese [same, same empty, changed, changed empty, replaced, replaced empty]
+-- LetterCalls.deleteThese [same, same empty, changed, changed empty, unread, replaced, replaced empty]
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
@@ -15484,7 +17114,7 @@ select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
 -- LetterCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- LetterCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, replaced, replaced empty]
+-- LetterCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread, replaced, replaced empty]
 delete from letter l1_0 where l1_0.id=? or l1_0.id=?
 -- flush
 -- LetterCalls.deleteTheseInBatch [loaded changed, loaded replaced, loaded replaced empty]
@@ -15564,7 +17194,7 @@ insert into letter (address_id,name) values (?,?)
 -- LetterCalls.merge [new empty]
 insert into letter (address_id,name) values (?,?)
 -- flush
--- LetterCalls.merge [same, same empty]
+-- LetterCalls.merge [same, same empty, unread]
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
 -- LetterCalls.merge [changed, changed empty, replaced, replaced empty]
@@ -15587,7 +17217,7 @@ insert into letter (address_id,name) values (?,?)
 -- LetterCalls.persist [new empty]
 insert into letter (address_id,name) values (?,?)
 -- flush
--- LetterCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty, loaded replaced, loaded replaced empty]
+-- LetterCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty, loaded replaced, loaded replaced empty]
 -- fails with EntityExistsException
 -- LetterCalls.persist [loaded]
 -- flush
@@ -15596,7 +17226,7 @@ insert into letter (address_id,name) values (?,?)
 update letter set address_id=?,name=? where id=?
 -- LetterCalls.remove [new, new empty]
 -- flush
--- LetterCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, replaced, replaced empty, loaded replaced, loaded replaced empty]
+-- LetterCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread, replaced, replaced empty, loaded replaced, loaded replaced empty]
 -- flush
 delete from letter where id=?
 -- LetterCalls.remove [gone]
@@ -15617,7 +17247,7 @@ insert into letter (address_id,name) values (?,?)
 -- LetterCalls.save [new empty]
 insert into letter (address_id,name) values (?,?)
 -- flush
--- LetterCalls.save [same, same empty]
+-- LetterCalls.save [same, same empty, unread]
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
 -- LetterCalls.save [changed, changed empty, replaced, replaced empty]
@@ -15643,7 +17273,7 @@ insert into letter (address_id,name) values (?,?)
 insert into letter (address_id,name) values (?,?)
 insert into letter (address_id,name) values (?,?)
 -- flush
--- LetterCalls.saveAll [same, same empty]
+-- LetterCalls.saveAll [same, same empty, unread]
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
@@ -15670,7 +17300,7 @@ insert into letter (address_id,name) values (?,?)
 -- LetterCalls.saveAndFlush [new empty]
 insert into letter (address_id,name) values (?,?)
 -- flush
--- LetterCalls.saveAndFlush [same, same empty]
+-- LetterCalls.saveAndFlush [same, same empty, unread]
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
 -- LetterCalls.saveAndFlush [changed, changed empty, replaced, replaced empty]
@@ -15693,7 +17323,7 @@ insert into letter (address_id,name) values (?,?)
 -- LetterCalls.saveTwice [new empty]
 insert into letter (address_id,name) values (?,?)
 -- flush
--- LetterCalls.saveTwice [same, same empty]
+-- LetterCalls.saveTwice [same, same empty, unread]
 select l1_0.id,l1_0.address_id,l1_0.name from letter l1_0 where l1_0.id=?
 -- flush
 -- LetterCalls.saveTwice [changed, changed empty, replaced, replaced empty]
@@ -15714,7 +17344,7 @@ select count(*) from permit p1_0
 -- flush
 -- PermitCalls.delete [new, new empty]
 -- flush
--- PermitCalls.delete [same, same empty, changed, changed empty]
+-- PermitCalls.delete [same, same empty, changed, changed empty, unread]
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
 delete from permit where owner_id=?
@@ -15771,7 +17401,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.name=?
 -- flush
 -- PermitCalls.deleteThese [new, new empty]
 -- flush
--- PermitCalls.deleteThese [same, same empty, changed, changed empty]
+-- PermitCalls.deleteThese [same, same empty, changed, changed empty, unread]
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
@@ -15787,7 +17417,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
 -- PermitCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- PermitCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone]
+-- PermitCalls.deleteTheseInBatch [same, same empty, changed, changed empty, loaded, gone, unread]
 delete from permit p1_0 where p1_0.owner_id=? or p1_0.owner_id=?
 -- flush
 -- PermitCalls.deleteTheseInBatch [loaded changed]
@@ -15863,7 +17493,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- PermitCalls.merge [new, new empty]
 -- flush
 insert into permit (name,owner_id) values (?,?)
--- PermitCalls.merge [same, same empty]
+-- PermitCalls.merge [same, same empty, unread]
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
 -- PermitCalls.merge [changed, changed empty]
@@ -15882,7 +17512,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- PermitCalls.persist [new, new empty]
 -- flush
 insert into permit (name,owner_id) values (?,?)
--- PermitCalls.persist [same, same empty, changed, changed empty, gone]
+-- PermitCalls.persist [same, same empty, changed, changed empty, gone, unread]
 -- fails with EntityExistsException
 -- PermitCalls.persist [loaded]
 -- flush
@@ -15891,7 +17521,7 @@ insert into permit (name,owner_id) values (?,?)
 update permit set name=? where owner_id=?
 -- PermitCalls.remove [new, new empty]
 -- flush
--- PermitCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed]
+-- PermitCalls.remove [same, same empty, changed, changed empty, loaded, loaded changed, unread]
 -- flush
 delete from permit where owner_id=?
 -- PermitCalls.remove [gone]
@@ -15908,7 +17538,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.name=?
 -- PermitCalls.save [new, new empty]
 -- flush
 insert into permit (name,owner_id) values (?,?)
--- PermitCalls.save [same, same empty]
+-- PermitCalls.save [same, same empty, unread]
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
 -- PermitCalls.save [changed, changed empty]
@@ -15928,7 +17558,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
 insert into permit (name,owner_id) values (?,?)
 insert into permit (name,owner_id) values (?,?)
--- PermitCalls.saveAll [same, same empty]
+-- PermitCalls.saveAll [same, same empty, unread]
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
@@ -15951,7 +17581,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- PermitCalls.saveAndFlush [new, new empty]
 insert into permit (name,owner_id) values (?,?)
 -- flush
--- PermitCalls.saveAndFlush [same, same empty]
+-- PermitCalls.saveAndFlush [same, same empty, unread]
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
 -- PermitCalls.saveAndFlush [changed, changed empty]
@@ -15970,7 +17600,7 @@ select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- PermitCalls.saveTwice [new, new empty]
 -- flush
 insert into permit (name,owner_id) values (?,?)
--- PermitCalls.saveTwice [same, same empty]
+-- PermitCalls.saveTwice [same, same empty, unread]
 select p1_0.owner_id,p1_0.name from permit p1_0 where p1_0.owner_id=?
 -- flush
 -- PermitCalls.saveTwice [changed, changed empty]
@@ -15991,7 +17621,7 @@ select count(*) from chair c1_0
 -- flush
 -- ChairCalls.delete [new, new empty]
 -- flush
--- ChairCalls.delete [same, changed]
+-- ChairCalls.delete [same, changed, unread]
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 -- flush
 delete from chair_part where id=?
@@ -16127,7 +17757,7 @@ select c1_0.id,c1_0.maker_id,c1_0.name from chair c1_0 where c1_0.name=?
 -- flush
 -- ChairCalls.deleteThese [new, new empty]
 -- flush
--- ChairCalls.deleteThese [same, changed]
+-- ChairCalls.deleteThese [same, changed, unread]
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 -- flush
@@ -16189,7 +17819,7 @@ delete from chair where id=?
 delete from chair where id=?
 -- ChairCalls.deleteTheseInBatch [new, new empty]
 -- fails with IllegalStateException
--- ChairCalls.deleteTheseInBatch [same, changed, loaded, replaced]
+-- ChairCalls.deleteTheseInBatch [same, changed, loaded, unread, replaced]
 delete from chair c1_0 where c1_0.id=? or c1_0.id=?
 -- fails with ConstraintViolationException
 -- ChairCalls.deleteTheseInBatch [same empty, changed empty, gone, replaced empty]
@@ -16338,7 +17968,7 @@ insert into chair_part (chair_id,height) values (?,?)
 -- ChairCalls.merge [new empty]
 insert into chair (maker_id,name) values (?,?)
 -- flush
--- ChairCalls.merge [same, same empty]
+-- ChairCalls.merge [same, same empty, unread]
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 -- flush
 -- ChairCalls.merge [changed]
@@ -16380,7 +18010,7 @@ insert into chair_part (chair_id,height) values (?,?)
 -- ChairCalls.persist [new empty]
 insert into chair (maker_id,name) values (?,?)
 -- flush
--- ChairCalls.persist [same, same empty, changed, changed empty, gone, replaced, replaced empty]
+-- ChairCalls.persist [same, same empty, changed, changed empty, gone, unread, replaced, replaced empty]
 -- fails with EntityExistsException
 -- ChairCalls.persist [loaded]
 -- flush
@@ -16395,7 +18025,7 @@ insert into chair_part (chair_id,height) values (?,?)
 update chair set maker_id=?,name=? where id=?
 -- ChairCalls.remove [new, new empty]
 -- flush
--- ChairCalls.remove [same, changed, loaded, loaded changed, replaced, loaded replaced]
+-- ChairCalls.remove [same, changed, loaded, loaded changed, unread, replaced, loaded replaced]
 -- flush
 delete from chair_part where id=?
 delete from chair_part where id=?
@@ -16431,7 +18061,7 @@ insert into chair_part (chair_id,height) values (?,?)
 -- ChairCalls.save [new empty]
 insert into chair (maker_id,name) values (?,?)
 -- flush
--- ChairCalls.save [same, same empty]
+-- ChairCalls.save [same, same empty, unread]
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 -- flush
 -- ChairCalls.save [changed]
@@ -16477,7 +18107,7 @@ insert into chair_part (chair_id,height) values (?,?)
 insert into chair (maker_id,name) values (?,?)
 insert into chair (maker_id,name) values (?,?)
 -- flush
--- ChairCalls.saveAll [same, same empty]
+-- ChairCalls.saveAll [same, same empty, unread]
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 -- flush
@@ -16535,7 +18165,7 @@ insert into chair_part (chair_id,height) values (?,?)
 -- ChairCalls.saveAndFlush [new empty]
 insert into chair (maker_id,name) values (?,?)
 -- flush
--- ChairCalls.saveAndFlush [same, same empty]
+-- ChairCalls.saveAndFlush [same, same empty, unread]
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 -- flush
 -- ChairCalls.saveAndFlush [changed]
@@ -16577,7 +18207,7 @@ insert into chair_part (chair_id,height) values (?,?)
 -- ChairCalls.saveTwice [new empty]
 insert into chair (maker_id,name) values (?,?)
 -- flush
--- ChairCalls.saveTwice [same, same empty]
+-- ChairCalls.saveTwice [same, same empty, unread]
 select c1_0.id,m1_0.id,m1_0.name,c1_0.name,p1_0.chair_id,p1_0.id,p1_0.height from chair c1_0 left join maker m1_0 on m1_0.id=c1_0.maker_id left join chair_part p1_0 on c1_0.id=p1_0.chair_id where c1_0.id=?
 -- flush
 -- ChairCalls.saveTwice [changed]
@@ -16666,6 +18296,9 @@ with id_cte (id) as materialized (select dl1_0.id from desk_lamp dl1_0 join lamp
 -- Flows.deleteNamedUpperLamps [there, gone]
 with id_cte (id) as materialized (select l1_0.id from lamp l1_0 left join desk_lamp l1_1 on l1_0.id=l1_1.id where l1_0.name='x'),delete_cte_desk_lamp (id) as (delete from desk_lamp l1_1 where l1_1.id in (select id.id from id_cte id) returning id),delete_cte_lamp (id) as (delete from lamp l1_0 where l1_0.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
 -- fails with SQLGrammarException
+-- Flows.deleteWhich [there, gone]
+delete from mug m1_0 where m1_0.name=?
+-- flush
 -- Flows.emptyCart [there, gone]
 insert into cart (name) values (?)
 -- flush

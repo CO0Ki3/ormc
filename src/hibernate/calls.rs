@@ -10,7 +10,9 @@ use super::mapping::{Entity, IdFrom, Model};
 use super::query::Query;
 use super::querydsl::{Args, Hibernate, Part, QueryDsl, V, statements};
 use super::spring::{Paging, is_reported, repository_entity};
-use crate::eval::{Interpreter, Object, Sent, Statements, Value, choice, lower_first, symbol};
+use crate::eval::{
+    Interpreter, MADE, Object, Sent, Statements, Value, choice, lower_first, symbol,
+};
 use crate::guard::{Atom, Guard, Test};
 use crate::names::{Names, last};
 use crate::program::{ExprKind, File, Function, Literal, Node, Span, StmtKind, TypeKind};
@@ -21,6 +23,10 @@ use std::rc::Rc;
 
 /// What a field of this name says about the object. No language allows such names.
 const STATE: &str = "(state)";
+/// It comes from the database, and not from somebody else who may have read what is in it.
+const FOUND: &str = "(found)";
+/// In front of the name of a collection that somebody has read.
+const READ: &str = "(read) ";
 /// Code without source had the object, and may have changed what it holds.
 const LEFT: &str = "(left)";
 
@@ -631,9 +637,14 @@ fn returned(function: &Function, entity: &str) -> Option<Returned> {
     }
 }
 
-/// A type of Java that cannot be null.
-fn is_number(ty: &str) -> bool {
-    matches!(ty, "long" | "int" | "short")
+/// Whether a text is a value that somebody else has: `order.id`, also of each element of a
+/// list. `a + b` and `next()` are computed.
+fn is_path(text: &str) -> bool {
+    let is_computed = [" + ", " - ", " * ", " / ", " % ", " ?: "]
+        .iter()
+        .any(|sign| text.contains(sign));
+    let last = text.rsplit('.').next().unwrap_or(text);
+    !is_computed && last.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
 /// A text that reads well as the name of an object.
@@ -737,8 +748,59 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
     }
 
+    /// An embedded value of an object belongs to it, so what changes in it changes the object.
+    /// Also remembers which collections somebody reads.
+    pub fn read_member(&mut self, object: &Object<'p, Part>, name: &str) -> Option<V<'p>> {
+        if self.library.is_quiet || object.fields.borrow().contains_key(name) {
+            return None;
+        }
+        let is_inside = |all: &[(Object<'p, Part>, Object<'p, Part>, String)]| {
+            all.iter()
+                .any(|(inner, ..)| Rc::ptr_eq(&inner.fields, &object.fields))
+        };
+        if !self.has_state(object) && !is_inside(&self.library.embedded) {
+            return None;
+        }
+        let (field, owner) = self.names.field(object.ty, name)?;
+        let many = ["OneToMany", "ManyToMany", "ElementCollection"];
+        let mut asked = field.annotations.iter();
+        if asked.any(|a| many.contains(&last(&a.name))) {
+            let mut fields = object.fields.borrow_mut();
+            fields.insert(format!("{READ}{name}"), Value::Unit);
+            return None;
+        }
+        if object.fields.borrow().contains_key(MADE) || field.getter.is_some() {
+            return None;
+        }
+        let ty = field.ty.as_ref()?;
+        let class = self.names.type_named(owner.file, last(&ty.name))?;
+        let is_embedded = |a: &crate::program::Annotation| last(&a.name) == "Embeddable";
+        let is_asked = |a: &crate::program::Annotation| last(&a.name).starts_with("Embedded");
+        if !class.decl.annotations.iter().any(is_embedded)
+            && !field.annotations.iter().any(is_asked)
+        {
+            return None;
+        }
+        let text = format!("{}.{name}", object.text);
+        let value = self.typed(owner.file, Some(ty), &text);
+        if let Value::Object(inner) = &value {
+            object
+                .fields
+                .borrow_mut()
+                .insert(name.into(), value.clone());
+            let place = (inner.clone(), object.clone(), name.to_string());
+            self.library.embedded.push(place);
+        }
+        Some(value)
+    }
+
     /// Something in an object gets another value.
     pub fn note_change(&mut self, object: &Object<'p, Part>, name: &str) {
+        let mut all = self.library.embedded.iter();
+        let place = all.find(|(inner, ..)| Rc::ptr_eq(&inner.fields, &object.fields));
+        if let Some((_, owner, inner)) = place.cloned() {
+            return self.note_change(&owner, &format!("{inner}.{name}"));
+        }
         let path = self.path.clone();
         let mut all = self.library.tracked.iter_mut();
         if let Some(one) = all.find(|t| Rc::ptr_eq(&t.object.fields, &object.fields)) {
@@ -785,6 +847,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             };
             let entity = &model.entities[&entity];
             let is_written = |name: &str| {
+                // `box.moose` is a part of `box`.
+                let name = name.split('.').next().unwrap_or(name);
                 entity.property(name).is_some_and(|p| {
                     let adds = p.loading.is_none() || p.write.persists || p.write.orphans;
                     let is_own = !matches!(
@@ -871,6 +935,29 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         self.library.model.find(object.ty.file, &decl.name).cloned()
     }
 
+    /// The collections of an object from the database that nobody has read, as far as the code
+    /// shows all that happens to it.
+    fn unread(&self, object: &Object<'p, Part>) -> BTreeSet<String> {
+        let fields = object.fields.borrow();
+        let is_found = self.state_of(object, STORED) == Guard::ALWAYS && fields.contains_key(FOUND);
+        if !is_found || fields.contains_key(LEFT) {
+            return BTreeSet::new();
+        }
+        let entity = self.entity_of_object(object);
+        let entity = entity.and_then(|key| self.library.model.entities.get(&key));
+        let properties = entity.iter().flat_map(|e| &e.properties);
+        let lists = properties.filter(|p| {
+            let is_later =
+                |l: &super::mapping::Loading| !l.is_one && l.fetch == super::mapping::Fetch::Later;
+            p.loading.as_ref().is_some_and(is_later)
+        });
+        let names = lists.map(|p| p.name.clone());
+        let is_unread = |name: &String| {
+            !fields.contains_key(name) && !fields.contains_key(&format!("{READ}{name}"))
+        };
+        names.filter(is_unread).collect()
+    }
+
     /// The collections of a loaded object that the code gives another one for.
     fn replaced(&self, object: &Object<'p, Part>) -> BTreeSet<String> {
         let mut all = self.library.tracked.iter();
@@ -925,7 +1012,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             entity: entity.filter(|_| is_made),
             held,
             is_stored: stored == Guard::ALWAYS,
+            is_made,
             replaced: self.replaced(object),
+            unread: self.unread(object),
         }
     }
 
@@ -939,7 +1028,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let mut fields = object.fields.borrow().clone();
         for owner in self.names.lineage(object.ty) {
             for field in owner.decl.fields.iter().filter(|f| f.init.is_none()) {
-                fields.entry(field.name.clone()).or_insert(Value::Null);
+                let value = Self::unset(field, owner.file);
+                fields.entry(field.name.clone()).or_insert(value);
             }
         }
         let object = Object {
@@ -950,6 +1040,34 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let value = self.call(callee, Some(Value::Object(object)), vec![]);
         self.muted -= 1;
         Some(self.truth(&value))
+    }
+
+    /// Whether an id is none. For a number that cannot be null, that is 0.
+    fn is_none(&self, id: &V<'p>, is_primitive: bool) -> Guard {
+        match id {
+            Value::Choice(items) => {
+                let (mut found, mut before) = (Guard::NEVER, Guard::NEVER);
+                for (guard, value) in items {
+                    let here = guard.clone().and(before.clone().negate());
+                    found = found.or(here.and(self.is_none(value, is_primitive)));
+                    before = before.or(guard.clone());
+                }
+                found
+            }
+            Value::Literal(Literal::Number(n)) if is_primitive => {
+                match n.trim_end_matches(['L', 'l']) {
+                    "0" => Guard::ALWAYS,
+                    _ => Guard::NEVER,
+                }
+            }
+            Value::Literal(_) => Guard::NEVER,
+            // Nobody knows whether a number from elsewhere is 0. One that is computed is not.
+            Value::Symbol(s) if is_primitive => match is_path(&s.text) {
+                true => Guard::atom(&s.text, Test::Is("0".into())),
+                false => Guard::NEVER,
+            },
+            value => self.is_null(value),
+        }
     }
 
     /// Whether Spring takes the object for a new one, if it is not stored already.
@@ -983,22 +1101,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let mut has_none = Guard::ALWAYS;
         for id in entity.ids() {
             let given = object.fields.borrow().get(&id.name).cloned();
-            has_none = has_none.and(match given.map(|v| self.settle(v)) {
-                None => Guard::ALWAYS,
-                Some(Value::Literal(Literal::Number(n))) => match n.trim_end_matches(['L', 'l']) {
-                    "0" => Guard::ALWAYS,
-                    _ => Guard::NEVER,
-                },
-                // Nobody knows whether a number from elsewhere is 0. One that is computed is not.
-                Some(Value::Symbol(s))
-                    if is_short(&s.text)
-                        && (is_number(&id.ty)
-                            || !s.nullable && matches!(&*id.ty, "Long" | "Int" | "Short")) =>
-                {
-                    Guard::atom(&s.text, Test::Is("0".into()))
-                }
-                Some(value) => self.is_null(&value),
-            });
+            let given = given.map(|v| self.settle(v));
+            let none = given.map_or(Guard::ALWAYS, |v| self.is_none(&v, id.write.is_primitive));
+            has_none = has_none.and(none);
         }
         let open = match entity.has_free_id() {
             true => Guard::NEVER,
@@ -1142,6 +1247,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let ty = self.names.types[id];
         let value = self.object(ty, text, nullable);
         if let Value::Object(object) = &value {
+            object.fields.borrow_mut().insert(FOUND.into(), Value::Unit);
             self.store(object);
         }
         value
@@ -1280,7 +1386,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                         .any(|a| a.name.ends_with("Default"));
                     let value = match is_default && field.init.is_some() {
                         true => self.field_of(field, owner.file, Some(owner), None),
-                        false => Value::Null,
+                        false => Self::unset(field, owner.file),
                     };
                     object.fields.borrow_mut().insert(field.name.clone(), value);
                 }
@@ -1387,6 +1493,42 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
         let first = args.first().map(|(_, v)| v.clone());
         let span = self.place(span);
+        // One of its own with the same name takes something else.
+        let taken = declared.and_then(|f| f.params.first()?.ty.as_ref());
+        let is_ours = taken.is_none_or(|ty| {
+            let is_open =
+                last(&ty.name).len() == 1 || !name.starts_with("save") && name != "delete";
+            let takes = |name: &str| {
+                name == class
+                    || self
+                        .names
+                        .type_named(repository.ty.file, name)
+                        .is_some_and(|t| {
+                            let entity = self
+                                .library
+                                .classes
+                                .get(&entity)
+                                .map(|id| self.names.types[*id]);
+                            entity
+                                .is_some_and(|e| self.names.lineage(e).iter().any(|a| a.id == t.id))
+                        })
+            };
+            is_open
+                || ty
+                    .args
+                    .iter()
+                    .chain([ty])
+                    .any(|ty| takes(last(&ty.name)) || last(&ty.name).len() == 1)
+        });
+        if !is_ours {
+            let why = format!(
+                "what {name}() of a {} does",
+                taken.map_or("", |ty| last(&ty.name))
+            );
+            let query = super::querydsl::hole(&self.library.model, &why, span);
+            self.send(Box::new(self.own(query, None)), span);
+            return Some(symbol(text));
+        }
         if let Some(asks) = asks {
             let why = format!("what @{asks} changes in {name}()");
             let query = super::querydsl::hole(&self.library.model, &why, span);
@@ -1625,6 +1767,22 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     }
 
     fn store_all(&mut self, values: &V<'p>) {
+        // Its elements are not known one by one, but what a function did with each is.
+        if let Value::Symbol(list) = values {
+            for one in &mut self.library.tracked {
+                let text = &one.object.text;
+                let of = ["a value of ", "each of "]
+                    .iter()
+                    .find_map(|p| text.strip_prefix(p));
+                let is_in = |of: &str| {
+                    of.strip_prefix(&*list.text)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+                };
+                if of.is_some_and(is_in) {
+                    one.changed.clear();
+                }
+            }
+        }
         if let Value::List(id) = values {
             for (_, value) in self.lists[*id].clone() {
                 if let Value::Object(object) = self.settle(value.clone()) {

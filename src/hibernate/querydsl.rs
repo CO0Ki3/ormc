@@ -39,6 +39,8 @@ pub struct QueryDsl<'p> {
     /// The functions with calls of them, and the files that have queries, or inherit some.
     callers: HashSet<*const Function>,
     queries_in: HashSet<*const File>,
+    /// Embedded values with the object that they are in and their name there.
+    pub embedded: Vec<(Object<'p, Part>, Object<'p, Part>, String)>,
     /// The objects that the session has, and what happened to them since.
     pub tracked: Vec<super::calls::Tracked<'p>>,
     /// What a function made from each element, by the text of the list that this gives.
@@ -490,6 +492,7 @@ impl<'p> QueryDsl<'p> {
             kept: vec![],
             rows: HashMap::new(),
             tracked: vec![],
+            embedded: vec![],
             mapped: HashMap::new(),
             filled: HashMap::new(),
             model,
@@ -511,6 +514,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
 
     const CAREFUL: bool = true;
     const CONSTRUCTORS: bool = true;
+    const FIELDS: bool = true;
     const TANGLE: usize = 60_000;
 
     fn varies(me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
@@ -586,6 +590,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         self.kept.clear();
         self.rows.clear();
         self.tracked.clear();
+        self.embedded.clear();
         self.mapped.clear();
         self.filled.clear();
         self.loops.clear();
@@ -865,6 +870,15 @@ impl<'p> Library<'p> for QueryDsl<'p> {
 
     fn made(me: &mut Interpreter<'p, Self>, object: &Object<'p, Part>) {
         Interpreter::made(me, object);
+    }
+
+    fn object_member(
+        me: &mut Interpreter<'p, Self>,
+        object: &Object<'p, Part>,
+        name: &str,
+        _span: Span,
+    ) -> Option<V<'p>> {
+        me.read_member(object, name)
     }
 
     fn element_of(me: &mut Interpreter<'p, Self>, text: &str) -> Option<V<'p>> {

@@ -314,6 +314,10 @@ pub trait Library<'p>: Sized {
     /// Whether a function that calls itself is followed again.
     const RECURSES: bool = true;
 
+    /// Whether the code shows all that an object has when it is made, so that a field without a
+    /// value has the one of its type.
+    const FIELDS: bool = false;
+
     /// Whether nothing goes on after a call of a function that throws, unless somebody catches
     /// it.
     fn fails(_me: &Interpreter<'p, Self>) -> bool {
@@ -764,6 +768,8 @@ impl<'p, P> Scope<'p, P> {
 /// A variable, with the scope that has it.
 type Variable<'p, P> = (Rc<Scope<'p, P>>, Value<'p, P>);
 
+/// A field of this name says that the code has made the object, and that nobody else had it.
+pub const MADE: &str = "(made)";
 const DEPTH: usize = 40;
 const STEPS: usize = 20_000;
 /// For a function in a file that has nothing to do with queries.
@@ -1241,6 +1247,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         if gave_up {
             for value in &changed {
                 if let Value::Object(object) = self.settle(value.clone()) {
+                    object.fields.borrow_mut().remove(MADE);
                     L::leaves(self, &object);
                 }
             }
@@ -2013,12 +2020,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
                 if let Some(Value::Object(object)) = self.this(scope) {
                     L::assigned(self, &object, name, &value);
-                    let old = object.fields.borrow().get(name).cloned();
-                    let new = match old {
-                        Some(old) => choice(self.path.clone(), value, old),
-                        None => value,
-                    };
-                    object.fields.borrow_mut().insert(name.clone(), new);
+                    self.set_field(&object, name, value);
                 }
             }
             _ if L::assign(self, target, &value, scope) => {}
@@ -2028,12 +2030,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.each(object, &mut |me, object| {
                     if let Value::Object(object) = object {
                         L::assigned(me, &object, name, &value);
-                        let old = object.fields.borrow().get(name).cloned();
-                        let new = match old {
-                            Some(old) => choice(me.path.clone(), value.clone(), old),
-                            None => value.clone(),
-                        };
-                        object.fields.borrow_mut().insert(name.clone(), new);
+                        me.set_field(&object, name, value.clone());
                     }
                     Value::Unit
                 });
@@ -2044,6 +2041,40 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 L::set_index(self, &object, &index, value);
             }
             _ => {}
+        }
+    }
+
+    /// Gives a field another value, if the present statement runs.
+    pub fn set_field(
+        &mut self,
+        object: &Object<'p, L::Part>,
+        name: &str,
+        value: Value<'p, L::Part>,
+    ) {
+        let old = object.fields.borrow().get(name).cloned();
+        let old = match old {
+            None if L::FIELDS && self.path != Guard::ALWAYS => {
+                Some(self.member(&Value::Object(object.clone()), name))
+            }
+            old => old,
+        };
+        let new = match old {
+            Some(old) => choice(self.path.clone(), value, old),
+            None => value,
+        };
+        object.fields.borrow_mut().insert(name.into(), new);
+    }
+
+    /// The value of a field that nobody gave one.
+    pub fn unset(field: &Field, file: &File) -> Value<'p, L::Part> {
+        let ty = field.ty.as_ref().map_or("", |ty| last(&ty.name));
+        match ty {
+            _ if !file.path.ends_with(".java") => Value::Null,
+            "long" | "int" | "short" | "byte" | "double" | "float" => {
+                Value::Literal(Literal::Number("0".into()))
+            }
+            "boolean" => Value::Literal(Literal::Bool(false)),
+            _ => Value::Null,
         }
     }
 
@@ -2892,6 +2923,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 if let Some(value) = o.fields.borrow().get(name) {
                     return value.clone();
                 }
+                if o.fields.borrow().contains_key(MADE)
+                    && let Some((field, owner)) = self.names.field(o.ty, name)
+                    && field.init.is_none()
+                    && field.getter.is_none()
+                {
+                    return Self::unset(field, owner.file);
+                }
                 let text = match o.text.as_str() {
                     "this" => name.to_string(),
                     text => format!("{text}.{name}"),
@@ -3164,12 +3202,20 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return L::construct_unknown(self, name, args, span);
         };
         let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
+        // Lombok writes constructors that nobody sees.
+        let is_seen = args.is_empty() || {
+            let mut constructors = ty.decl.constructors.iter();
+            constructors.any(|c| c.params.len() == args.len())
+        };
         let object = Object {
             ty,
             text: clip(format!("{name}({})", texts.join(", "))),
             nullable: false,
             fields: Rc::default(),
         };
+        if L::FIELDS && is_seen {
+            object.fields.borrow_mut().insert(MADE.into(), Value::Unit);
+        }
         for owner in self.names.lineage(ty) {
             for field in owner.decl.fields.iter().filter(|f| !f.is_static) {
                 if field.init.is_some() && field.getter.is_none() {
@@ -3283,7 +3329,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         part = Some(format!("the result of {text}"));
                     }
                 }
-                Value::Object(object) => L::leaves(self, &object),
+                Value::Object(object) => {
+                    object.fields.borrow_mut().remove(MADE);
+                    L::leaves(self, &object);
+                }
                 value if self.is_part(&value) => part = Some(format!("the result of {text}")),
                 _ => {}
             }

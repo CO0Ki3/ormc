@@ -802,7 +802,11 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return None;
         }
         let is_executor = |t: &str| t == "JpaSpecificationExecutor";
-        if !self.names.extends(repository.ty, &is_executor) {
+        // `delete(which: Specification<Order>)` can also be declared alone.
+        let declared = self.names.signature(repository.ty, name, args.len());
+        let first = declared.and_then(|f| f.params.first()?.ty.as_ref());
+        let is_declared = first.is_some_and(|ty| last(&ty.name) == "Specification");
+        if !is_declared && !self.names.extends(repository.ty, &is_executor) {
             return None;
         }
         let (entity, file) = repository_entity(&self.names, repository.ty)?;
@@ -811,7 +815,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         // `findAll(pageable)` and `delete(order)` take no specification.
         let text = self.text(&value).to_lowercase();
         let other = match &value {
-            Value::Symbol(_) => !text.contains("spec"),
+            Value::Symbol(_) => !is_declared && !text.contains("spec"),
             Value::Object(o) => self.names.method(o.ty, "toPredicate", 3).is_none(),
             _ => false,
         };

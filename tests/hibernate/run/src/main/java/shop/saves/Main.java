@@ -46,7 +46,7 @@ public class Main {
 
     private static final List<Class<?>> OTHERS = List.of(
         shop.saves.Maker.class, CartItem.class, CartOption.class, OrderLine.class,
-        ShelfItem.class, Plan.class, Guest.class, MonthlyBill.class, BoxPart.class, ChestPart.class, Address.class, ChairPart.class);
+        ShelfItem.class, Plan.class, Guest.class, MonthlyBill.class, BoxPart.class, RackSlot.class, LedgeSlot.class, ChestPart.class, Address.class, ChairPart.class);
 
     static shop.saves.Maker maker(EntityManager manager) {
         var maker = new shop.saves.Maker();
@@ -211,6 +211,27 @@ public class Main {
             b.parts.forEach(p -> p.name = "other");
             b.parts.add(new BoxPart());
         }),
+        new Kind<>(Rack.class, (m, full) -> {
+            var rack = new Rack();
+            if (full) for (int i = 0; i < 2; i++) rack.slots.add(slot());
+            return rack;
+        }, r -> {
+            r.name = "other";
+            removeOne(r.slots);
+            r.slots.forEach(s -> s.name = "other");
+            r.slots.add(slot());
+        }),
+        new Kind<>(Ledge.class, (m, full) -> {
+            var ledge = new Ledge();
+            ledge.id = "l" + ++last;
+            if (full) for (int i = 0; i < 2; i++) ledge.slots.add(slot(ledge));
+            return ledge;
+        }, l -> {
+            l.name = "other";
+            removeOne(l.slots);
+            l.slots.forEach(s -> s.name = "other");
+            l.slots.add(slot(l));
+        }),
         new Kind<>(Chest.class, (m, full) -> {
             var chest = new Chest();
             if (full) for (int i = 0; i < 2; i++) chest.parts.add(new ChestPart());
@@ -306,6 +327,20 @@ public class Main {
         option.item = item;
         item.options.add(option);
         return item;
+    }
+
+    private static RackSlot slot() {
+        var slot = new RackSlot();
+        slot.line = 1L;
+        slot.code = "s" + ++last;
+        return slot;
+    }
+
+    private static LedgeSlot slot(Ledge ledge) {
+        var slot = new LedgeSlot();
+        slot.code = "s" + ++last;
+        slot.ledgeId = ledge.id;
+        return slot;
     }
 
     private static OrderLine line(Order order) {
@@ -416,7 +451,9 @@ public class Main {
         List.of(Cup.class, Jar.class, Pot.class, Pan.class, Order.class);
     private static final List<String> NEW = List.of("new", "new empty");
     private static final List<String> STORED = List.of(
-        "same", "same empty", "changed", "changed empty", "loaded", "loaded changed", "gone");
+        "same", "same empty", "changed", "changed empty", "loaded", "loaded changed", "gone",
+        // Detached before anybody has read what it holds.
+        "unread");
     private static final List<String> REPLACED =
         List.of("replaced", "replaced empty", "loaded replaced", "loaded replaced empty");
     private static final List<String> IDS = List.of("there", "there empty", "loaded", "gone");
@@ -513,7 +550,7 @@ public class Main {
             try (var manager = factory.createEntityManager()) {
                 for (Object id : ids) {
                     T one = manager.find(kind.type, id);
-                    initialize(one);
+                    if (!state.equals("unread")) initialize(one);
                     objects.add(one);
                 }
             }

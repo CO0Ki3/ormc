@@ -48,8 +48,12 @@ pub struct Known {
     pub held: BTreeMap<String, Held>,
     /// It has a row already.
     pub is_stored: bool,
+    /// The code has made it, so what it holds is there.
+    pub is_made: bool,
     /// Collections that are other ones than those that were loaded.
     pub replaced: BTreeSet<String>,
+    /// Collections that are loaded later, and that nobody has read. A merge passes over them.
+    pub unread: BTreeSet<String>,
 }
 
 /// What is true for all of several objects.
@@ -159,6 +163,8 @@ struct Writer<'m> {
     span: Span,
     /// Whether new objects come from a merge, which cascades to others than a persist.
     is_merge: bool,
+    /// Whether the object is deleted after that, which loads its lists in any case.
+    is_delete: bool,
     now: Vec<Step>,
     inserts: Vec<Step>,
     updates: Vec<Step>,
@@ -188,6 +194,7 @@ pub fn steps(
         dialect,
         span,
         is_merge: matches!(what, What::Merge | What::MergeNew | What::MergeAndRemove),
+        is_delete: what == What::MergeAndRemove,
         now: vec![],
         inserts: vec![],
         updates: vec![],
@@ -319,6 +326,29 @@ impl<'m> Writer<'m> {
         }
     }
 
+    /// When a merge looks for what a collection holds. Of one that was never loaded, it does not
+    /// know that.
+    fn if_read(&self, inner: &Place, is_one: bool, known: &Known) -> String {
+        let when = inner.when(If::Some);
+        match is_one || known.is_made {
+            true => when,
+            false => format!("{when} if that was loaded"),
+        }
+    }
+
+    /// A merge looks for a new object if its id comes from the code, since there can be a row.
+    fn look_up(&mut self, name: &str, known: &Known, place: &Place) {
+        let name = known.entity.as_deref().unwrap_or(name).to_string();
+        let is_free = self
+            .model
+            .entities
+            .get(&name)
+            .is_some_and(Entity::has_free_id);
+        if self.is_merge && is_free && !known.is_stored {
+            self.find(&name, true, place.when(If::New));
+        }
+    }
+
     /// Goes to what a property holds, unless that would go round in a circle.
     fn into(&mut self, name: &str, property: &Property, work: impl FnOnce(&mut Self, &str)) {
         let Some(target) = crate::hibernate::jpql::target(&property.kind).cloned() else {
@@ -414,7 +444,8 @@ impl<'m> Writer<'m> {
         }
         let place = place.of(&property.name, !is_one);
         self.into(name, property, |me, target| {
-            me.persist(target, &held, &place, If::New)
+            me.look_up(target, &held, &place);
+            me.persist(target, &held, &place, If::New);
         });
     }
 
@@ -592,11 +623,15 @@ impl<'m> Writer<'m> {
             PropertyKind::Many { .. } => match lowering.many(&owner, property) {
                 Ok(Some(Many::Key { entity, column })) => {
                     let other = self.model.entities.get(&entity)?;
-                    let id = match &other.id()?.kind {
-                        PropertyKind::Column(id) => id.clone(),
-                        _ => return Some(Err(format!("the id of {}", other.name))),
-                    };
-                    Ok((table_name(other), column, id, true))
+                    let ids = self.ids(other);
+                    let ids = ids.into_iter().map(|(column, _)| match column {
+                        Sql::Word(column) => Ok(column),
+                        _ => Err(format!("the id of {}", other.name)),
+                    });
+                    match ids.collect() {
+                        Ok(ids) => Ok((table_name(other), column, ids, true)),
+                        Err(why) => Err(why),
+                    }
                 }
                 _ => Err(format!("the rows of {}", property.name)),
             },
@@ -607,12 +642,12 @@ impl<'m> Writer<'m> {
                         owner,
                         target,
                         ..
-                    })) => Ok((plain(&table), owner, target, false)),
+                    })) => Ok((plain(&table), owner, vec![target], false)),
                     Ok(Some(Many::Elements {
                         table,
                         owner,
                         column,
-                    })) => Ok((plain(&table), owner, column, false)),
+                    })) => Ok((plain(&table), owner, vec![column], false)),
                     _ => Err(format!("the rows of {}", property.name)),
                 }
             }
@@ -651,15 +686,22 @@ impl<'m> Writer<'m> {
             let hole = self.hole(why.clone());
             return self.filled.push(only_hole(all.when(If::Always), hole));
         }
+        let elements = |all: &mut Pairs| {
+            all.extend(element.iter().map(|column| pair(column, &property.name)));
+        };
+        let mut both = vec![pair(&owner, "id")];
+        elements(&mut both);
+        let mut by_element = vec![];
+        elements(&mut by_element);
         let add = match is_key {
             true => sql::Query::UpdateRow {
                 of: table.clone(),
                 set: vec![pair(&owner, "id")],
-                by: vec![pair(&element, &property.name)],
+                by: by_element,
             },
             false => sql::Query::Insert {
                 into: table.clone(),
-                values: vec![pair(&owner, "id"), pair(&element, &property.name)],
+                values: both.clone(),
             },
         };
         let is_bag = (holds == Some(&Holds::Bag) || is_other) && !is_key;
@@ -685,7 +727,7 @@ impl<'m> Writer<'m> {
             self.filled.push(Step { when, query: add });
             return;
         }
-        let by = vec![pair(&owner, "id"), pair(&element, &property.name)];
+        let by = both;
         let query = match is_key {
             true => sql::Query::UpdateRow {
                 of: table,
@@ -742,7 +784,7 @@ impl<'m> Writer<'m> {
         let Some(loading) = &property.loading else {
             return;
         };
-        if self.is_back(name, property) {
+        if self.is_back(name, property) || known.unread.contains(&property.name) {
             return;
         }
         let inner = place.of(&property.name, !loading.is_one);
@@ -751,9 +793,10 @@ impl<'m> Writer<'m> {
             if let Some(held) = &held {
                 let at_once = loading.fetch == Fetch::AtOnce;
                 if target == Target::Alone && !(at_once && loading.is_one) && !at_once {
-                    me.find(other, true, inner.when(If::Some));
+                    me.find(other, true, me.if_read(&inner, loading.is_one, known));
                 }
                 if property.write.persists || target != Target::Itself {
+                    me.look_up(other, held, &inner);
                     me.persist(other, held, &inner, If::New);
                 }
                 me.merge(
@@ -767,7 +810,7 @@ impl<'m> Writer<'m> {
                 );
             }
         });
-        if property.write.orphans {
+        if property.write.orphans && !self.is_delete {
             self.into(name, property, |me, other| {
                 let inner = Place {
                     gone_from: Some(inner.path.clone()),
@@ -790,10 +833,14 @@ impl<'m> Writer<'m> {
         let Some(loading) = &property.loading else {
             return;
         };
-        if self.is_back(name, property) || self.held(known, property).is_none() {
+        let is_unread = known.unread.contains(&property.name);
+        if is_unread || self.is_back(name, property) || self.held(known, property).is_none() {
             return;
         }
         let write = &property.write;
+        if self.is_delete && !loading.is_one && (write.removes || write.orphans) {
+            return;
+        }
         let is_there = write.merges && target == Target::Fetched || loading.fetch == Fetch::AtOnce;
         let inner = place.of(&property.name, !loading.is_one);
         if loading.is_one {
@@ -817,9 +864,8 @@ impl<'m> Writer<'m> {
             false => format!("if {} was loaded or set", inner.path),
         };
         if is_inverse && !write.merges && !write.orphans {
-            self.into(name, property, |me, other| {
-                me.find(other, false, inner.when(If::Some))
-            });
+            let each = self.if_read(&inner, false, known);
+            self.into(name, property, |me, other| me.find(other, false, each));
             if loading.holds != Holds::Set {
                 return;
             }
@@ -974,7 +1020,8 @@ impl<'m> Writer<'m> {
             return;
         }
         let inner = place.of(&property.name, !loading.is_one);
-        let is_there = target == Target::Fetched
+        let is_merged = target == Target::Fetched && (loading.is_one || !self.is_delete);
+        let is_there = is_merged
             || loading.fetch == Fetch::AtOnce
             || matches!(property.kind, PropertyKind::Inverse { .. }) && loading.is_one;
         if !is_there {
@@ -1012,7 +1059,7 @@ impl<'m> Writer<'m> {
 
 /// The table, the column of the owner and that of the element, and whether the element has
 /// the key itself.
-type Rows = Result<(TableName, String, String, bool), String>;
+type Rows = Result<(TableName, String, Vec<String>, bool), String>;
 
 fn only_hole(when: String, hole: Sql) -> Step {
     let select = Select {
