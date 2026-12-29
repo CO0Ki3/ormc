@@ -222,7 +222,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             }
             "Update" | "UpdateColumn" => {
                 let value = rest.first().map_or(Value::Null, |(_, v)| v.clone());
-                let map = self.go_map(vec![(Guard::ALWAYS, first, value)], None);
+                let map = self.go_map(vec![(Guard::ALWAYS, first, value)], None, None);
                 self.updates(chain, &map, name == "UpdateColumn", span);
                 done(chain)
             }

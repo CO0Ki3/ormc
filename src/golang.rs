@@ -63,6 +63,9 @@ pub enum Piece {
     Choice(Vec<(Guard, Vec<Piece>)>),
 }
 
+/// What a map has under each key, and when.
+type Entries<'p, P> = Vec<(Guard, Value<'p, P>, Value<'p, P>)>;
+
 pub enum Part<'p, P> {
     /// By its import path, with the folder that has its source.
     Package(String, Option<&'p str>),
@@ -123,6 +126,8 @@ pub struct Map<'p, P> {
     /// Why there may be more.
     pub open: Option<String>,
     pub name: String,
+    /// The type of its values, if anything says it.
+    pub of: Option<GoType<'p>>,
 }
 
 /// A structure that the code makes has this field, so nothing is unknown about it.
@@ -1050,7 +1055,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             Kind::Bool => Value::Literal(Literal::Bool(false)),
             Kind::Int | Kind::Uint | Kind::Float => Value::Literal(number("0")),
             Kind::Pointer(_) | Kind::List(..) => self.go_cell(ty, false),
-            Kind::Map(_) => self.go_map(vec![], None),
+            Kind::Map(of) => self.go_map(vec![], None, Some(of)),
             Kind::Struct(of) if depth < 4 => self.go_make(of, &vec![], depth),
             Kind::External(name) if name == "strings.Builder" || name == "bytes.Buffer" => {
                 let go = self.library.go_mut();
@@ -1084,12 +1089,14 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         &mut self,
         entries: Vec<(Guard, V<'p, L>, V<'p, L>)>,
         open: Option<String>,
+        of: Option<GoType<'p>>,
     ) -> V<'p, L> {
         let maps = self.library.maps();
         maps.push(Map {
             entries,
             open,
             name: String::new(),
+            of,
         });
         let id = maps.len() - 1;
         self.part(Part::Map(id))
@@ -1143,7 +1150,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         }
         match self.go_kind(&ty) {
             Kind::Struct(of) => self.go_make(of, args, 0),
-            Kind::Map(_) => {
+            Kind::Map(of) => {
                 let (mut entries, mut open) = (vec![], None);
                 for (name, value) in args {
                     // `Filter{Key: 1}` of a map with a name has a constant as its key.
@@ -1167,7 +1174,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                         None => open = Some("a map with other keys".to_string()),
                     }
                 }
-                self.go_map(entries, open)
+                self.go_map(entries, open, Some(of))
             }
             Kind::List(..) => {
                 let items = args.iter().map(|(_, v)| v.clone()).collect();
@@ -1991,9 +1998,28 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                         .filter(|(_, key, _)| same(key))
                         .map(|(guard, _, value)| (guard.clone(), value.clone()))
                         .collect();
-                    let rest = match (&map.open, matches!(index, Value::Literal(_))) {
-                        (None, true) => Value::Null,
-                        _ => symbol(format!("{}[{}]", map.name, self.text(index))),
+                    let text = format!("{}[{}]", map.name, self.text(index));
+                    let ty = map.entries.iter().find_map(|(.., v)| self.go_type(v));
+                    let ty = map.of.clone().or(ty);
+                    if let Some(all) = self.go_known_keys(id) {
+                        if matches!(index, Value::Literal(_)) && found.is_empty() {
+                            return Some(Value::Null);
+                        }
+                        // `allowed[by]` is one of a few.
+                        let nothing = match &ty {
+                            Some(ty) => self.go_zero(ty, 0),
+                            None => Value::Null,
+                        };
+                        let mut items = vec![];
+                        for (guard, key, value) in all.into_iter().rev() {
+                            items.push((guard.and(self.equal(index, &key)), value));
+                        }
+                        items.push((Guard::ALWAYS, nothing));
+                        return Some(self.settle(Value::Choice(items)));
+                    }
+                    let rest = match ty {
+                        Some(ty) => self.go_typed(&ty, &text),
+                        None => symbol(text),
                     };
                     let value = found
                         .into_iter()
@@ -2010,6 +2036,14 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             },
             _ => None,
         }
+    }
+
+    /// All that is in a map, if nothing else can be in it and its keys are known.
+    fn go_known_keys(&self, map: usize) -> Option<Entries<'p, L::Part>> {
+        let map = self.library.map(map);
+        let known = |(_, key, _): &(Guard, V<'p, L>, V<'p, L>)| matches!(key, Value::Literal(_));
+        let known = map.open.is_none() && map.entries.len() <= 8 && map.entries.iter().all(known);
+        known.then(|| map.entries.clone())
     }
 
     /// Values that are types.
@@ -2054,6 +2088,16 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             op,
             BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
         );
+        // `_, ok := allowed[by]`
+        if let (BinaryOp::In, Value::Part(part)) = (op, right)
+            && let Some(Part::Map(id)) = L::unwrap(part)
+            && let Some(all) = self.go_known_keys(*id)
+        {
+            let there = all.into_iter().fold(Guard::NEVER, |any, (guard, key, _)| {
+                any.or(guard.and(self.equal(left, &key)))
+            });
+            return Some(Value::Bool(there));
+        }
         let sign = match op {
             BinaryOp::Add => "+",
             BinaryOp::Sub => "-",
@@ -3067,7 +3111,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         match &value {
             Value::Null => match kind {
                 Kind::Pointer(_) | Kind::List(..) => self.go_cell(ty, false),
-                Kind::Map(_) => self.go_map(vec![], None),
+                Kind::Map(of) => self.go_map(vec![], None, Some(of)),
                 _ => value,
             },
             Value::List(id) => {
@@ -3383,6 +3427,16 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             }
             ("strings", "Join", _) => string(self),
             ("strings", "Repeat", _) => string(self),
+            // A list of the same type, with nobody knows which of the elements.
+            (
+                "slices",
+                "Clip" | "Clone" | "Compact" | "CompactFunc" | "Delete" | "DeleteFunc" | "Grow"
+                | "Insert" | "Replace",
+                [list, ..],
+            ) => {
+                let ty = self.go_type(list)?;
+                self.go_typed(&ty, &text)
+            }
             (
                 "strings",
                 "ToLower" | "ToUpper" | "TrimSpace",

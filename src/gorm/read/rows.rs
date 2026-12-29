@@ -222,7 +222,8 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 if let Some(ty) = self.go_type(&inner) {
                     return self.rows_of(&ty, out, all);
                 }
-                out.scalar = true;
+                out.scalar = matches!(inner, Value::Literal(_) | Value::Bool(_));
+                out.hole = (!out.scalar).then(|| format!("the type of {}", self.text(&inner)));
                 return out;
             }
             Value::Choice(items) => {

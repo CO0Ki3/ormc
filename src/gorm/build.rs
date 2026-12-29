@@ -885,7 +885,10 @@ impl State {
             }
         }
         if rows.list && rows.rows.is_empty() && !rows.many {
-            return out.nothing("there are no rows");
+            return match &rows.hole {
+                Some(why) => out.hole(why),
+                None => out.nothing("there are no rows"),
+            };
         }
         out.push("INSERT INTO ");
         self.write_table(out);
@@ -1086,6 +1089,18 @@ impl State {
 
     // ---- update and delete
 
+    /// `Model(&order)` finds the row by the key of the order.
+    fn model_keys(&mut self, schema: &Model, span: Span) {
+        let Some(model) = self.model.clone() else {
+            return;
+        };
+        let keys = match model.list {
+            true => State::all_keys(schema, &model, None).into_iter().collect(),
+            false => State::keys(schema, &model, false, ""),
+        };
+        self.conds.extend(keys.into_iter().map(|c| (c, span)));
+    }
+
     fn update(&mut self, values: &Values, plain: bool, out: &mut Writer) {
         let span = out.span;
         let rows = match values {
@@ -1099,6 +1114,7 @@ impl State {
                 out.hole(why);
                 if let Some(schema) = self.schema() {
                     self.soft_delete(&schema, span);
+                    self.model_keys(&schema, span);
                 }
                 return self.write_conds(out);
             }
@@ -1110,14 +1126,8 @@ impl State {
             self.soft_delete(schema, span);
         }
         let is_map = rows.rows.first().is_none_or(|(_, row)| row.map);
-        if let (Some(schema), Some(model)) = (&schema, self.model.clone())
-            && (is_map || !own)
-        {
-            let keys = match model.list {
-                true => State::all_keys(schema, &model, None).into_iter().collect(),
-                false => State::keys(schema, &model, false, ""),
-            };
-            self.conds.extend(keys.into_iter().map(|c| (c, span)));
+        if let Some(schema) = schema.as_ref().filter(|_| is_map || !own) {
+            self.model_keys(schema, span);
         }
         let (chosen, restricted) = self.select_and_omit(false, true);
         let mut set: Vec<(String, Arg)> = vec![];
@@ -1180,10 +1190,13 @@ impl State {
             out.hole("the type of what is updated");
         }
         if set.is_empty() {
-            return out.nothing("nothing changes");
+            return match &rows.hole {
+                Some(why) => out.hole(why),
+                None => out.nothing("nothing changes"),
+            };
         }
         if self.misses_condition() {
-            return out.nothing("an update of all rows is refused");
+            return self.refuse("an update", out);
         }
         out.push("UPDATE ");
         self.write_table(out);
@@ -1205,6 +1218,32 @@ impl State {
             self.write_limit(out);
         }
         self.write_returning(out);
+    }
+
+    /// GORM refuses to change all rows. That takes a key that is certainly zero, so this
+    /// says why it is not, if nobody knows.
+    fn refuse(&self, what: &str, out: &mut Writer) {
+        let rows = [&self.model, &self.dest].into_iter().flatten();
+        let unsure = rows.filter(|rows| !rows.scalar).find_map(|rows| {
+            let is_map = rows.rows.first().is_some_and(|(_, row)| row.map);
+            match &rows.hole {
+                Some(why) if !is_map => Some(why.clone()),
+                None if rows.model.is_none() && !is_map => {
+                    Some(format!("the type of {}", rows.name))
+                }
+                None if rows.many && rows.rows.is_empty() => {
+                    Some(format!("the rows of {}", rows.name))
+                }
+                _ => None,
+            }
+        });
+        match unsure {
+            Some(why) => {
+                out.sql.clear();
+                out.hole(&why);
+            }
+            None => out.nothing(&format!("{what} of all rows is refused")),
+        }
     }
 
     fn misses_condition(&self) -> bool {
@@ -1239,7 +1278,7 @@ impl State {
                 self.soft_delete(schema, span);
             }
             if self.misses_condition() {
-                return out.nothing("a delete of all rows is refused");
+                return self.refuse("a delete", out);
             }
             out.push("UPDATE ");
             self.write_table(out);
@@ -1253,7 +1292,7 @@ impl State {
             return self.write_changes(schema, out);
         }
         if self.misses_condition() {
-            return out.nothing("a delete of all rows is refused");
+            return self.refuse("a delete", out);
         }
         out.push("DELETE FROM ");
         self.write_table(out);

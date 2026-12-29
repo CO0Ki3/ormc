@@ -679,7 +679,7 @@ impl<'p> Library<'p> for Gorm<'p> {
                         Some((Guard::ALWAYS, text(name), value.clone()))
                     });
                     let fields = fields.collect();
-                    Some(me.go_map(fields, None))
+                    Some(me.go_map(fields, None, None))
                 }
                 _ => None,
             };
