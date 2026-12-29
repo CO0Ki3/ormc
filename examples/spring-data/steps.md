@@ -1,0 +1,221 @@
+# spring-data
+
+## The code
+
+`Order.java`
+
+```java
+package shop;
+
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "orders")
+class Order {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Customer customer;
+
+    @Enumerated(EnumType.STRING)
+    private OrderStatus status;
+
+    private LocalDateTime placedAt;
+}
+
+@Entity
+class Customer {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String email;
+}
+
+enum OrderStatus {
+    PLACED,
+    PAID
+}
+```
+
+`OrderRepository.java`
+
+```java
+package shop;
+
+import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+
+interface OrderRepository extends JpaRepository<Order, Long> {
+    List<Order> findByStatusAndCustomerEmailContaining(OrderStatus status, String email);
+
+    @Query("select o from Order o join fetch o.customer where o.placedAt is not null")
+    List<Order> placed();
+}
+```
+
+## 1. Program IR
+
+What the source says, in the same form for every language. The numbers are lines.
+
+```
+file examples/spring-data/Order.java
+  6: class Order
+    11: field id: Long
+    14: field customer: Customer
+    17: field status: OrderStatus
+    19: field placedAt: LocalDateTime
+  22: class Customer
+    26: field id: Long
+    28: field email: String
+  31: enum OrderStatus
+    32: constant PLACED
+    33: constant PAID
+file examples/spring-data/OrderRepository.java
+  9: interface OrderRepository : JpaRepository<Order, Long>
+    10: fn findByStatusAndCustomerEmailContaining(status, email)
+    13: fn placed()
+```
+
+## `OrderRepository.findByStatusAndCustomerEmailContaining`, line 10
+
+### 2. Query IR
+
+What the code did to the query, in order. A part that is only sometimes there keeps its condition.
+
+```
+select query
+  from (root): Order
+  left join (root).customer as (join 0): Customer
+  where all of
+    one of { isNull((root).status) if status == null; else (root).status = param(status) }
+    like((join 0).email, param(%email%), "\\")
+  select (root)
+```
+
+### 3. SQL tree of one case
+
+One answer for every condition, here `status == null`, leaves one tree. Entities have become tables.
+
+```
+Select(
+  Select {
+    columns: [
+      Column { table: "o1_0", name: "id" }
+      Column { table: "o1_0", name: "customer_id" }
+      Column { table: "o1_0", name: "placed_at" }
+      Column { table: "o1_0", name: "status" }
+    ]
+    from: [
+      From {
+        table: Table { name: TableName { name: "orders" }, alias: "o1_0" }
+        joins: [
+          Join {
+            kind: Left
+            table: Table { name: TableName { name: "customer" }, alias: "c1_0" }
+            on: Compare {
+              left: Column { table: "c1_0", name: "id" }
+              sign: "="
+              right: Column { table: "o1_0", name: "customer_id" }
+            }
+          }
+        ]
+      }
+    ]
+    filter: And(
+      [
+        IsNull { value: Column { table: "o1_0", name: "status" } }
+        Like {
+          value: Column { table: "c1_0", name: "email" }
+          pattern: Param("%email%")
+          escape: By(Text("\\"))
+        }
+      ]
+    )
+  }
+)
+```
+
+### 4. SQL
+
+MySQL:
+
+```sql
+-- if status != null
+select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status=? and c1_0.email like ? escape '\\';
+-- if status == null
+select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status is null and c1_0.email like ? escape '\\';
+```
+
+PostgreSQL:
+
+```sql
+-- if status != null
+select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status=? and c1_0.email like ? escape '\';
+-- if status == null
+select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status from orders o1_0 left join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.status is null and c1_0.email like ? escape '\';
+```
+
+## `OrderRepository.placed`, line 13
+
+### 2. Query IR
+
+What the code did to the query, in order. A part that is only sometimes there keeps its condition.
+
+```
+select query
+  from o: Order
+  inner join o.customer
+  fetch the last join
+  select o
+  where isNotNull(o.placedAt)
+```
+
+### 3. SQL tree of one case
+
+There are no conditions, so this is the only case. Entities have become tables.
+
+```
+Select(
+  Select {
+    columns: [
+      Column { table: "o1_0", name: "id" }
+      Column { table: "c1_0", name: "id" }
+      Column { table: "c1_0", name: "email" }
+      Column { table: "o1_0", name: "placed_at" }
+      Column { table: "o1_0", name: "status" }
+    ]
+    from: [
+      From {
+        table: Table { name: TableName { name: "orders" }, alias: "o1_0" }
+        joins: [
+          Join {
+            kind: Inner
+            table: Table { name: TableName { name: "customer" }, alias: "c1_0" }
+            on: Compare {
+              left: Column { table: "c1_0", name: "id" }
+              sign: "="
+              right: Column { table: "o1_0", name: "customer_id" }
+            }
+          }
+        ]
+      }
+    ]
+    filter: IsNull { value: Column { table: "o1_0", name: "placed_at" }, not: true }
+  }
+)
+```
+
+### 4. SQL
+
+MySQL and PostgreSQL:
+
+```sql
+select o1_0.id,c1_0.id,c1_0.email,o1_0.placed_at,o1_0.status from orders o1_0 join customer c1_0 on c1_0.id=o1_0.customer_id where o1_0.placed_at is not null;
+```

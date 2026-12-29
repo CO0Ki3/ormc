@@ -34,6 +34,16 @@ pub trait Statements {
         true
     }
 
+    /// The query as the library keeps it, as text for people.
+    fn ir(&self) -> String {
+        String::new()
+    }
+
+    /// The tree of the statement for these answers, as `{:#?}` prints it.
+    fn tree(&self, _yes: &BTreeSet<Atom>) -> String {
+        String::new()
+    }
+
     /// The statement if exactly these questions are answered with yes.
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement;
 }

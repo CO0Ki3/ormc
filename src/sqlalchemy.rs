@@ -113,6 +113,15 @@ impl Statements for Sql {
         self.query.atoms(out);
     }
 
+    fn ir(&self) -> String {
+        crate::steps::outline(&format!("{:#?}", self.query))
+    }
+
+    fn tree(&self, yes: &BTreeSet<Atom>) -> String {
+        let query = lower::lower(&self.query.choose(yes, self.span), &self.model);
+        format!("{query:#?}")
+    }
+
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
         let query = lower::lower(&self.query.choose(yes, self.span), &self.model);
         print(&query, dialect, self.span)

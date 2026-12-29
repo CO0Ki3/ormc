@@ -84,6 +84,15 @@ impl Statements for Hibernate {
         });
     }
 
+    fn ir(&self) -> String {
+        self.query.to_string()
+    }
+
+    fn tree(&self, yes: &BTreeSet<Atom>) -> String {
+        let query = super::lower::lower(&self.query.choose(yes), &self.model);
+        format!("{query:#?}")
+    }
+
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
         let query = super::lower::lower(&self.query.choose(yes), &self.model);
         super::print(&query, dialect)

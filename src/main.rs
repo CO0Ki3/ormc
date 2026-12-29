@@ -9,6 +9,7 @@ mod program;
 mod python;
 mod report;
 mod sqlalchemy;
+mod steps;
 
 use program::{FileId, Program};
 use report::Dialect;
@@ -17,11 +18,12 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: ormc [--database mysql|postgresql] PATH...
        ormc ir PATH...
+       ormc steps PATH...
 
 Prints the SQL that the queries in the given files and folders send: those of
 QueryDSL, Spring Data and JPA in Java and Kotlin, and those of SQLAlchemy in
 Python. The entities have to be among the files. `ormc ir` prints what ormc
-reads from them.";
+reads from them, and `ormc steps` every step from the code to the SQL.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,8 +52,9 @@ fn run(args: Vec<String>) -> Result<String, String> {
     let mut paths = vec![];
     let mut args = args.into_iter().peekable();
     let ir = args.next_if(|a| a == "ir").is_some();
+    let steps = args.next_if(|a| a == "steps").is_some();
     while let Some(arg) = args.next() {
-        if arg == "--database" && !ir {
+        if arg == "--database" && !ir && !steps {
             dialect = match args.next().as_deref() {
                 Some("mysql") => Dialect::MySql,
                 Some("postgresql") => Dialect::PostgreSql,
@@ -69,6 +72,9 @@ fn run(args: Vec<String>) -> Result<String, String> {
     let program = read(&paths).map_err(|e| format!("ormc: {e}"))?;
     if ir {
         return Ok(program.to_string());
+    }
+    if steps {
+        return Ok(steps::steps(&program));
     }
     Ok(report::report(&program, dialect))
 }

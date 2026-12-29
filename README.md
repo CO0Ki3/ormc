@@ -106,6 +106,9 @@ source ─ frontend ─▶ program IR ─ ORM interpreter ─▶ query IR ─ re
          (language)               (ORM)                         (database)
 ```
 
+[examples](examples) shows every step for a few small programs, and `ormc steps PATH`
+does it for your own code.
+
 A new language needs a frontend, a new ORM an implementation of `Library` in
 `src/eval.rs`, a new database a renderer. Two rules hold throughout:
 
