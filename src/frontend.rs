@@ -3,6 +3,7 @@
 mod go;
 mod java;
 mod kotlin;
+mod python;
 
 use crate::program::*;
 use tree_sitter::{Node, Parser};
@@ -15,6 +16,8 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
         (tree_sitter_kotlin_ng::LANGUAGE.into(), kotlin::file)
     } else if path.ends_with(".go") {
         (tree_sitter_go::LANGUAGE.into(), go::file)
+    } else if path.ends_with(".py") {
+        (tree_sitter_python::LANGUAGE.into(), python::file)
     } else {
         return None;
     };
