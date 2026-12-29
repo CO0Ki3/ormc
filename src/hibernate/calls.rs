@@ -6,10 +6,10 @@
 //! does not say becomes a condition.
 
 use super::lower::{self, Held, Known, What};
-use super::mapping::{Entity, Model};
+use super::mapping::{Entity, IdFrom, Model};
 use super::query::Query;
 use super::querydsl::{Args, Hibernate, Part, QueryDsl, V, statements};
-use super::spring::{Paging, repository_entity};
+use super::spring::{Paging, is_reported, repository_entity};
 use crate::eval::{Interpreter, Object, Sent, Statements, Value, choice, lower_first, symbol};
 use crate::guard::{Atom, Guard, Test};
 use crate::names::{Names, last};
@@ -268,6 +268,24 @@ pub fn uses_repository(file: &File, repositories: &HashSet<String>) -> bool {
     file.types.iter().any(|t| has(t, repositories))
 }
 
+/// Whether a function has a call that sends something, itself or in a private one that it
+/// calls.
+pub fn may_call(function: &Function, owner: Option<crate::names::Type>) -> bool {
+    let sends = |text: &str| {
+        let names = [
+            "save", "find", "get", "exists", "count", "delete", "persist", "merge", "remove",
+        ];
+        let words = ["epository.", "epo.", "ao.", "em.", "anager."];
+        let calls = words.iter().flat_map(|word| text.match_indices(word));
+        let mut rest = calls.map(|(at, word)| &text[at + word.len()..]);
+        rest.any(|rest| names.iter().any(|name| rest.starts_with(name)))
+    };
+    let text = function.to_string();
+    let functions = owner.iter().flat_map(|ty| &ty.decl.functions);
+    let mut inner = functions.filter(|f| f.is_private && text.contains(&format!("{}(", f.name)));
+    sends(&text) || inner.any(|f| sends(&f.to_string()))
+}
+
 /// Methods of an `Optional`, which no entity has.
 pub fn is_optional(name: &str) -> bool {
     [
@@ -353,6 +371,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             STORED
         };
         self.set_state(object, state);
+        // It gets an id and a version with that, which nobody knows.
+        let entity = self.entity_of_object(object);
+        let entity = entity.and_then(|key| self.library.model.entities.get(&key));
+        for property in entity.iter().flat_map(|e| &e.properties) {
+            if property.write.is_version || property.id && property.write.id_from != IdFrom::Code {
+                object.fields.borrow_mut().remove(&property.name);
+            }
+        }
     }
 
     /// `new Order(...)`
@@ -765,16 +791,24 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         if !self.library.repositories.contains(&repository.ty.decl.name) {
             return None;
         }
+        // `map(repository::findById)` gives as many arguments as a lambda could have.
+        let one: Args<'p> = args.iter().take(1).cloned().collect();
+        let args = if span == Span::NOWHERE { &one } else { args };
         let (class, file) = repository_entity(&self.names, repository.ty)?;
         let entity = self.library.model.find(file, &class)?.clone();
         let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
         let text = format!("{}.{name}({})", repository.text, texts.join(", "));
         // What is declared is reported where that is.
-        if let Some(callee) = self.names.method(repository.ty, name, args.len()) {
-            if callee.function.body.is_some() {
-                return None;
-            }
-            return Some(match returned(callee.function, &class)? {
+        if self.names.method(repository.ty, name, args.len()).is_some() {
+            return None;
+        }
+        let declared = self.names.signature(repository.ty, name, args.len());
+        let asks = declared.and_then(|function| {
+            let mut all = function.annotations.iter().map(|a| last(&a.name));
+            all.find(|name| matches!(*name, "EntityGraph" | "Lock" | "QueryHints"))
+        });
+        if let Some(function) = declared.filter(|f| is_reported(f)) {
+            return Some(match returned(function, &class)? {
                 Returned::One => self.found(&entity, text, true),
                 Returned::Optional => {
                     let found = self.found(&entity, text, false);
@@ -785,6 +819,16 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
         let first = args.first().map(|(_, v)| v.clone());
         let span = self.place(span);
+        if let Some(asks) = asks {
+            let why = format!("what @{asks} changes in {name}()");
+            let query = super::querydsl::hole(&self.library.model, &why, span);
+            self.send(Box::new(Own { query, note: None }), span);
+            let found = self.found(&entity, text, false);
+            return Some(match name.starts_with("find") {
+                true => Value::Part(Part::Optional(self.keep(found))),
+                false => Value::Unit,
+            });
+        }
         match (name, first, args.len()) {
             (
                 "findById" | "findByIdOrNull" | "getById" | "getOne" | "getReferenceById",

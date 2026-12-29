@@ -87,7 +87,7 @@ fn printed(sent: &[&Sent], is_new: bool, dialect: Dialect) -> Vec<(String, Strin
 }
 
 /// How many calls have a part that is not translated.
-const HOLED: usize = 68;
+const HOLED: usize = 70;
 
 /// What is not translated. ormc says so in the statement.
 const HOLES: [&str; 6] = [
@@ -124,8 +124,11 @@ fn compare(dialect: Dialect, hibernate: &str) {
     // What is printed has to be sent by one of the calls for an entity.
     let mut all: BTreeMap<String, [BTreeSet<(String, String)>; 2]> = BTreeMap::new();
     for (function, blocks) in blocks(hibernate) {
+        // These are reported where they are declared.
+        let upper = function.strip_suffix("UpperLamps");
+        let upper = upper.map(|n| n.replacen("Flows.", "UpperLampQueries.", 1));
         let name = function.strip_suffix("Lamps");
-        let name = name.map(|n| n.replacen("Flows.", "LampQueries.", 1));
+        let name = upper.or(name.map(|n| n.replacen("Flows.", "LampQueries.", 1)));
         let ours = by_function.remove(name.as_ref().map_or(&*function, |n| &**n));
         let ours = ours.unwrap_or_default();
         let is_open = [true, false].iter().any(|new| {
@@ -216,4 +219,148 @@ fn same_calls_as_hibernate_for_mysql() {
 fn same_calls_as_hibernate_for_postgresql() {
     let text = include_str!("../../../tests/hibernate/expected.saves.postgresql.sql");
     compare(Dialect::PostgreSql, text);
+}
+
+/// What is printed for the methods of a class, without what stands in front of it.
+fn lines(methods: &str) -> Vec<String> {
+    let model = "package shop; import jakarta.persistence.*;
+        @Entity @Builder class Cart {
+            @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; String name;
+            @OneToMany(mappedBy = \"cart\", cascade = CascadeType.ALL) List<Item> items = new ArrayList<>();
+            void add(Item item) { items.add(item); } }
+        @Entity class Item {
+            @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            @ManyToOne(fetch = FetchType.LAZY) Cart cart; }
+        interface Carts extends JpaRepository<Cart, Long> { Optional<Cart> findByName(String n); }";
+    let code = format!(
+        "package shop; import org.springframework.transaction.annotation.Transactional;
+         @Transactional class Shop {{ Carts carts; Unknown other; {methods} }}"
+    );
+    let mut program = crate::program::Program::default();
+    for (path, text) in [("Model.java", model), ("Shop.java", &code)] {
+        let id = crate::program::FileId(program.files.len() as u32);
+        let file = crate::frontend::parse(path, text, id).unwrap();
+        assert_eq!(file.errors, [], "{path}");
+        program.files.push(file);
+    }
+    let text = crate::report::report(&program, Dialect::MySql);
+    let mut out: Vec<String> = vec![];
+    let mut is_ours = false;
+    for line in text.lines() {
+        match line.strip_prefix("  ") {
+            None => is_ours = line.starts_with("Shop.java"),
+            Some(line) if is_ours => out.push(match line.split_once(" from ") {
+                Some((_, rest)) if line.starts_with("select") => format!("select from {rest}"),
+                _ => line.into(),
+            }),
+            _ => {}
+        }
+    }
+    out
+}
+
+const NEW_CART: &str = "insert into cart (name) values (?)";
+const ITEMS: &str = "then for each new one of cart.items";
+const NEW_ITEM: &str = "insert into item (cart_id) values (?)";
+const FIND: &str = "select from cart c1_0 where c1_0.id=?";
+const CHANGED: &str = "if something in cart changed";
+const UPDATE: &str = "update cart set name=? where id=?";
+
+#[test]
+fn a_new_object_holds_what_the_code_puts_into_it() {
+    for (code, holds) in [
+        ("carts.save(new Cart());", false),
+        (
+            "Cart cart = new Cart(); cart.add(new Item()); carts.save(cart);",
+            true,
+        ),
+        (
+            "Cart cart = new Cart(); cart.getItems().add(new Item()); carts.save(cart);",
+            true,
+        ),
+        // Nobody knows how many rounds there are, or what others do with it.
+        (
+            "Cart cart = new Cart(); for (String n : names) cart.add(new Item()); carts.save(cart);",
+            true,
+        ),
+        (
+            "Cart cart = new Cart(); other.all().forEach(x -> cart.add(new Item())); carts.save(cart);",
+            true,
+        ),
+        (
+            "Cart cart = new Cart(); other.fill(cart); carts.save(cart);",
+            true,
+        ),
+        // A builder takes no notice of the initial value.
+        (
+            "Cart cart = Cart.builder().name(\"a\").build(); carts.save(cart);",
+            false,
+        ),
+        (
+            "Cart cart = Cart.builder().items(found).build(); carts.save(cart);",
+            true,
+        ),
+    ] {
+        let method = format!("void m(List<String> names, List<Item> found) {{ {code} }}");
+        let mut want = vec![NEW_CART];
+        if holds {
+            want.extend([ITEMS, NEW_ITEM]);
+        }
+        assert_eq!(lines(&method), want, "{code}");
+    }
+}
+
+#[test]
+fn an_object_from_a_query_has_a_row() {
+    for code in [
+        "Cart cart = carts.findByName(n).orElseThrow(); carts.save(cart);",
+        "carts.findByName(n).ifPresent(cart -> carts.save(cart));",
+        "Optional<Cart> cart = carts.findByName(n); if (cart.isPresent()) carts.save(cart.get());",
+    ] {
+        let lines = lines(&format!("void m(String n) {{ {code} }}"));
+        let lines: Vec<_> = lines
+            .iter()
+            .filter(|l| !l.contains("isPresent()"))
+            .collect();
+        // The items that come are new, and those that are there may have changed.
+        let has = |part: &str| lines.iter().any(|l| l.ends_with(part));
+        assert!(has(CHANGED) && has(UPDATE), "{code} {lines:?}");
+        assert!(
+            lines.iter().all(|l| !l.contains("is new")),
+            "{code} {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn what_nobody_says_is_a_condition() {
+    let lines = lines("void m(Cart cart) { carts.save(cart); }");
+    assert_eq!(lines[0], "if cart is not new");
+    assert!(lines.contains(&"if cart is new".to_string()));
+    assert!(lines.contains(&NEW_CART.to_string()));
+}
+
+#[test]
+fn calls_are_found_wherever_they_are() {
+    for (code, found) in [
+        (
+            "Shop(Carts carts) { this.carts = carts; carts.save(new Cart()); }",
+            NEW_CART,
+        ),
+        (
+            "void m(List<Long> ids) { ids.stream().map(carts::findById).toList(); }",
+            FIND,
+        ),
+        (
+            "void m(Cart c) { drop(c); } void drop(Long id) {} private void drop(Cart c) { carts.save(new Cart()); }",
+            NEW_CART,
+        ),
+        ("void m(Long id) { carts.findById(id); }", FIND),
+    ] {
+        assert!(
+            lines(code).contains(&found.to_string()),
+            "{code} {:?}",
+            lines(code)
+        );
+    }
 }

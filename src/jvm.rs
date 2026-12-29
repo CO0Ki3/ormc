@@ -32,7 +32,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.apply(&object, args)
             }
             Value::Object(ref o) => {
-                if let Some(callee) = self.names.method(o.ty, name, args.len()) {
+                if let Some(callee) = self.method_for(o.ty, name, &args) {
                     return self.call(callee, Some(object), args);
                 }
                 // Lombok, records and data classes write no accessors.
@@ -289,6 +289,21 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
             _ => {
                 let all = Value::List(id);
+                // Whatever these do with it, there can be more in it than before.
+                let adds = [
+                    "add",
+                    "put",
+                    "push",
+                    "offer",
+                    "compute",
+                    "merge",
+                    "plusAssign",
+                    "set",
+                ];
+                if adds.iter().any(|start| name.starts_with(start)) {
+                    let one = unknown(format!("what {name}() adds"));
+                    self.lists[id].push((self.path.clone(), one));
+                }
                 if self.is_part(&all) {
                     return unknown(format!("{name}() of a list"));
                 }

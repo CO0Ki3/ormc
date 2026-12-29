@@ -13967,6 +13967,9 @@ select m1_0.id,m1_0.color,m1_0.is_sold,m1_0.maker_id,m1_0.name,m1_0.price from m
 -- Flows.deleteLowLamps [there, gone]
 with id_cte (id) as materialized (select dl1_0.id from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id where dl1_0.height=1),delete_cte_desk_lamp (id) as (delete from desk_lamp dl1_0 where dl1_0.id in (select id.id from id_cte id) returning id),delete_cte_lamp (id) as (delete from lamp dl1_1 where dl1_1.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
 -- fails with SQLGrammarException
+-- Flows.deleteNamedUpperLamps [there, gone]
+with id_cte (id) as materialized (select l1_0.id from lamp l1_0 left join desk_lamp l1_1 on l1_0.id=l1_1.id where l1_0.name='x'),delete_cte_desk_lamp (id) as (delete from desk_lamp l1_1 where l1_1.id in (select id.id from id_cte id) returning id),delete_cte_lamp (id) as (delete from lamp l1_0 where l1_0.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
+-- fails with SQLGrammarException
 -- Flows.emptyCart [there, gone]
 insert into cart (name) values (?)
 -- flush
@@ -14012,6 +14015,9 @@ insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 -- flush
 -- Flows.nameLamps [there, gone]
 with id_cte (id) as materialized (select dl1_0.id from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id),update_cte_lamp (id) as (update lamp dl1_1 set name='x' where dl1_1.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
+-- fails with SQLGrammarException
+-- Flows.nameUpperLamps [there, gone]
+with id_cte (id) as materialized (select l1_0.id from lamp l1_0 left join desk_lamp l1_1 on l1_0.id=l1_1.id),update_cte_lamp (id) as (update lamp l1_0 set name='x' where l1_0.id in (select id.id from id_cte id) returning id) select count(*) from id_cte id
 -- fails with SQLGrammarException
 -- Flows.neverStored [there, gone]
 -- flush

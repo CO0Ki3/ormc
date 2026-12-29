@@ -16,6 +16,12 @@ interface LampQueries extends JpaRepository<DeskLamp, Long> {
     @Modifying @Query("delete from DeskLamp l where l.height = 1") void deleteLow();
 }
 
+interface UpperLampQueries extends JpaRepository<Lamp, Long> {
+    @Modifying @Query("update Lamp l set l.name = 'x'") void name();
+
+    @Modifying @Query("delete from Lamp l where l.name = 'x'") void deleteNamed();
+}
+
 /** What the code says about the object, and what a call does for that. */
 @Transactional
 class Flows {
@@ -30,10 +36,12 @@ class Flows {
     private final BookRepository books;
     private final WriterRepository writers;
     private final LampQueries lamps;
+    private final UpperLampQueries upperLamps;
 
     Flows(EntityManager em, MugRepository mugs, CartRepository carts, OrderRepository orders,
         ForkRepository forks, SpoonRepository spoons, PersonRepository persons,
-        ParcelRepository parcels, BookRepository books, WriterRepository writers, LampQueries lamps) {
+        ParcelRepository parcels, BookRepository books, WriterRepository writers, LampQueries lamps,
+        UpperLampQueries upperLamps) {
         this.em = em;
         this.mugs = mugs;
         this.carts = carts;
@@ -45,6 +53,7 @@ class Flows {
         this.books = books;
         this.writers = writers;
         this.lamps = lamps;
+        this.upperLamps = upperLamps;
     }
 
     void newMug(long id) {
@@ -203,6 +212,14 @@ class Flows {
 
     void nameLamps(long id) {
         lamps.name();
+    }
+
+    void nameUpperLamps(long id) {
+        upperLamps.name();
+    }
+
+    void deleteNamedUpperLamps(long id) {
+        upperLamps.deleteNamed();
     }
 
     void deleteLowLamps(long id) {

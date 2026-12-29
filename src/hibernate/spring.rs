@@ -17,8 +17,13 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-const REPOSITORIES: [&str; 6] = [
+const REPOSITORIES: [&str; 10] = [
     "JpaRepository",
+    "JpaRepositoryImplementation",
+    // Of other libraries.
+    "QuerydslJpaRepository",
+    "ExtendedQuerydslJpaRepository",
+    "EntityGraphJpaRepository",
     "CrudRepository",
     "ListCrudRepository",
     "PagingAndSortingRepository",
@@ -164,6 +169,13 @@ impl Statements for ThenDeleted {
         });
         loads
     }
+}
+
+/// Whether a declared method is reported where it is declared. The others are those that
+/// every repository has, and mean the same as without a declaration.
+pub fn is_reported(function: &Function) -> bool {
+    let is_written = annotation(function, "Query").or(annotation(function, "NativeQuery"));
+    is_written.is_some() || !OWN.contains(&&*function.name) && Name::read(&function.name).is_some()
 }
 
 struct Repository<'a, 'p> {

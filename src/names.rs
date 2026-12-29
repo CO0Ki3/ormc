@@ -287,15 +287,32 @@ impl<'p> Names<'p> {
     }
 
     pub fn method(&self, ty: Type<'p>, name: &str, args: usize) -> Option<Callee<'p>> {
+        self.methods(ty, name, args).next()
+    }
+
+    /// A method of an interface that only has a signature.
+    pub fn signature(&self, ty: Type<'p>, name: &str, args: usize) -> Option<&'p Function> {
         let types = self.lineage(ty).into_iter();
-        let mut found = types.flat_map(|t| self.with_companion(t)).flat_map(|t| {
+        let mut all = types.flat_map(|t| &t.decl.functions);
+        all.find(|f| f.name == name && f.body.is_none() && f.params.len() == args)
+    }
+
+    /// All methods with source that a call with so many arguments can mean.
+    pub fn methods<'n>(
+        &'n self,
+        ty: Type<'p>,
+        name: &'n str,
+        args: usize,
+    ) -> impl Iterator<Item = Callee<'p>> + 'n {
+        let types = self.lineage(ty).into_iter();
+        let found = types.flat_map(|t| self.with_companion(t)).flat_map(|t| {
             t.decl.functions.iter().map(move |function| Callee {
                 function,
                 file: t.file,
                 owner: Some(t.id),
             })
         });
-        found.find(|c| c.function.name == name && c.function.body.is_some() && fits(c, args))
+        found.filter(move |c| c.function.name == name && c.function.body.is_some() && fits(c, args))
     }
 
     pub fn field(&self, ty: Type<'p>, name: &str) -> Option<(&'p Field, Type<'p>)> {

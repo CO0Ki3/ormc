@@ -94,6 +94,15 @@ pub trait Library<'p>: Sized {
     /// Whether functions in this file can make a query on their own.
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool;
 
+    /// Whether a function that cannot be followed to its end could have sent something.
+    fn may_send(
+        _me: &Interpreter<'p, Self>,
+        _callee: Callee<'p>,
+        _owner: Option<Type<'p>>,
+    ) -> bool {
+        true
+    }
+
     /// Forgets everything before the next function is followed.
     fn reset(&mut self);
 
@@ -285,6 +294,9 @@ pub trait Library<'p>: Sized {
 
     /// Whether a function that calls itself is followed again.
     const RECURSES: bool = true;
+
+    /// Whether what a constructor sends is reported.
+    const CONSTRUCTORS: bool = false;
 
     /// Whether code has to write `this` for its members, and a name alone means none.
     const EXPLICIT: bool = false;
@@ -835,6 +847,16 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
                 };
                 interpreter.entry(callee, owner);
             }
+            for ty in owner.iter().filter(|_| L::CONSTRUCTORS) {
+                for function in ty.decl.constructors.iter().filter(|c| c.body.is_some()) {
+                    let callee = Callee {
+                        function,
+                        file,
+                        owner: Some(ty.id),
+                    };
+                    interpreter.entry(callee, owner);
+                }
+            }
             if let Some(ty) = owner {
                 for callee in L::inherited(&interpreter, ty) {
                     interpreter.entry(callee, owner);
@@ -941,7 +963,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         allow(L::TANGLE);
         let value = self.run(callee, owner, this, vars);
         L::finish(self, Some(callee), value);
-        self.end(sent, conditions, function.span);
+        self.end(sent, conditions, function.span, Some((callee, owner)));
     }
 
     /// A variable outside of functions, whose value can have functions in it.
@@ -951,7 +973,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         allow(L::TANGLE);
         let value = self.field_value(field, file, None, &field.name);
         L::finish(self, None, value);
-        self.end(sent, conditions, field.span);
+        self.end(sent, conditions, field.span, None);
     }
 
     /// Forgets the function before.
@@ -969,7 +991,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     /// Says why, if a function was not followed to its end, and frees what nobody needs.
-    fn end(&mut self, sent: usize, conditions: usize, span: Span) {
+    fn end(
+        &mut self,
+        sent: usize,
+        conditions: usize,
+        span: Span,
+        of: Option<(Callee<'p>, Option<Type<'p>>)>,
+    ) {
         // Whatever is sent after such a `try` is only reached if it did not fail.
         for atom in &self.rethrown {
             for one in &mut self.sent[sent..] {
@@ -980,6 +1008,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
         }
         let tangled = exhausted();
+        let has_sent = self.sent.len() > sent;
         if tangled && !L::LEFTOVERS {
             self.sent.truncate(sent);
         }
@@ -988,7 +1017,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             let silent = self.sent.len() == sent;
             forget(silent.then_some(conditions));
         }
-        if self.steps > STEPS || tangled {
+        let gave_up = self.steps > STEPS || tangled;
+        let could = |me: &Self| of.is_none_or(|(callee, owner)| L::may_send(me, callee, owner));
+        if gave_up && (has_sent || could(self)) {
             let why = match tangled {
                 true => "too many conditions to follow",
                 false => "too much code to follow",
@@ -2892,7 +2923,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             };
             match self.settle(this.clone()) {
                 Value::Object(o) => {
-                    if let Some(callee) = self.names.method(o.ty, name, args.len()) {
+                    if let Some(callee) = self.method_for(o.ty, name, &args) {
                         let this = Some(Value::Object(o));
                         // An extension that is a member of the class around it.
                         if callee.function.receiver.is_none() {
@@ -2926,6 +2957,35 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return self.construct(name, args, scope.file, span);
         }
         L::call_function(self, name, args, scope.file, scope.ty, span)
+    }
+
+    /// The method that a call means. Some only differ in the types of their parameters.
+    pub fn method_for(
+        &self,
+        ty: Type<'p>,
+        name: &str,
+        args: &[(Option<String>, Value<'p, L::Part>)],
+    ) -> Option<Callee<'p>> {
+        let mut all = self.names.methods(ty, name, args.len());
+        let first = all.next()?;
+        let Some(second) = all.next() else {
+            return Some(first);
+        };
+        let fits = |callee: &Callee<'p>| {
+            let pairs = callee.function.params.iter().zip(args);
+            pairs.into_iter().all(|(param, (_, value))| {
+                let (Some(ty), Value::Object(object)) = (&param.ty, value) else {
+                    return true;
+                };
+                let name = last(&ty.name);
+                let mut lineage = self.names.lineage(object.ty).into_iter();
+                lineage.any(|t| t.decl.name == name)
+                    || matches!(name, "Object" | "Any")
+                    || name.len() == 1
+            })
+        };
+        let mut rest = [first, second].into_iter().chain(all);
+        Some(rest.find(fits).unwrap_or(first))
     }
 
     fn imported_function(&self, name: &str, args: usize, file: &'p File) -> Option<Callee<'p>> {

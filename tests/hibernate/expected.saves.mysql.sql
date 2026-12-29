@@ -14040,6 +14040,10 @@ delete to_delete_ from desk_lamp to_delete_ where to_delete_.id in (select tempt
 delete to_delete_ from lamp to_delete_ where to_delete_.id in (select temptable_.id from HT_lamp temptable_)
 drop temporary table HT_lamp
 -- flush
+-- Flows.deleteNamedUpperLamps [there, gone]
+delete to_delete_ from desk_lamp to_delete_ where to_delete_.id in (select l1_0.id from lamp l1_0 where l1_0.name='x')
+delete l1_0 from lamp l1_0 where l1_0.name='x'
+-- flush
 -- Flows.emptyCart [there, gone]
 insert into cart (name) values (?)
 -- flush
@@ -14088,6 +14092,12 @@ insert into mug (color,is_sold,maker_id,name,price) values (?,?,?,?,?)
 create temporary table if not exists HT_lamp(id bigint not null, primary key (id))
 insert into HT_lamp(id) select dl1_0.id from desk_lamp dl1_0 join lamp dl1_1 on dl1_0.id=dl1_1.id
 update lamp dl1_1 set name='x' where id in (select temptable_.id from HT_lamp temptable_)
+drop temporary table HT_lamp
+-- flush
+-- Flows.nameUpperLamps [there, gone]
+create temporary table if not exists HT_lamp(id bigint not null, primary key (id))
+insert into HT_lamp(id) select l1_0.id from lamp l1_0
+update lamp l1_0 set name='x' where id in (select temptable_.id from HT_lamp temptable_)
 drop temporary table HT_lamp
 -- flush
 -- Flows.neverStored [there, gone]

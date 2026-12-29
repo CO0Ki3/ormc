@@ -10,7 +10,7 @@ use crate::eval::{
 };
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
-use crate::names::{Names, Type, last, parent};
+use crate::names::{Callee, Names, Type, last, parent};
 use crate::program::{BinaryOp, File, FileId, Function, Literal, Program, Span, TypeRef, UnaryOp};
 use crate::report::{Dialect, Load, Statement};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -394,6 +394,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     type Part = Part;
 
     const CAREFUL: bool = true;
+    const CONSTRUCTORS: bool = true;
     const TANGLE: usize = 60_000;
 
     fn varies(me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
@@ -405,31 +406,11 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
-        if super::calls::uses_repository(file, &me.library.repositories) {
-            return true;
-        }
-        file.imports.iter().any(|i| {
-            let (of, name) = (last(parent(&i.path)), last(&i.path));
-            let q_type = me.q_type(file, of).or(me.q_type(file, name));
-            let others = [
-                "com.querydsl",
-                "jakarta.persistence.EntityManager",
-                "javax.persistence.EntityManager",
-                "jakarta.persistence.PersistenceContext",
-                "javax.persistence.PersistenceContext",
-                "jakarta.persistence.criteria",
-                "javax.persistence.criteria",
-                "org.hibernate.Session",
-                "org.springframework.data.jpa.domain",
-            ];
-            // `jakarta.persistence.*` has all of them that are in there.
-            let inside = |o: &str| {
-                let rest = o.strip_prefix(&*i.path);
-                i.wildcard && rest.is_some_and(|rest| rest.starts_with('.'))
-            };
-            let is_one = |o: &&str| i.path.starts_with(*o) || inside(o);
-            others.iter().any(is_one) || q_type.is_some()
-        })
+        super::calls::uses_repository(file, &me.library.repositories) || me.makes_queries(file)
+    }
+
+    fn may_send(me: &Interpreter<'p, Self>, callee: Callee<'p>, owner: Option<Type<'p>>) -> bool {
+        me.makes_queries(callee.file) || super::calls::may_call(callee.function, owner)
     }
 
     fn reset(&mut self) {
@@ -777,6 +758,32 @@ pub fn hole(model: &Rc<Model>, why: &str, span: Span) -> Box<dyn Statements> {
 }
 
 impl<'p> Interpreter<'p, QueryDsl<'p>> {
+    /// Whether a file has something that queries are made of.
+    fn makes_queries(&self, file: &File) -> bool {
+        file.imports.iter().any(|i| {
+            let (of, name) = (last(parent(&i.path)), last(&i.path));
+            let q_type = self.q_type(file, of).or(self.q_type(file, name));
+            let others = [
+                "com.querydsl",
+                "jakarta.persistence.EntityManager",
+                "javax.persistence.EntityManager",
+                "jakarta.persistence.PersistenceContext",
+                "javax.persistence.PersistenceContext",
+                "jakarta.persistence.criteria",
+                "javax.persistence.criteria",
+                "org.hibernate.Session",
+                "org.springframework.data.jpa.domain",
+            ];
+            // `jakarta.persistence.*` has all of them that are in there.
+            let inside = |o: &str| {
+                let rest = o.strip_prefix(&*i.path);
+                i.wildcard && rest.is_some_and(|rest| rest.starts_with('.'))
+            };
+            let is_one = |o: &&str| i.path.starts_with(*o) || inside(o);
+            others.iter().any(is_one) || q_type.is_some()
+        })
+    }
+
     /// Whether the library gives the value a method of this name.
     pub fn has_member(&self, object: &V<'p>, name: &str) -> bool {
         if jvm::SCOPE.contains(&name) {
