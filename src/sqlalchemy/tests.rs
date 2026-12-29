@@ -430,3 +430,20 @@ class Tag(Base):
     let hole = "/* unknown: how self is stored */";
     assert!(ours["Tag.save"].contains(hole), "{ours:?}");
 }
+
+#[test]
+fn a_row_that_a_try_finds_can_be_changed_after_it() {
+    let all = sent(
+        "    order, total = None, 0
+    try:
+        order = session.get(Order, a)
+        total = order.total
+    except Exception as e:
+        log(e)
+    if order:
+        order.status = 'paid'
+        session.commit()",
+    );
+    let update = "UPDATE orders SET status=? WHERE orders.id = ?".to_string();
+    assert!(all.contains(&update), "{all:?}");
+}

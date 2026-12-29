@@ -1392,18 +1392,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
             StmtKind::Try { body, handlers, .. } if handlers.iter().all(|h| only_throws(h)) => {
                 let inner = self.nested(scope, Kind::Plain);
-                let before = self.left(&inner);
+                let (left, before) = (self.left(&inner), self.before_try(body, scope));
                 let value = self.block_value(body, &inner);
-                self.before_throw(body, handlers, last.span, scope, before);
+                self.before_throw(&before, handlers, last.span, scope, left);
                 value
             }
             StmtKind::Try { body, handlers, .. } => {
                 let fails = Guard::from(throws(last.span));
+                let before = self.before_try(body, scope);
                 let normal = self.under(fails.clone().negate(), |me| {
                     let inner = me.nested(scope, Kind::Plain);
                     me.block_value(body, &inner)
                 });
-                self.stopped(body, last.span, scope, None);
+                self.stopped(&before, last.span, None);
                 let failed = self.under(fails.clone(), |me| {
                     let inner = me.nested(scope, Kind::Plain);
                     me.block_value(&handlers[0], &inner)
@@ -1424,7 +1425,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// although the code in it has returned, so they start from what had ended `before`.
     fn before_throw(
         &mut self,
-        body: &'p [Stmt],
+        values: &Before<'p, L::Part>,
         handlers: &'p [Vec<Stmt>],
         span: Span,
         scope: &Rc<Scope<'p, L::Part>>,
@@ -1439,7 +1440,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.rethrown.push(throws(span));
         for handler in handlers.iter().filter(|h| h.len() > 1) {
             let inner = self.nested(scope, Kind::Plain);
-            self.stopped(body, span, scope, Some(&inner));
+            self.stopped(values, span, Some(&inner));
             // What it assigns is gone with it.
             let mut names = BTreeSet::new();
             assigned(handler, &mut names);
@@ -1460,16 +1461,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.set_left(&around, after);
     }
 
-    /// A `try` can stop at any of its statements. So in the handler, and after it, nobody
-    /// knows which of its values a variable has that it gives one. They go into `inside`
-    /// if they only count there.
-    fn stopped(
-        &mut self,
-        body: &'p [Stmt],
-        span: Span,
-        scope: &Rc<Scope<'p, L::Part>>,
-        inside: Option<&Rc<Scope<'p, L::Part>>>,
-    ) {
+    /// What the variables have before a `try` that it gives another value and then goes on.
+    fn before_try(&self, body: &'p [Stmt], scope: &Rc<Scope<'p, L::Part>>) -> Before<'p, L::Part> {
         // If the last statement throws, it has given no value.
         let certain = match body.split_last() {
             Some((last, rest)) if matches!(last.kind, StmtKind::Assign { .. }) => rest,
@@ -1477,28 +1470,52 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         };
         let mut names = BTreeSet::new();
         assigned(certain, &mut names);
+        let mut out = vec![];
         for name in names {
             for s in scope.chain() {
-                let Some(now) = s.vars.borrow().get(name).cloned() else {
-                    continue;
-                };
-                let text = format!("{name} where line {} throws", span.line);
-                let any = match &now {
-                    now if self.is_part(now) => unknown(text),
-                    Value::Object(o) => self.object(o.ty, text, true),
-                    _ => symbol(text),
-                };
-                match inside {
-                    Some(inside) => inside.vars.borrow_mut().insert(name.into(), any),
-                    None => {
-                        // Only where the code gets here at all.
-                        let here = self.path.clone().and(Guard::from(throws(span)));
-                        let value = choice(here, any, now);
-                        s.vars.borrow_mut().insert(name.into(), value)
-                    }
-                };
-                break;
+                if let Some(old) = s.vars.borrow().get(name).cloned() {
+                    out.push((name, s.clone(), old));
+                    break;
+                }
             }
+        }
+        out
+    }
+
+    /// A `try` can stop at any of its statements. So in the handler, and after it, a variable
+    /// has the value from `before` or the new one. It goes into `inside` if it only counts
+    /// there.
+    fn stopped(
+        &mut self,
+        before: &Before<'p, L::Part>,
+        span: Span,
+        inside: Option<&Rc<Scope<'p, L::Part>>>,
+    ) {
+        let fails = Guard::from(throws(span));
+        for (name, scope, old) in before {
+            let Some(now) = scope.vars.borrow().get(*name).cloned() else {
+                continue;
+            };
+            // What it is if nothing fails.
+            let path = self.path.clone();
+            self.path = path.clone().and(fails.clone().negate());
+            let new = self.settle(now.clone());
+            self.path = path.clone();
+            let text = format!("{name} has its new value where line {} throws", span.line);
+            let given = Guard::atom(*name, Test::Holds(text));
+            match inside {
+                Some(inside) => {
+                    let any = choice(given, new, old.clone());
+                    inside.vars.borrow_mut().insert(name.to_string(), any)
+                }
+                None => {
+                    // One place for the new value, so that it stays one object. Where the
+                    // code does not get here, the old one is there.
+                    let is_new = path.and(fails.clone().negate().or(given));
+                    let value = choice(is_new, new, old.clone());
+                    scope.vars.borrow_mut().insert(name.to_string(), value)
+                }
+            };
         }
     }
 
@@ -1650,17 +1667,18 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 finally,
             } => {
                 let inner = self.nested(scope, Kind::Plain);
+                let values = self.before_try(body, scope);
                 let before = self.left(&inner);
                 if handlers.iter().all(|h| only_throws(h)) {
                     self.stmts(body, &inner);
-                    self.before_throw(body, handlers, stmt.span, scope, before.clone());
+                    self.before_throw(&values, handlers, stmt.span, scope, before.clone());
                 } else {
                     let fails = Guard::from(throws(stmt.span));
                     self.under(fails.clone().negate(), |me| {
                         me.stmts(body, &inner);
                         Value::Unit
                     });
-                    self.stopped(body, stmt.span, scope, None);
+                    self.stopped(&values, stmt.span, None);
                     self.under(fails, |me| {
                         for handler in handlers {
                             let inner = me.nested(scope, Kind::Plain);
@@ -3102,6 +3120,9 @@ fn assigned_by<'s>(e: &'s Expr, out: &mut BTreeSet<&'s str>) {
         _ => {}
     }
 }
+
+/// Variables with the scope that has them, and what they were worth.
+type Before<'p, P> = Vec<(&'p str, Rc<Scope<'p, P>>, Value<'p, P>)>;
 
 /// The question whether the `try` in this line fails.
 fn throws(span: Span) -> Atom {

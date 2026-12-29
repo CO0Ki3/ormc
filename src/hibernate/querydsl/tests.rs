@@ -360,7 +360,7 @@ fn a_try_can_stop_after_a_value_was_given() {
     ));
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
-        found[0].contains("job where line 2 throws != null"),
+        found[0].contains("job has its new value where line 2 throws"),
         "{found:?}"
     );
     // If the only statement throws, it has given no value.
