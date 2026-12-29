@@ -129,9 +129,12 @@ fn find(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     }
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
-        let hidden = entry.file_name().to_string_lossy().starts_with('.');
+        let name = entry.file_name();
+        let hidden = name.to_string_lossy().starts_with('.');
+        // Libraries that are installed next to the project.
+        let foreign = name == "site-packages" || name == "node_modules";
         // Links could lead around in circles.
-        if !hidden && !entry.file_type()?.is_symlink() {
+        if !hidden && !foreign && !entry.file_type()?.is_symlink() {
             find(&entry.path(), files)?;
         }
     }
