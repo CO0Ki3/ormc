@@ -1,7 +1,13 @@
 mod dump;
 mod frontend;
 #[allow(dead_code)]
+mod guard;
+#[allow(dead_code)]
+mod jpa;
+#[allow(dead_code)]
 mod program;
+#[allow(dead_code)]
+mod query;
 
 use program::{FileId, Program};
 use std::path::{Path, PathBuf};
