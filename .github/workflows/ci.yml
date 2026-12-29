@@ -52,3 +52,15 @@ jobs:
           cache-dependency-path: tests/sqlalchemy/requirements.txt
       - run: tests/sqlalchemy/record.sh
       - run: git diff --exit-code tests/sqlalchemy
+
+  drizzle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/drizzle/package-lock.json
+      - run: tests/drizzle/record.sh
+      - run: git diff --exit-code tests/drizzle
