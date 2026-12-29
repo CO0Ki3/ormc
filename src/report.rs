@@ -1,11 +1,11 @@
 //! Prints the statements of every query, with the conditions that lead to them.
 
 use crate::eval::{Sent, interpret};
-use crate::guard::{Atom, Guard, answers, describe};
+use crate::guard::{Atom, Guard, Test, answers, describe};
 use crate::jpa::Model;
 use crate::program::{Program, Span};
 use crate::sql::{Dialect, Statement, write};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 /// More conditions than this give too many statements to list.
@@ -19,48 +19,85 @@ pub struct Variant {
     pub statement: Statement,
 }
 
-/// The statements a query can turn into, and how many conditions it depends on.
-pub fn variants(sent: &Sent, model: &Model, dialect: Dialect) -> (Vec<Variant>, usize) {
-    let mut atoms = BTreeSet::new();
-    sent.query.atoms(&mut atoms);
-    let own = atoms.len();
-    sent.guard.atoms(&mut atoms);
+/// The statements that a place in the code can send, and how many conditions they depend
+/// on. A place that is reached in several ways has a query for each.
+pub fn variants(sent: &[&Sent], model: &Model, dialect: Dialect) -> (Vec<Variant>, usize) {
     let mut found: Vec<(Guard, Statement)> = vec![];
-    let mut add = |yes: BTreeSet<Atom>| {
-        if !sent.guard.holds(&yes) {
-            return;
-        }
-        let statement = write(&sent.query.choose(&yes), model, dialect);
-        let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
-            let guard = Guard::from(atom.clone());
-            all.and(if yes.contains(atom) {
-                guard
-            } else {
-                guard.negate()
-            })
-        });
-        match found.iter_mut().find(|(_, s)| s.sql == statement.sql) {
-            Some((guard, _)) => *guard = guard.clone().or(when),
-            None => found.push((when, statement)),
-        }
-    };
-    if atoms.len() <= TRY {
-        answers(&atoms).for_each(&mut add);
-    } else {
-        // Everything that can be missing is there, or nothing is.
-        add(BTreeSet::new());
-        add(atoms.clone());
-    }
-    let single = found.len() == 1 && sent.guard == Guard::ALWAYS;
-    let variants = found.into_iter().map(|(guard, statement)| Variant {
-        when: if single {
-            String::new()
+    let mut all = BTreeSet::new();
+    let mut listed = true;
+    for one in sent {
+        let mut atoms = BTreeSet::new();
+        one.query.atoms(&mut atoms);
+        one.guard.atoms(&mut atoms);
+        let mut add = |yes: BTreeSet<Atom>| {
+            if !one.guard.holds(&yes) {
+                return;
+            }
+            let statement = write(&one.query.choose(&yes), model, dialect);
+            let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
+                let guard = Guard::from(atom.clone());
+                all.and(if yes.contains(atom) {
+                    guard
+                } else {
+                    guard.negate()
+                })
+            });
+            match found.iter_mut().find(|(_, s)| s.sql == statement.sql) {
+                Some((guard, _)) => *guard = guard.clone().or(when),
+                None => found.push((when, statement)),
+            }
+        };
+        if atoms.len() <= TRY {
+            answers(&atoms).for_each(&mut add);
         } else {
-            simple(&guard, &atoms)
+            listed = false;
+            // As little as possible is asked for, or as much.
+            for much in [false, true] {
+                add(extreme(&one.guard, &atoms, much));
+            }
+        }
+        all.extend(atoms);
+    }
+    let always = |sent: &&Sent| sent.guard == Guard::ALWAYS;
+    let single = found.len() == 1 && sent.iter().any(always);
+    let variants = found.into_iter().map(|(guard, statement)| Variant {
+        when: match (single, listed) {
+            (true, _) => String::new(),
+            (_, true) => simple(&guard, &all),
+            (_, false) => guard.to_string(),
         },
         statement,
     });
-    (variants.collect(), own)
+    (variants.collect(), all.len())
+}
+
+/// Answers that do not contradict each other or the condition of the query. What is null
+/// is mostly not asked for, so `much` says no to that and yes to everything else.
+fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
+    let mut rest = guard.clone();
+    let mut yes = BTreeSet::new();
+    for atom in atoms {
+        let is = Guard::from(atom.clone());
+        let wanted = (atom.test == Test::Null) != much;
+        let with = |answer: bool| {
+            let is = if answer {
+                is.clone()
+            } else {
+                is.clone().negate()
+            };
+            rest.clone().and(is)
+        };
+        let answer = if with(wanted).possible() {
+            wanted
+        } else {
+            !wanted
+        };
+        rest = with(answer);
+        if answer {
+            yes.insert(atom.clone());
+        }
+    }
+    yes
 }
 
 /// As few conditions as tell the ways to a statement from all other ways.
@@ -104,18 +141,26 @@ pub fn report(program: &Program, dialect: Dialect) -> String {
     let model = Model::new(program);
     let sent = interpret(program, &model);
     let mut out = String::new();
-    let mut seen = HashSet::new();
     let (mut queries, mut partly) = (0, 0);
     let place = |span: Span| match program.files.get(span.file.0 as usize) {
         Some(file) => format!("{}:{}", file.path, span.line),
         None => "?".into(),
     };
+    // By place and function, in the order in which they were found.
+    let mut places: Vec<Vec<&Sent>> = vec![];
+    let mut known = HashMap::new();
     for one in &sent {
-        let (variants, conditions) = variants(one, &model, dialect);
-        let texts: Vec<_> = variants.iter().map(|v| v.statement.sql.clone()).collect();
-        if !seen.insert((one.span, one.function.clone(), texts)) {
-            continue;
+        let index = *known
+            .entry((one.span, &one.function))
+            .or_insert(places.len());
+        if index == places.len() {
+            places.push(vec![]);
         }
+        places[index].push(one);
+    }
+    for all in &places {
+        let one = all[0];
+        let (variants, conditions) = variants(all, &model, dialect);
         queries += 1;
         let holes: Vec<_> = variants.iter().flat_map(|v| &v.statement.holes).collect();
         partly += !holes.is_empty() as usize;
@@ -246,7 +291,7 @@ mod tests {
         let model = Model::new(&program);
         let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for sent in interpret(&program, &model) {
-            for variant in variants(&sent, &model, dialect).0 {
+            for variant in variants(&[&sent], &model, dialect).0 {
                 let sql = plain(&variant.statement.sql);
                 ours.entry(sent.function.clone()).or_default().insert(sql);
             }

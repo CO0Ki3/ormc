@@ -48,8 +48,8 @@ with `cargo build --release`.
 - In 522 public repositories it finds about 12,000 queries and understands 81% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.
-- Understood does not have to mean right. Of 40 such queries drawn at random and
-  compared with their source, 3 were wrong. Those are fixed, others will be there.
+- Understood does not have to mean right. Of 80 such queries drawn at random and
+  compared with their source, 5 were wrong. Those are fixed, others will be there.
   Please open an issue for a statement that differs from what your application sends.
 
 It assumes the naming strategy of Spring Boot. Queries of Spring Data by method name

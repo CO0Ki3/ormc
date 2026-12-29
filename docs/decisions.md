@@ -107,3 +107,8 @@ methods that the script with regular expressions had found, ormc reports a query
 99%.
 
 Join tables and inheritance brought it to 9,711 of 11,954 (81%).
+
+A second check took 40 queries from repositories that the first one had not seen, half
+of them with conditions. 38 were right. The two others had the right parts in the wrong
+cases: a condition was lost when one place is reached twice, and with many conditions a
+combination was shown that no input can cause.

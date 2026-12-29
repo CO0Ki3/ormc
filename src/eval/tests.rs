@@ -19,8 +19,15 @@ fn statements(files: &[(&str, &str)]) -> Vec<String> {
     }
     let model = Model::new(&program);
     let mut out = vec![];
-    for sent in super::interpret(&program, &model) {
-        for variant in variants(&sent, &model, Dialect::MySql).0 {
+    let sent = super::interpret(&program, &model);
+    let mut places: Vec<_> = sent.iter().map(|s| (s.span, &s.function)).collect();
+    places.dedup();
+    for place in places {
+        let here: Vec<_> = sent
+            .iter()
+            .filter(|s| (s.span, &s.function) == place)
+            .collect();
+        for variant in variants(&here, &model, Dialect::MySql).0 {
             let sql = variant.statement.sql;
             let sql = sql.replace(
                 "select i1_0.id,i1_0.name,i1_0.price,i1_0.shop_id from item i1_0",
@@ -190,4 +197,35 @@ fn private_functions_are_reported_with_their_callers() {
 fn a_query_that_starts_somewhere_unknown_does_not_vanish() {
     let found = java("void f(JPAQuery<Item> q) { q.where(item.id.eq(1L)).fetch(); }");
     assert_eq!(found, ["select  /* unknown: q comes from the caller */"]);
+}
+
+#[test]
+fn a_place_reached_twice_has_both_conditions() {
+    let found = java(
+        "void f(boolean x, boolean y) { if (x) { send(1L); } if (y) { send(2L); } }
+         private void send(Long id) { query.selectFrom(item).where(item.id.eq(id)).fetch(); }",
+    );
+    assert_eq!(found, ["x || y: ITEM where i1_0.id=?"]);
+}
+
+#[test]
+fn many_conditions_do_not_contradict_each_other() {
+    let mut tests = String::new();
+    for kind in ["A", "B", "C", "D"] {
+        tests += &format!("if (kind == Kind.{kind}) {{ b.and(item.name.eq(\"{kind}\")); }}");
+    }
+    for i in 0..6 {
+        tests += &format!("if (p{i} != null) {{ b.and(item.price.ne(p{i})); }}");
+    }
+    let params: Vec<_> = (0..6).map(|i| format!("Integer p{i}")).collect();
+    let found = java(&format!(
+        "void f(Kind kind, {}) {{ BooleanBuilder b = new BooleanBuilder(); {tests}
+             query.selectFrom(item).where(b).fetch(); }}",
+        params.join(", ")
+    ));
+    let count = |sql: &str, what: &str| sql.matches(what).count();
+    assert_eq!(found.len(), 2);
+    assert!(found[0].ends_with(": ITEM"), "{}", found[0]);
+    assert_eq!(count(&found[1], "i1_0.name=?"), 1, "{}", found[1]);
+    assert_eq!(count(&found[1], "i1_0.price<>?"), 6, "{}", found[1]);
 }
