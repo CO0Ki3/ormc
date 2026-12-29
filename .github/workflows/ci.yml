@@ -39,3 +39,16 @@ jobs:
           cache-dependency-path: tests/gorm/go.sum
       - run: tests/gorm/record.sh
       - run: git diff --exit-code tests/gorm
+
+  # The same for SQLAlchemy, which gets along without a database.
+  sqlalchemy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: tests/sqlalchemy/requirements.txt
+      - run: tests/sqlalchemy/record.sh
+      - run: git diff --exit-code tests/sqlalchemy

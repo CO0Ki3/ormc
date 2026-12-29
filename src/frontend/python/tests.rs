@@ -532,3 +532,21 @@ fn syntax_errors_are_reported() {
     let file = parse("a.py", "def f():\n    x = (1 +\n", FileId(0)).unwrap();
     assert!(!file.errors.is_empty());
 }
+
+/// Everything in the example that a real SQLAlchemy runs.
+#[test]
+fn the_example_is_read_in_full() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sqlalchemy/shop");
+    let mut count = 0;
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "py") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let file = whole(&text);
+        count += file.functions.len();
+        assert!(!file.to_string().contains("<unknown"), "{}", path.display());
+    }
+    assert!(count > 100, "{count}");
+}
