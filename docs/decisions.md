@@ -127,3 +127,9 @@ Spring Data doubled what there is to understand: the same repositories have abou
 methods whose name is a query and 3,200 with JPQL. With them it is 20,557 of 24,277
 queries (85%). What is left is mostly an order that a request asks for, which nobody
 can know from the source.
+
+A third check took 40 queries of Spring Data. 35 were right. None of the five others had
+to do with names or JPQL: three used another entity of the same name in the same
+repository, one had the name of a column in a constant, and one delete left out the
+statements for the join tables. Entities are now found by package and import like the
+language does it, which changed 1,600 statements in the 522 repositories.

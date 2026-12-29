@@ -52,6 +52,8 @@ select o1_0.id from orders o1_0 join order_line l1_0 on o1_0.id=l1_0.order_id wh
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where (select count(*) from order_line l1_0 where o1_0.id=l1_0.order_id)>?
 -- Shapes.comparisons
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id<>? and o1_0.id>? and o1_0.id>=? and o1_0.id<? and o1_0.id<=?
+-- Shapes.constantNames
+select al1_0.id,al1_0.created_at,al1_0.logged_order,al1_0.log_text from archive.audit_log al1_0 where al1_0.logged_order=?
 -- Shapes.containsElement
 select o1_0.id from orders o1_0,order_line ol1_0 where ol1_0.id in (select l1_0.id from order_line l1_0 where o1_0.id=l1_0.order_id)
 -- Shapes.count
@@ -80,6 +82,23 @@ select c1_0.full_name from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.or
 delete ol1_0 from order_line ol1_0 where ol1_0.order_id in (?,?)
 -- Shapes.deleteAll
 delete ol1_0 from order_line ol1_0
+-- Shapes.deleteAllWithCollections
+delete o1_0 from orders o1_0
+delete to_delete_ from order_codes to_delete_
+delete to_delete_ from order_notes to_delete_
+delete to_delete_ from order_watchers to_delete_
+delete to_delete_ from orders_parcel to_delete_
+delete to_delete_ from orders_tag to_delete_
+-- Shapes.deleteInverseLink
+delete t1_0 from tag t1_0 where t1_0.id=?
+delete to_delete_ from orders_tag to_delete_ where to_delete_.tags_id in (select t1_0.id from tag t1_0 where t1_0.id=?)
+-- Shapes.deleteWithCollections
+delete o1_0 from orders o1_0 where o1_0.status=?
+delete to_delete_ from order_codes to_delete_ where to_delete_.coded_id in (select o1_0.id from orders o1_0 where o1_0.status=?)
+delete to_delete_ from order_notes to_delete_ where to_delete_.order_id in (select o1_0.id from orders o1_0 where o1_0.status=?)
+delete to_delete_ from order_watchers to_delete_ where to_delete_.watched_id in (select o1_0.id from orders o1_0 where o1_0.status=?)
+delete to_delete_ from orders_parcel to_delete_ where to_delete_.order_id in (select o1_0.id from orders o1_0 where o1_0.status=?)
+delete to_delete_ from orders_tag to_delete_ where to_delete_.orders_id in (select o1_0.id from orders o1_0 where o1_0.status=?)
 -- Shapes.deleteWithJoin
 delete ol1_0 from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id where o1_0.status=?
 -- Shapes.distinct
@@ -304,6 +323,12 @@ update review r1_0 set stars=? where r1_0.id=? and (r1_0.deleted_at is null and 
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 right join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.sameTableTwice
 select o1_0.id from orders o1_0,orders o2_0 where o1_0.id=o2_0.id
+-- Shapes.schemaDelete
+delete al1_0 from archive.audit_log al1_0 where al1_0.id=?
+-- Shapes.schemaJoin
+select o1_0.id from orders o1_0 join archive.audit_log al1_0 on al1_0.logged_order=o1_0.id
+-- Shapes.schemaUpdate
+update archive.audit_log al1_0 set log_text=?
 -- Shapes.selectAssociation
 select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.selectConstants
@@ -682,6 +707,13 @@ select count(o1_0.id) from orders o1_0
 select o1_0.id,o1_0.created_at,c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id limit ?,?
 -- OrderRepository.jpqlDelete
 delete ol1_0 from order_line ol1_0 where ol1_0.order_id=?
+-- OrderRepository.jpqlDeleteWithCollections
+delete o1_0 from orders o1_0 where o1_0.id in (?,?)
+delete to_delete_ from order_codes to_delete_ where to_delete_.coded_id in (select o1_0.id from orders o1_0 where o1_0.id in (?,?))
+delete to_delete_ from order_notes to_delete_ where to_delete_.order_id in (select o1_0.id from orders o1_0 where o1_0.id in (?,?))
+delete to_delete_ from order_watchers to_delete_ where to_delete_.watched_id in (select o1_0.id from orders o1_0 where o1_0.id in (?,?))
+delete to_delete_ from orders_parcel to_delete_ where to_delete_.order_id in (select o1_0.id from orders o1_0 where o1_0.id in (?,?))
+delete to_delete_ from orders_tag to_delete_ where to_delete_.orders_id in (select o1_0.id from orders o1_0 where o1_0.id in (?,?))
 -- OrderRepository.jpqlEntityJoin
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.referred_by_id where c1_0.full_name='a'
 -- OrderRepository.jpqlEnums

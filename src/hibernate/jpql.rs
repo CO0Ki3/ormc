@@ -3,13 +3,14 @@
 use super::mapping::{Model, Property, PropertyKind};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use crate::guard::Guard;
-use crate::program::{Literal, Span};
+use crate::program::{File, Literal, Span};
 
 /// `Err` has the reason if there is something without a counterpart.
-pub fn parse(text: &str, model: &Model, span: Span) -> Result<Query, String> {
+pub fn parse(text: &str, model: &Model, file: &File, span: Span) -> Result<Query, String> {
     let tokens = tokens(text)?;
     let mut parser = Parser {
         model,
+        file,
         tokens,
         at: 0,
         span,
@@ -112,6 +113,8 @@ pub fn target(kind: &PropertyKind) -> Option<&String> {
 
 struct Parser<'m> {
     model: &'m Model,
+    /// Where the query is.
+    file: &'m File,
     tokens: Vec<Token>,
     at: usize,
     span: Span,
@@ -259,14 +262,9 @@ impl Parser<'_> {
         while self.sign(".") {
             entity = self.name()?;
         }
-        let known = self.model.entities.iter();
-        let known = known
-            .into_iter()
-            .find(|(key, e)| e.name == entity || **key == entity);
-        let Some((key, _)) = known else {
+        let Some(key) = self.model.find_named(self.file, &entity).cloned() else {
             return Err(format!("the entity {entity}"));
         };
-        let key = key.clone();
         const NEXT: [&str; 14] = [
             "where", "set", "join", "left", "right", "inner", "cross", "full", "order", "group",
             "on", "having", "limit", "fetch",

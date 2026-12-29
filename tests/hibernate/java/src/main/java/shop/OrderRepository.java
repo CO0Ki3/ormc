@@ -190,6 +190,10 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("delete from OrderLine l where l.order = :order")
     int jpqlDelete(@Param("order") Order order);
 
+    @Modifying
+    @Query("delete from Order o where o in :orders")
+    int jpqlDeleteWithCollections(@Param("orders") List<Order> orders);
+
     @Query("select o from Order o where exists (select 1 from OrderLine l where l.sku = o.customer.name)")
     List<Order> jpqlOuterPath();
 

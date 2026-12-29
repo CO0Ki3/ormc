@@ -22,6 +22,7 @@ import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import shop.BankPayment;
 import shop.CardPayment;
 import shop.ColdParcel;
+import shop.AuditLog;
 import shop.Customer;
 import shop.CustomerRepository;
 import shop.GiftParcel;
@@ -50,6 +51,7 @@ public class Main {
         LogManager.getLogManager().reset();
         String database = args[0];
         Configuration configuration = new Configuration()
+            .addAnnotatedClass(AuditLog.class)
             .addAnnotatedClass(Customer.class)
             .addAnnotatedClass(Order.class)
             .addAnnotatedClass(OrderLine.class)
@@ -138,6 +140,7 @@ public class Main {
         if (name.contains("<") && name.contains("OrderStatus")) return List.of(List.of(OrderStatus.PAID, OrderStatus.PLACED));
         if (name.endsWith("List<java.lang.Long>")) return List.of(List.of(1L, 2L));
         if (name.endsWith("List<java.lang.String>")) return List.of(List.of("a", "b"));
+        if (name.endsWith("List<shop.Order>")) return List.of(List.of(ORDER, ORDER));
         if (name.endsWith("List<shop.Customer>")) return List.of(List.of(CUSTOMER, CUSTOMER));
         if (type == Customer.class) return Arrays.asList(null, CUSTOMER);
         if (type == OrderSummary.class) return List.of(new OrderSummary(1L, OrderStatus.PAID));

@@ -28,6 +28,8 @@ pub enum Part {
     Expr(Expr),
     /// Makes queries, as `JPAQueryFactory`.
     Factory,
+    /// A generated type, for the entity of this key.
+    Generated(String),
     /// By their numbers in the library.
     Query(usize),
     Builder(usize),
@@ -59,6 +61,70 @@ impl Statements for Hibernate {
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
         super::sql::write(&self.query.choose(yes), &self.model, dialect)
     }
+}
+
+/// Empties a table that belongs to an entity before its rows are deleted.
+struct Cleanup {
+    of: Hibernate,
+    id: Expr,
+    table: String,
+    key: String,
+}
+
+impl Statements for Cleanup {
+    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+        self.of.atoms(out);
+    }
+
+    fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
+        let mut rows = self.of.query.choose(yes);
+        rows.verb = Verb::Select;
+        rows.clauses.push(Clause {
+            guard: Guard::ALWAYS,
+            kind: ClauseKind::Select(vec![self.id.clone()]),
+            span: Span::NOWHERE,
+        });
+        let mut statement = super::sql::write(&rows, &self.of.model, dialect);
+        let alias = "to_delete_";
+        let of = match dialect {
+            Dialect::MySql => format!("{alias} "),
+            Dialect::PostgreSql => String::new(),
+        };
+        let start = format!("delete {of}from {} {alias}", self.table);
+        statement.sql = match statement.sql.contains(" where ") {
+            true => format!("{start} where {alias}.{} in ({})", self.key, statement.sql),
+            false => start,
+        };
+        statement
+    }
+}
+
+/// Everything that is sent for a query. A delete takes the rows of join tables with it.
+pub fn statements(model: &Rc<Model>, query: Query) -> Vec<Box<dyn Statements>> {
+    let root = query.clauses.iter().find_map(|c| match &c.kind {
+        ClauseKind::From(e @ Expr::Var(var)) => Some((e, model.entities.get(&var.entity)?)),
+        _ => None,
+    });
+    let mut out: Vec<Box<dyn Statements>> = vec![];
+    if query.verb == Verb::Delete
+        && let Some((root, entity)) = root
+        && let Some(id) = entity.id()
+    {
+        for (table, key) in super::sql::links(model, entity) {
+            out.push(Box::new(Cleanup {
+                of: Hibernate {
+                    model: model.clone(),
+                    query: query.clone(),
+                },
+                id: Expr::Path(Box::new(root.clone()), id.name.clone()),
+                table,
+                key,
+            }));
+        }
+    }
+    let model = model.clone();
+    out.push(Box::new(Hibernate { model, query }));
+    out
 }
 
 fn expr<'p>(e: Expr) -> V<'p> {
@@ -281,13 +347,14 @@ impl<'p> Library<'p> for QueryDsl {
             Part::Expr(Expr::Param(text)) => text.clone(),
             Part::Expr(_) => "an expression".into(),
             Part::Factory => "the query factory".into(),
+            Part::Generated(entity) => format!("the type of {entity}"),
             Part::Query(_) => "a query".into(),
             Part::Builder(_) => "a builder".into(),
         }
     }
 
     fn is_part(part: &Part) -> bool {
-        !matches!(part, Part::Factory)
+        !matches!(part, Part::Factory | Part::Generated(_))
     }
 
     /// `path + 1` in Kotlin.
@@ -324,7 +391,10 @@ impl<'p> Library<'p> for QueryDsl {
         }
     }
 
-    fn name(_me: &mut Interpreter<'p, Self>, name: &str, _file: &'p File) -> Option<V<'p>> {
+    fn name(me: &mut Interpreter<'p, Self>, name: &str, file: &'p File) -> Option<V<'p>> {
+        if let Some(entity) = me.q_type(file, name) {
+            return Some(Value::Part(Part::Generated(entity)));
+        }
         // A superclass without source has it.
         let factory = name.to_lowercase().ends_with("queryfactory");
         factory.then_some(Value::Part(Part::Factory))
@@ -338,8 +408,11 @@ impl<'p> Library<'p> for QueryDsl {
         direct: bool,
     ) -> Option<V<'p>> {
         let entity = me.q_type(file, of)?;
-        let default = lower_first(&entity);
-        let known = direct || member == default || member == format!("{default}1");
+        // `QOuter_Inner` has the variable `inner`, but a class can have such a name too.
+        let class = of.strip_prefix('Q').unwrap_or(of);
+        let inner = class.rsplit('_').next().unwrap_or(class);
+        let default = |n: &str| member == n || member == format!("{n}1");
+        let known = direct || [class, inner].into_iter().any(|n| default(&lower_first(n)));
         let name = member.into();
         known.then(|| expr(Expr::Var(Var { entity, name })))
     }
@@ -356,6 +429,11 @@ impl<'p> Library<'p> for QueryDsl {
     fn member(me: &mut Interpreter<'p, Self>, part: &Part, name: &str) -> V<'p> {
         let same = || Value::Part(part.clone());
         match part {
+            // `QOrder.order`
+            Part::Generated(entity) => expr(Expr::Var(Var {
+                entity: entity.clone(),
+                name: name.into(),
+            })),
             Part::Expr(Expr::Hole(_)) => same(),
             Part::Expr(_) if name == "_super" => same(),
             // Kotlin reads `isNull()` like a property.
@@ -371,8 +449,8 @@ impl<'p> Library<'p> for QueryDsl {
     }
 
     fn static_member(me: &mut Interpreter<'p, Self>, ty: &str, name: &str) -> Option<V<'p>> {
-        // The file only matters if two types share a name.
-        if let Some(entity) = me.q_anywhere(ty) {
+        // Written with its package, so there is no import.
+        if let Some(entity) = me.library.model.find_anywhere(ty).cloned() {
             let name = name.into();
             return Some(expr(Expr::Var(Var { entity, name })));
         }
@@ -541,9 +619,9 @@ impl<'p> Interpreter<'p, QueryDsl> {
                 let items = items.iter().map(|(g, v)| (g.clone(), self.to_expr(v)));
                 Expr::Choice(items.collect())
             }
-            Value::Part(Part::Factory) | Value::Type(_) | Value::Function(_) => {
-                Expr::Hole(format!("{} as a value", self.text(value)))
-            }
+            Value::Part(Part::Factory | Part::Generated(_))
+            | Value::Type(_)
+            | Value::Function(_) => Expr::Hole(format!("{} as a value", self.text(value))),
             Value::Unknown(why) => Expr::Hole(why.clone()),
         }
     }
@@ -570,6 +648,9 @@ impl<'p> Interpreter<'p, QueryDsl> {
                 me.call_member(object, name, args.clone(), span)
             }),
             Value::Part(Part::Factory) => self.make(name, &args, span),
+            Value::Part(Part::Generated(entity)) => {
+                unknown(format!("{name}() of the type of {entity}"))
+            }
             Value::Part(Part::Query(id)) => self.query_call(id, name, args, span),
             Value::Part(Part::Builder(id)) => self.builder_call(id, name, args, span),
             Value::Part(Part::Expr(e)) => self.expr_call(e, name, &args),
@@ -599,19 +680,7 @@ impl<'p> Interpreter<'p, QueryDsl> {
 
     /// `QOrder` is the generated type for `Order`.
     pub fn q_type(&self, file: &File, name: &str) -> Option<String> {
-        let name = file
-            .imports
-            .iter()
-            .find(|i| i.alias.as_deref() == Some(name))
-            .map_or(name, |i| last(&i.path));
-        let entity = name.strip_prefix('Q')?;
-        let known = |n: &str| self.library.model.entities.contains_key(n);
-        // Of a nested type, it is `QOuter_Inner`.
-        let inner = entity.rsplit('_').next().unwrap_or(entity);
-        [entity, inner]
-            .into_iter()
-            .find(|n| known(n))
-            .map(String::from)
+        self.library.model.find_generated(file, name).cloned()
     }
 
     fn has_property(&self, e: &Expr, name: &str) -> bool {
@@ -650,13 +719,6 @@ impl<'p> Interpreter<'p, QueryDsl> {
             }
             _ => None,
         }
-    }
-
-    pub fn q_anywhere(&self, ty: &str) -> Option<String> {
-        let entity = ty.strip_prefix('Q')?;
-        let inner = entity.rsplit('_').next().unwrap_or(entity);
-        let known = |n: &&str| self.library.model.entities.contains_key(*n);
-        [entity, inner].into_iter().find(known).map(String::from)
     }
 
     // ---- queries
@@ -849,8 +911,9 @@ impl<'p> Interpreter<'p, QueryDsl> {
     }
 
     fn sent_as(&mut self, query: Query, span: Span) -> V<'p> {
-        let model = self.library.model.clone();
-        self.send(Box::new(Hibernate { model, query }), span);
+        for one in statements(&self.library.model.clone(), query) {
+            self.send(one, span);
+        }
         symbol(format!("the result of line {}", span.line))
     }
 

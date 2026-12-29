@@ -81,6 +81,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
     let variants = found.into_iter().map(|(guard, statement)| Variant {
         when: match (single, listed) {
             (true, _) => String::new(),
+            _ if guard == Guard::ALWAYS => String::new(),
             (_, true) => simple(&guard, &all),
             (_, false) => guard.to_string(),
         },

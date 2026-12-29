@@ -94,21 +94,64 @@ impl<'p> Names<'p> {
 
     /// Whether a declaration in `from` is what `name` means in `file`. The best has the
     /// highest rank.
-    fn rank(file: &File, from: &File, name: &str) -> u8 {
-        if std::ptr::eq(file, from) {
-            return 4;
+    fn rank(file: &File, from: &File, name: &str) -> (u8, usize) {
+        rank(file, &from.package, &from.path, name)
+    }
+
+    /// The text of an expression that is put together from constants.
+    pub fn constant(&self, ty: Type<'p>, e: &Expr) -> Option<String> {
+        self.constant_in(ty, e, 0)
+    }
+
+    fn constant_in(&self, ty: Type<'p>, e: &Expr, depth: usize) -> Option<String> {
+        if depth > 10 {
+            return None;
         }
-        let full = format!("{}.{name}", from.package);
-        let explicit = |i: &Import| !i.wildcard && (i.path == full || i.path.starts_with(&full));
-        let wildcard = |i: &Import| i.wildcard && i.path == from.package;
-        if file.imports.iter().any(explicit) {
-            3
-        } else if file.package == from.package {
-            2
-        } else if file.imports.iter().any(wildcard) {
-            1
-        } else {
-            0
+        let next = |e: &Expr| self.constant_in(ty, e, depth + 1);
+        let field = |of: Type<'p>, name: &str| {
+            let (field, owner) = self.field(of, name)?;
+            self.constant_in(owner, field.init.as_ref()?, depth + 1)
+        };
+        match &e.kind {
+            ExprKind::Literal(Literal::Text(text)) => Some(text.clone()),
+            ExprKind::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+            } => Some(next(left)? + &next(right)?),
+            ExprKind::Template(parts) => parts.iter().map(next).collect(),
+            ExprKind::Name(name) => {
+                let mut around = Some(ty);
+                while let Some(ty) = around {
+                    if let Some(text) = field(ty, name) {
+                        return Some(text);
+                    }
+                    around = ty.outer.map(|id| self.types[id]);
+                }
+                if let Some((field, _)) = self.top_field(ty.file, name) {
+                    return next(field.init.as_ref()?);
+                }
+                // `import static shop.Names.KEY`
+                let import = ty
+                    .file
+                    .imports
+                    .iter()
+                    .find(|i| !i.wildcard && last(&i.path) == name)?;
+                field(self.type_named(ty.file, last(parent(&import.path)))?, name)
+            }
+            ExprKind::Member { object, name, .. } => match &object.kind {
+                ExprKind::Name(of) | ExprKind::Member { name: of, .. } => {
+                    field(self.type_named(ty.file, of)?, name)
+                }
+                _ => None,
+            },
+            // `"""...""".trimIndent()` changes nothing that matters.
+            ExprKind::Call {
+                object: Some(object),
+                name,
+                ..
+            } if matches!(&**name, "trimIndent" | "trimMargin") => next(object),
+            _ => None,
         }
     }
 
@@ -220,7 +263,7 @@ impl<'p> Names<'p> {
             .filter(|c| c.function.receiver.is_some() == extends && fits(c, args))
             .max_by_key(|c| Self::rank(file, c.file, name))
             .copied()
-            .filter(|c| Self::rank(file, c.file, name) > 0)
+            .filter(|c| Self::rank(file, c.file, name).0 > 0)
     }
 
     pub fn top_field(&self, file: &File, name: &str) -> Option<(&'p Field, &'p File)> {
@@ -229,8 +272,35 @@ impl<'p> Names<'p> {
             .iter()
             .max_by_key(|(_, f)| Self::rank(file, f, name))
             .copied()
-            .filter(|(_, f)| Self::rank(file, f, name) > 0)
+            .filter(|(_, f)| Self::rank(file, f, name).0 > 0)
     }
+}
+
+/// How likely a declaration elsewhere is what `name` means in `file`. Several projects can
+/// share a folder, so of two that are equal the closer one counts.
+pub fn rank(file: &File, package: &str, path: &str, name: &str) -> (u8, usize) {
+    let near = file.path.split('/').zip(path.split('/'));
+    let near = near.take_while(|(a, b)| a == b).count();
+    let explicit = |i: &Import| {
+        let rest = i
+            .path
+            .strip_prefix(package)
+            .and_then(|r| r.strip_prefix('.'));
+        !i.wildcard && rest.is_some_and(|r| r == name || r.starts_with(&format!("{name}.")))
+    };
+    let wildcard = |i: &Import| i.wildcard && i.path == package;
+    let rank = if file.path == path {
+        4
+    } else if file.imports.iter().any(explicit) {
+        3
+    } else if file.package == package {
+        2
+    } else if file.imports.iter().any(wildcard) {
+        1
+    } else {
+        0
+    };
+    (rank, near)
 }
 
 fn fits(callee: &Callee, args: usize) -> bool {

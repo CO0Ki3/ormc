@@ -226,3 +226,16 @@ fn many_conditions_do_not_contradict_each_other() {
     assert_eq!(count(&found[1], "i1_0.name=?"), 1, "{}", found[1]);
     assert_eq!(count(&found[1], "i1_0.price<>?"), 6, "{}", found[1]);
 }
+
+#[test]
+fn entities_of_the_same_name_keep_their_variables() {
+    let other = "package old; @Entity class Item { @Id Long old; }";
+    let items = "package app; import static shop.QItem.*;
+        class Items { JPAQueryFactory query; void f() { query.selectFrom(item).fetch(); } }";
+    let whole = "package app; import com.querydsl.jpa.impl.JPAQueryFactory;
+        class Items { JPAQueryFactory query; void f() { query.selectFrom(shop.QItem.item).fetch(); } }";
+    for text in [items, whole] {
+        let found = statements(&[("Items.java", text), ("Old.java", other)]);
+        assert_eq!(found, ["ITEM"]);
+    }
+}

@@ -2,6 +2,7 @@ package shop;
 
 import static com.querydsl.core.group.GroupBy.groupBy;
 import static com.querydsl.core.group.GroupBy.list;
+import static shop.QAuditLog.auditLog;
 import static shop.QBankPayment.bankPayment;
 import static shop.QCardPayment.cardPayment;
 import static shop.QColdParcel.coldParcel;
@@ -1026,5 +1027,33 @@ public class Shapes {
 
     public void restrictedChild() {
         q.select(order.id).from(order).join(order.payments, payment).join(profile).on(profile.lastCard.id.eq(payment.id)).fetch();
+    }
+
+    public void constantNames() {
+        q.selectFrom(auditLog).where(auditLog.order.id.eq(1L)).fetch();
+    }
+
+    public void schemaJoin() {
+        q.select(order.id).from(order).join(auditLog).on(auditLog.order.eq(order)).fetch();
+    }
+
+    public void schemaDelete() {
+        q.delete(auditLog).where(auditLog.id.eq(1L)).execute();
+    }
+
+    public void schemaUpdate() {
+        q.update(auditLog).set(auditLog.text, "a").execute();
+    }
+
+    public void deleteWithCollections() {
+        q.delete(order).where(order.status.eq(OrderStatus.PAID)).execute();
+    }
+
+    public void deleteAllWithCollections() {
+        q.delete(order).execute();
+    }
+
+    public void deleteInverseLink() {
+        q.delete(tag).where(tag.id.eq(1L)).execute();
     }
 }

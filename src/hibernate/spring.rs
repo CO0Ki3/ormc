@@ -3,7 +3,7 @@
 use super::jpql;
 use super::mapping::{Entity, Model, PropertyKind};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
-use super::querydsl::{Hibernate, counting};
+use super::querydsl::{counting, statements};
 use crate::eval::{Sent, Statements, lower_first};
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
@@ -50,10 +50,9 @@ pub fn find(program: &Program, model: &Rc<Model>) -> Vec<Sent> {
         if ty.decl.kind != TypeKind::Interface || skip {
             continue;
         }
-        let Some(entity) = entity_of(&names, *ty, 0) else {
-            continue;
-        };
-        let Some(key) = model.entities.keys().find(|k| **k == entity) else {
+        let entity = entity_of(&names, *ty, 0);
+        let entity = entity.and_then(|(name, file)| model.find(file, &name));
+        let Some(key) = entity else {
             continue;
         };
         let repository = Repository {
@@ -78,22 +77,25 @@ pub fn find(program: &Program, model: &Rc<Model>) -> Vec<Sent> {
     sent
 }
 
-/// The entity of a repository, which may go through interfaces with type parameters.
-fn entity_of(names: &Names, ty: Type, depth: usize) -> Option<String> {
+/// The class of the entity of a repository with the file that names it. It may go through
+/// interfaces with type parameters.
+fn entity_of<'p>(names: &Names<'p>, ty: Type<'p>, depth: usize) -> Option<(String, &'p File)> {
     if depth > 5 {
         return None;
     }
     for parent in &ty.decl.supers {
+        let named = |t: &TypeRef| (last(&t.name).to_string(), ty.file);
         let found = if REPOSITORIES.contains(&last(&parent.name)) {
-            Some(last(&parent.args.first()?.name).to_string())
+            parent.args.first().map(named)
         } else {
-            let base = names.type_named(ty.file, &parent.name)?;
-            let inner = entity_of(names, base, depth + 1)?;
-            // `interface Base<T> extends JpaRepository<T, Long>`
-            match base.decl.type_params.iter().position(|p| *p == inner) {
-                Some(i) => parent.args.get(i).map(|t| last(&t.name).to_string()),
-                None => Some(inner),
-            }
+            names.type_named(ty.file, &parent.name).and_then(|base| {
+                let inner = entity_of(names, base, depth + 1)?;
+                // `interface Base<T> extends JpaRepository<T, Long>`
+                match base.decl.type_params.iter().position(|p| *p == inner.0) {
+                    Some(i) => parent.args.get(i).map(named),
+                    None => Some(inner),
+                }
+            })
         };
         if found.is_some() {
             return found;
@@ -188,15 +190,14 @@ impl Repository<'_, '_> {
     }
 
     fn send(&self, query: Query, guard: Guard, sent: &mut Vec<Sent>) {
-        sent.push(Sent {
-            function: String::new(),
-            span: Span::NOWHERE,
-            guard,
-            query: Box::new(Hibernate {
-                model: self.model.clone(),
+        for query in statements(self.model, query) {
+            sent.push(Sent {
+                function: String::new(),
+                span: Span::NOWHERE,
+                guard: guard.clone(),
                 query,
-            }),
-        });
+            });
+        }
     }
 
     fn hole(&self, why: String, span: Span, sent: &mut Vec<Sent>) {
@@ -212,7 +213,7 @@ impl Repository<'_, '_> {
 
     fn written(&self, function: &Function, annotation: &Annotation, sent: &mut Vec<Sent>) {
         let span = function.span;
-        let text = |name: &str| argument(annotation, name).map(|e| self.constant(e, 0));
+        let text = |name: &str| argument(annotation, name).map(|e| self.names.constant(self.ty, e));
         let native = last(&annotation.name) == "NativeQuery"
             || matches!(
                 argument(annotation, "nativeQuery").map(|e| &e.kind),
@@ -240,7 +241,7 @@ impl Repository<'_, '_> {
                 }),
             });
         }
-        let read = match jpql::parse(&query, self.model, span) {
+        let read = match jpql::parse(&query, self.model, self.ty.file, span) {
             Ok(read) => read,
             Err(why) => return self.hole(why, span, sent),
         };
@@ -248,7 +249,7 @@ impl Repository<'_, '_> {
         let count = match text("countQuery") {
             Some(Some(count)) => {
                 let count = count.replace("#{#entityName}", &entity.name);
-                jpql::parse(&count, self.model, span)
+                jpql::parse(&count, self.model, self.ty.file, span)
             }
             Some(None) => Err("a query text that is not constant".into()),
             None => Ok(self.count(&read, span)),
@@ -279,43 +280,6 @@ impl Repository<'_, '_> {
                 .push(clause(ClauseKind::Hole(why.into()), span));
         }
         count
-    }
-
-    /// The text of an annotation, which may be put together from constants.
-    fn constant(&self, e: &Expr_, depth: usize) -> Option<String> {
-        if depth > 10 {
-            return None;
-        }
-        let field = |ty: Type, name: &str| {
-            let (field, _) = self.names.field(ty, name)?;
-            self.constant(field.init.as_ref()?, depth + 1)
-        };
-        match &e.kind {
-            ExprKind::Literal(Literal::Text(text)) => Some(text.clone()),
-            ExprKind::Binary {
-                op: BinaryOp::Add,
-                left,
-                right,
-            } => Some(self.constant(left, depth + 1)? + &self.constant(right, depth + 1)?),
-            ExprKind::Template(parts) => {
-                parts.iter().map(|p| self.constant(p, depth + 1)).collect()
-            }
-            ExprKind::Name(name) => field(self.ty, name).or_else(|| {
-                let (field, _) = self.names.top_field(self.ty.file, name)?;
-                self.constant(field.init.as_ref()?, depth + 1)
-            }),
-            ExprKind::Member { object, name, .. } => match &object.kind {
-                ExprKind::Name(ty) => field(self.names.type_named(self.ty.file, ty)?, name),
-                _ => None,
-            },
-            // `"""...""".trimIndent()` changes nothing that matters.
-            ExprKind::Call {
-                object: Some(object),
-                name,
-                ..
-            } if matches!(&**name, "trimIndent" | "trimMargin") => self.constant(object, depth + 1),
-            _ => None,
-        }
     }
 
     // ---- names
@@ -425,7 +389,10 @@ impl Repository<'_, '_> {
     /// The entity, or only what an interface or a small class of the program asks for.
     fn selected(&self, function: &Function, ty: &str, root: &Expr) -> ClauseKind {
         let whole = || ClauseKind::Select(vec![root.clone()]);
-        if ty == *self.entity || matches!(ty, "" | "void" | "Unit" | "Object" | "Any") {
+        let entity = &self.model.entities[self.entity];
+        if self.model.find(self.ty.file, ty) == Some(self.entity)
+            || matches!(ty, "" | "void" | "Unit" | "Object" | "Any")
+        {
             return whole();
         }
         if function
@@ -438,9 +405,8 @@ impl Repository<'_, '_> {
         let Some(found) = self.names.type_named(self.ty.file, ty) else {
             return whole();
         };
-        let entity = &self.model.entities[self.entity];
         // `T` of a base repository, or an entity above this one.
-        if self.model.entities.contains_key(ty) {
+        if self.model.find(self.ty.file, ty).is_some() {
             return whole();
         }
         let wanted: Vec<String> = match found.decl.kind {
@@ -485,9 +451,13 @@ impl Repository<'_, '_> {
             return;
         };
         let paths = match argument(graph, "attributePaths").map(|e| &e.kind) {
-            Some(ExprKind::Array(items)) => items.iter().map(|e| self.constant(e, 0)).collect(),
+            Some(ExprKind::Array(items)) => items
+                .iter()
+                .map(|e| self.names.constant(self.ty, e))
+                .collect(),
             Some(_) => {
-                let one = argument(graph, "attributePaths").and_then(|e| self.constant(e, 0));
+                let one =
+                    argument(graph, "attributePaths").and_then(|e| self.names.constant(self.ty, e));
                 vec![one]
             }
             None => vec![None],

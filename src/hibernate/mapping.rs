@@ -1,17 +1,73 @@
 //! Which tables and columns the entities stand for, from their annotations.
 
+use crate::names::{Names, Type, rank};
 use crate::program::*;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Default)]
 pub struct Model {
+    /// By the name of the class, with more in front if several have the same.
     pub entities: BTreeMap<String, Entity>,
+    index: Index,
+}
+
+/// Where the classes of the entities are.
+#[derive(Debug, Default)]
+struct Index {
+    places: BTreeMap<String, Vec<Place>>,
+}
+
+#[derive(Debug)]
+struct Place {
+    key: String,
+    package: String,
+    path: String,
+}
+
+impl Index {
+    fn new(names: &Names) -> Index {
+        let mut index = Index::default();
+        for ty in &names.types {
+            if annotation(&ty.decl.annotations, "Entity").is_none() {
+                continue;
+            }
+            let places = index.places.entry(ty.decl.name.clone()).or_default();
+            places.push(Place {
+                key: key(ty, places.len()),
+                package: ty.file.package.clone(),
+                path: ty.file.path.clone(),
+            });
+        }
+        index
+    }
+
+    /// The entity that a name in a file means.
+    fn find(&self, file: &File, name: &str) -> Option<&String> {
+        let alias = file
+            .imports
+            .iter()
+            .find(|i| i.alias.as_deref() == Some(name));
+        let name = short(alias.map_or(name, |i| &i.path));
+        let best = |p: &&Place| rank(file, &p.package, &p.path, name);
+        Some(&self.places.get(name)?.iter().max_by_key(best)?.key)
+    }
+}
+
+/// The first of a name goes by it alone.
+fn key(ty: &Type, before: usize) -> String {
+    match before {
+        0 => ty.decl.name.clone(),
+        n => format!("{}.{} ({})", ty.file.package, ty.decl.name, n + 1),
+    }
 }
 
 #[derive(Debug)]
 pub struct Entity {
     pub name: String,
     pub table: String,
+    pub schema: Option<String>,
+    pub catalog: Option<String>,
     /// The id first, the others by name, which is the order Hibernate selects them in.
     pub properties: Vec<Property>,
     /// A condition in SQL that every query of the entity gets.
@@ -172,25 +228,168 @@ fn text(annotation: Option<&Annotation>, name: &str) -> Option<String> {
     }
 }
 
+/// What it takes to read the annotations of the program.
+struct Reader<'n, 'p> {
+    names: &'n Names<'p>,
+    index: &'n Index,
+    /// Constants without a known text in the current entity.
+    unread: RefCell<Vec<String>>,
+}
+
+impl<'p> Reader<'_, 'p> {
+    /// Annotations with the texts of constants in place.
+    fn read(&self, ty: Type<'p>, list: &[Annotation]) -> Vec<Annotation> {
+        // The constants of other annotations change no name.
+        const OTHERS: [&str; 6] = [
+            "Type",
+            "TypeDef",
+            "Parameter",
+            "GenericGenerator",
+            "Index",
+            "Convert",
+        ];
+        let list = list.iter().filter(|a| !OTHERS.contains(&short(&a.name)));
+        let list = list.map(|a| Annotation {
+            name: a.name.clone(),
+            args: self.args(ty, &a.args),
+        });
+        list.collect()
+    }
+
+    fn args(&self, ty: Type<'p>, args: &[Arg]) -> Vec<Arg> {
+        const TEXTS: [&str; 5] = ["name", "mappedBy", "schema", "catalog", "clause"];
+        let args = args.iter().map(|arg| {
+            let mut value = self.value(ty, &arg.value);
+            let wanted = arg.name.as_deref().is_some_and(|n| TEXTS.contains(&n));
+            if wanted && !matches!(value.kind, ExprKind::Literal(_)) {
+                self.unread
+                    .borrow_mut()
+                    .push(format!("the constant {value}"));
+                value.kind = ExprKind::Literal(Literal::Text(String::new()));
+            }
+            Arg {
+                name: arg.name.clone(),
+                value,
+                spread: arg.spread,
+            }
+        });
+        args.collect()
+    }
+
+    fn value(&self, ty: Type<'p>, e: &Expr) -> Expr {
+        let kind = match &e.kind {
+            ExprKind::New { ty: of, args } => ExprKind::New {
+                ty: of.clone(),
+                args: self.args(ty, args),
+            },
+            ExprKind::Call { name, args, .. } => ExprKind::Call {
+                object: None,
+                name: name.clone(),
+                args: self.args(ty, args),
+                safe: false,
+            },
+            ExprKind::Array(items) => {
+                ExprKind::Array(items.iter().map(|e| self.value(ty, e)).collect())
+            }
+            kind => match self.names.constant(ty, e) {
+                Some(text) => ExprKind::Literal(Literal::Text(text)),
+                None => kind.clone(),
+            },
+        };
+        Expr { kind, span: e.span }
+    }
+
+    fn embeddable(&self, ty: Type<'p>, name: &str) -> Option<Type<'p>> {
+        let found = self.names.type_named(ty.file, name)?;
+        annotation(&found.decl.annotations, "Embeddable").map(|_| found)
+    }
+}
+
 impl Model {
+    /// The entity whose class a name in a file means.
+    pub fn find(&self, file: &File, name: &str) -> Option<&String> {
+        self.index.find(file, name)
+    }
+
+    /// The entity for a generated type, `QOrder` for `Order`.
+    pub fn find_generated(&self, file: &File, name: &str) -> Option<&String> {
+        let import = file
+            .imports
+            .iter()
+            .find(|i| i.alias.as_deref() == Some(name));
+        let name = import.map_or(name, |i| short(&i.path));
+        let entity = name.strip_prefix('Q')?;
+        // Of a nested type, it is `QOuter_Inner`.
+        let inner = entity.rsplit('_').next().unwrap_or(entity);
+        let known = [entity, inner]
+            .into_iter()
+            .find(|n| self.index.places.contains_key(*n))?;
+        let places = &self.index.places[known];
+        // It is in the package of the entity, so the import of one tells the other.
+        let import = file.imports.iter().find_map(|i| {
+            let at = i.path.find(name)?;
+            let after = &i.path[at + name.len()..];
+            let whole = after.is_empty() || after.starts_with('.');
+            (whole && i.path[..at].ends_with('.')).then(|| &i.path[..at - 1])
+        });
+        let best = |p: &&Place| {
+            let imported = import == Some(&*p.package);
+            (imported, rank(file, &p.package, &p.path, known))
+        };
+        Some(&places.iter().max_by_key(best)?.key)
+    }
+
+    /// The entity for a generated type, where the place that names it is not known.
+    pub fn find_anywhere(&self, name: &str) -> Option<&String> {
+        let entity = name.strip_prefix('Q')?;
+        let inner = entity.rsplit('_').next().unwrap_or(entity);
+        let mut names = [entity, inner].into_iter();
+        let places = names.find_map(|n| self.index.places.get(n))?;
+        places.first().map(|p| &p.key)
+    }
+
+    /// The entity with a name in JPQL.
+    pub fn find_named(&self, file: &File, name: &str) -> Option<&String> {
+        let places = self.index.places.iter().flat_map(|(class, places)| {
+            let named = move |p: &&Place| {
+                class == name || self.entities.get(&p.key).is_some_and(|e| e.name == name)
+            };
+            places.iter().filter(named)
+        });
+        let best = |p: &&Place| rank(file, &p.package, &p.path, name);
+        Some(&places.max_by_key(best)?.key)
+    }
+
     pub fn new(program: &Program) -> Model {
-        let mut types = BTreeMap::new();
-        for file in &program.files {
-            collect(&file.types, &mut types);
-        }
-        let mut model = Model::default();
+        let names = Names::new(program);
+        let index = Index::new(&names);
+        let reader = Reader {
+            names: &names,
+            index: &index,
+            unread: RefCell::default(),
+        };
+        let mut entities = BTreeMap::new();
         let mut shares = vec![];
-        for decl in types.values() {
-            if let Some(entity) = annotation(&decl.annotations, "Entity") {
+        let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+        for ty in &names.types {
+            let decl = ty.decl;
+            if annotation(&decl.annotations, "Entity").is_some() {
+                let before = seen.entry(&decl.name).or_default();
+                let key = key(ty, *before);
+                *before += 1;
+                let annotations = reader.read(*ty, &decl.annotations);
+                let entity = annotation(&annotations, "Entity");
                 let mut entity = Entity {
-                    name: text(Some(entity), "name").unwrap_or_else(|| decl.name.clone()),
+                    name: text(entity, "name").unwrap_or_else(|| decl.name.clone()),
                     table: String::new(),
                     properties: vec![],
+                    schema: None,
+                    catalog: None,
                     restriction: None,
                     family: Family::default(),
                     holes: vec![],
                 };
-                let find = |name: &str| annotation(&decl.annotations, name);
+                let find = |name: &str| annotation(&annotations, name);
                 if let Some(ExprKind::Member { name, .. } | ExprKind::Name(name)) =
                     find("Inheritance").and_then(|a| value(a, "strategy"))
                 {
@@ -208,18 +407,22 @@ impl Model {
                 }
                 let table = find("Table");
                 entity.table = snake_case(&text(table, "name").unwrap_or(entity.name.clone()));
-                add_type(decl, &types, &mut entity);
+                entity.schema = text(table, "schema").map(|n| snake_case(&n));
+                entity.catalog = text(table, "catalog").map(|n| snake_case(&n));
+                add_type(*ty, &reader, &mut entity);
+                entity.holes.append(&mut reader.unread.borrow_mut());
                 entity
                     .properties
                     .sort_by(|a, b| (!a.id, &a.name).cmp(&(!b.id, &b.name)));
                 shares.extend(
                     shared_ids(decl)
                         .into_iter()
-                        .map(|(p, part)| (decl.name.clone(), p, part)),
+                        .map(|(p, part)| (key.clone(), p, part)),
                 );
-                model.entities.insert(decl.name.clone(), entity);
+                entities.insert(key, entity);
             }
         }
+        let mut model = Model { entities, index };
         model.inherit();
         model.name_foreign_keys();
         model.name_links();
@@ -439,31 +642,16 @@ impl Model {
     }
 }
 
-type Types<'a> = BTreeMap<String, &'a TypeDecl>;
-
-fn collect<'a>(decls: &'a [TypeDecl], out: &mut Types<'a>) {
-    for decl in decls {
-        // A DTO may have the name of an entity.
-        let mapped = |d: &TypeDecl| {
-            ["Entity", "Embeddable", "MappedSuperclass"]
-                .iter()
-                .any(|name| annotation(&d.annotations, name).is_some())
-        };
-        if mapped(decl) || !out.get(&decl.name).is_some_and(|d| mapped(d)) {
-            out.insert(decl.name.clone(), decl);
-        }
-        collect(&decl.types, out);
-    }
-}
-
-fn add_type(decl: &TypeDecl, types: &Types, entity: &mut Entity) {
-    if annotation(&decl.annotations, "SecondaryTable").is_some() {
+fn add_type<'p>(ty: Type<'p>, reader: &Reader<'_, 'p>, entity: &mut Entity) {
+    let decl = ty.decl;
+    let annotations = reader.read(ty, &decl.annotations);
+    if annotation(&annotations, "SecondaryTable").is_some() {
         entity
             .holes
             .push(format!("@SecondaryTable on {}", decl.name));
     }
     for (name, argument) in [("SQLRestriction", "value"), ("Where", "clause")] {
-        if let Some(found) = annotation(&decl.annotations, name) {
+        if let Some(found) = annotation(&annotations, name) {
             match text(Some(found), argument) {
                 Some(sql) => entity.restriction = Some(sql),
                 None => entity.holes.push(format!("@{name} on {}", decl.name)),
@@ -471,16 +659,16 @@ fn add_type(decl: &TypeDecl, types: &Types, entity: &mut Entity) {
         }
     }
     for parent in &decl.supers {
-        let Some(parent) = types.get(short(&parent.name)) else {
+        let Some(parent) = reader.names.type_named(ty.file, &parent.name) else {
             continue;
         };
-        if annotation(&parent.annotations, "MappedSuperclass").is_some() {
-            add_type(parent, types, entity);
-        } else if annotation(&parent.annotations, "Entity").is_some() {
-            entity.family.parent = Some(parent.name.clone());
+        if annotation(&parent.decl.annotations, "MappedSuperclass").is_some() {
+            add_type(parent, reader, entity);
+        } else if annotation(&parent.decl.annotations, "Entity").is_some() {
+            entity.family.parent = reader.index.find(ty.file, &parent.decl.name).cloned();
         }
     }
-    for property in properties(decl, types) {
+    for property in properties(ty, reader) {
         match entity
             .properties
             .iter_mut()
@@ -524,12 +712,13 @@ fn mapped<'a>(field: &'a Field, decl: &'a TypeDecl) -> &'a [Annotation] {
     }
 }
 
-fn properties(decl: &TypeDecl, types: &Types) -> Vec<Property> {
+fn properties<'p>(ty: Type<'p>, reader: &Reader<'_, 'p>) -> Vec<Property> {
+    let decl = ty.decl;
     let persistent = |f: &&Field| {
         !f.is_static && f.getter.is_none() && annotation(mapped(f, decl), "Transient").is_none()
     };
     let fields = decl.fields.iter().filter(persistent);
-    let mut all: Vec<_> = fields.map(|f| property(f, decl, types)).collect();
+    let mut all: Vec<_> = fields.map(|f| property(f, ty, reader)).collect();
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all
 }
@@ -626,8 +815,10 @@ fn overrides(list: &[Annotation]) -> Vec<Annotation> {
     out
 }
 
-fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
-    let has = |name: &str| annotation(mapped(field, decl), name);
+fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Property {
+    let decl = of.decl;
+    let annotations = reader.read(of, mapped(field, decl));
+    let has = |name: &str| annotation(&annotations, name);
     // `var order = order` in Kotlin has the type of the parameter.
     let inherited = match &field.init {
         Some(Expr {
@@ -646,7 +837,9 @@ fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
         } else {
             ty
         };
-        ty.map_or(String::new(), |t| short(&t.name).to_string())
+        let name = ty.map_or("", |t| short(&t.name));
+        let known = reader.index.find(of.file, name);
+        known.cloned().unwrap_or_else(|| name.into())
     };
     let kind = if let Some(one) = has("ManyToOne").or(has("OneToOne")) {
         if let Some(mapped_by) = text(Some(one), "mappedBy") {
@@ -688,9 +881,7 @@ fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
             None => link(target(true), has("JoinTable")),
         }
     } else if has("ElementCollection").is_some() {
-        let embedded = types
-            .get(&target(true))
-            .is_some_and(|t| annotation(&t.annotations, "Embeddable").is_some());
+        let embedded = reader.embeddable(of, &target(true)).is_some();
         let table = has("CollectionTable");
         let keys = table.and_then(|t| value(t, "joinColumns"));
         let table = text(table, "name").unwrap_or_else(|| format!("{}_{}", decl.name, field.name));
@@ -708,13 +899,11 @@ fn property(field: &Field, decl: &TypeDecl, types: &Types) -> Property {
     } else if has("Formula").is_some() {
         PropertyKind::Hole(format!("the formula of {}", field.name))
     } else {
-        let embedded = ty
-            .and_then(|t| types.get(short(&t.name)))
-            .filter(|t| annotation(&t.annotations, "Embeddable").is_some());
+        let embedded = ty.and_then(|t| reader.embeddable(of, short(&t.name)));
         match embedded {
-            Some(decl) => {
-                let mut inner = properties(decl, types);
-                for one in overrides(mapped(field, decl)) {
+            Some(inner) => {
+                let mut inner = properties(inner, reader);
+                for one in overrides(&annotations) {
                     override_columns(&mut inner, &one);
                 }
                 PropertyKind::Embedded(inner)
@@ -817,6 +1006,66 @@ mod tests {
                 "orders_customer(order_id,watchers_id)"
             ]
         );
+    }
+
+    #[test]
+    fn entities_of_the_same_name() {
+        let mut program = Program::default();
+        for (path, text) in [
+            (
+                "a/User.java",
+                "package a; @Entity @Table(name = \"old_users\") class User { @Id Long id; }",
+            ),
+            (
+                "b/Base.java",
+                "package b; @MappedSuperclass class Base { @Id Long id; Date made; }",
+            ),
+            (
+                "a/Base.java",
+                "package a; @MappedSuperclass class Base { Date other; }",
+            ),
+            (
+                "b/User.java",
+                "package b; @Entity @Table(name = \"users\") class User extends Base { }",
+            ),
+            (
+                "b/Post.java",
+                "package b; @Entity class Post { @Id Long id; @ManyToOne User by; }",
+            ),
+            (
+                "c/Uses.java",
+                "package c; import static b.QUser.user; class Uses {}",
+            ),
+            ("c/Other.java", "package c; import a.User; class Other {}"),
+        ] {
+            let id = FileId(program.files.len() as u32);
+            program.files.push(parse(path, text, id).unwrap());
+        }
+        let model = Model::new(&program);
+        let table = |key: Option<&String>| model.entities[key.unwrap()].table.clone();
+        let file = |n: usize| &program.files[n];
+        assert_eq!(table(model.find(file(4), "User")), "users");
+        assert_eq!(table(model.find_generated(file(5), "QUser")), "users");
+        assert_eq!(table(model.find(file(6), "User")), "old_users");
+        let user = &model.entities[model.find(file(4), "User").unwrap()];
+        assert_eq!(columns(&user.properties), ["id", "made"]);
+        let by = &model.entities["Post"].property("by").unwrap().kind;
+        assert!(matches!(by, PropertyKind::ToOne { entity, .. } if table(Some(entity)) == "users"));
+    }
+
+    #[test]
+    fn names_from_constants() {
+        let model = model(
+            "@Entity @Table(name = Order.TABLE) class Order {
+                 static final String TABLE = \"orders\";
+                 @Id @Column(name = Order.PREFIX + \"id\") Long id;
+                 private static final String PREFIX = \"order_\";
+                 @Column(name = Elsewhere.NAME) String text; }",
+        );
+        let order = &model.entities["Order"];
+        assert_eq!(order.table, "orders");
+        assert_eq!(columns(&order.properties)[0], "order_id");
+        assert_eq!(order.holes, ["the constant Elsewhere.NAME"]);
     }
 
     #[test]

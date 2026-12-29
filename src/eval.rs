@@ -105,7 +105,7 @@ pub trait Library<'p>: Sized {
 
     // ---- names
 
-    /// A name that nothing in the program declares.
+    /// A name that is no variable or field. It may still be a type of the program.
     fn name(me: &mut Interpreter<'p, Self>, name: &str, file: &'p File) -> Option<Val<'p, Self>>;
 
     /// `member` of the type `of`, because an import says so. It is `direct` if the import
@@ -1648,6 +1648,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         if let Some(value) = self.imported(name, scope.file) {
             return value;
         }
+        if let Some(value) = L::name(self, name, scope.file) {
+            return value;
+        }
         if name.starts_with(char::is_uppercase) {
             // `case PAID` leaves out the enum.
             let constant = name.len() > 1 && !name.contains(char::is_lowercase);
@@ -1657,7 +1660,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 Value::Type(name.into())
             };
         }
-        L::name(self, name, scope.file).unwrap_or_else(|| symbol(name))
+        symbol(name)
     }
 
     /// A member of what `this` is, if it certainly has one of this name.

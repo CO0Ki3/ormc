@@ -459,7 +459,7 @@ impl<'m> Writer<'m> {
     fn table(&self, source: &Source) -> String {
         let Source { base, alias, .. } = source;
         let entity = self.model.entities.get(&source.entity);
-        let mut own = entity.map_or("?".to_string(), |e| e.table.clone());
+        let mut own = entity.map_or("?".to_string(), |e| table_name(e, self.dialect));
         if let Some((table, _)) = &source.values {
             own = table.clone();
         }
@@ -541,7 +541,8 @@ impl<'m> Writer<'m> {
         if source.below {
             let below = entity.map_or(&[][..], |e| &e.family.below);
             for (n, name) in below.iter().enumerate() {
-                let table = self.model.entities.get(name).map_or("?", |e| &e.table);
+                let table = self.model.entities.get(name);
+                let table = table.map_or("?".into(), |e| table_name(e, self.dialect));
                 let other = format!("{base}_{}", first + n + 1);
                 out.push_str(&format!(
                     " left join {table} {other} on {alias}.{id}={other}.{id}"
@@ -1371,7 +1372,7 @@ impl<'m> Writer<'m> {
         self.levels.pop();
         format!(
             "exists(select 1 from {} {first}_0 join {table} {second}_0 on {first}_0.{id}={second}_0.{owner} where {first}_0.{id}={outer} and {condition})",
-            entity.table
+            table_name(entity, self.dialect)
         )
     }
 
@@ -1840,6 +1841,35 @@ fn owner_path<'e>(e: &'e Expr, owner: &Expr) -> &'e Expr {
         at = object;
     }
     at
+}
+
+/// Tables that belong to an entity without being one, with their keys to it.
+pub fn links(model: &Model, entity: &Entity) -> Vec<(String, String)> {
+    let links = entity.properties.iter().filter_map(|p| match &p.kind {
+        PropertyKind::Link { table, owner, .. } | PropertyKind::Elements { table, owner, .. } => {
+            Some((table.clone(), owner.clone()))
+        }
+        PropertyKind::LinkInverse { entity, mapped_by } => {
+            match &model.entities.get(entity)?.property(mapped_by)?.kind {
+                PropertyKind::Link { table, target, .. } => Some((table.clone(), target.clone())),
+                _ => None,
+            }
+        }
+        _ => None,
+    });
+    links.collect()
+}
+
+/// With the schema, which MySQL calls a catalog.
+pub fn table_name(entity: &Entity, dialect: Dialect) -> String {
+    let place = match dialect {
+        Dialect::MySql => &entity.catalog,
+        Dialect::PostgreSql => &entity.schema,
+    };
+    match place {
+        Some(place) => format!("{place}.{}", entity.table),
+        None => entity.table.clone(),
+    }
 }
 
 /// The rows of one table that are of this entity.
