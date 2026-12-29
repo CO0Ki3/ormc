@@ -1,0 +1,92 @@
+package shop.saves;
+
+import jakarta.persistence.EntityManager;
+import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.transaction.annotation.Transactional;
+
+interface TrayRepository extends JpaRepository<Tray, String> {}
+
+/** Every call that a repository has without saying so, and those of an entity manager. */
+@Transactional
+class TrayCalls {
+    private final TrayRepository repository;
+    private final EntityManager em;
+
+    TrayCalls(TrayRepository repository, EntityManager em) {
+        this.repository = repository;
+        this.em = em;
+    }
+
+    void save(Tray tray) { repository.save(tray); }
+
+    void saveAndFlush(Tray tray) { repository.saveAndFlush(tray); }
+
+    void saveAll(List<Tray> all) { repository.saveAll(all); }
+
+    void findById(String id) { repository.findById(id); }
+
+    void getReferenceById(String id) { repository.getReferenceById(id); }
+
+    void existsById(String id) { repository.existsById(id); }
+
+    void findAll() { repository.findAll(); }
+
+    void findAllSorted() { repository.findAll(Sort.by("name")); }
+
+    Page<Tray> findPage() { return repository.findAll(PageRequest.of(0, 1)); }
+
+    void findAllById(List<String> ids) { repository.findAllById(ids); }
+
+    void count() { repository.count(); }
+
+    void delete(Tray tray) { repository.delete(tray); }
+
+    void deleteById(String id) { repository.deleteById(id); }
+
+    void deleteAll() { repository.deleteAll(); }
+
+    void deleteThese(List<Tray> all) { repository.deleteAll(all); }
+
+    void deleteAllById(List<String> ids) { repository.deleteAllById(ids); }
+
+    void deleteAllInBatch() { repository.deleteAllInBatch(); }
+
+    void deleteTheseInBatch(List<Tray> all) { repository.deleteAllInBatch(all); }
+
+    void deleteAllByIdInBatch(List<String> ids) { repository.deleteAllByIdInBatch(ids); }
+
+    void find(String id) { em.find(Tray.class, id); }
+
+    void getReference(String id) { em.getReference(Tray.class, id); }
+
+    void persist(Tray tray) { em.persist(tray); }
+
+    void merge(Tray tray) { em.merge(tray); }
+
+    void remove(Tray tray) { em.remove(tray); }
+
+    void findAndSave(String id) {
+        Tray tray = repository.findById(id).orElseThrow();
+        tray.name = "other";
+        repository.save(tray);
+    }
+
+    void findAndDelete(String id) {
+        Tray tray = repository.findById(id).orElseThrow();
+        repository.delete(tray);
+    }
+
+    void findTwice(String id) {
+        repository.findById(id);
+        repository.findById(id);
+    }
+
+    void saveTwice(Tray tray) {
+        repository.save(tray);
+        repository.save(tray);
+    }
+}

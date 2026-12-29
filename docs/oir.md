@@ -87,7 +87,8 @@ type       = name { "." name } [ "<" type { "," type } ">" ] [ "?" ]
 condition  = both { "or" both }
 both       = no { "and" no }
 no         = "not" no | "(" condition ")" | question | "$" NUMBER | "true" | "false"
-question   = code [ ( "==" | "!=" ) ( code | "null" ) ] | "holds" "(" code "," code ")"
+question   = code [ ( "==" | "!=" ) ( code | "null" ) ]
+           | ( "holds" | "being" ) "(" code "," code ")"
 code       = ( name | NUMBER | TEXT | "true" | "false" ) { "." name }
 
 value      = and { "or" and }
@@ -148,6 +149,7 @@ before.
 | `status == PAID` | whether it equals a constant |
 | `` `name.isBlank()` `` | any other, as the code has it |
 | ``holds(name, `name.isBlank()`)`` | the same, and that it is about `name` |
+| `being(cart, new)` | whether it is in this state. The report says `cart is new`. |
 
 ormc lists a statement for every combination of answers that can occur. What is null equals
 nothing else and has no properties, and a value equals only one constant. To know that, it

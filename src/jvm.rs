@@ -49,6 +49,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         return self.member(&object, &property);
                     }
                 }
+                // The same for what changes them.
+                if let ([(_, value)], Some(rest)) = (&args[..], name.strip_prefix("set"))
+                    && rest.starts_with(char::is_uppercase)
+                {
+                    let property = lower_first(rest);
+                    if self.names.field(o.ty, &property).is_some() {
+                        let old = self.member(&object, &property);
+                        let new = choice(self.path.clone(), value.clone(), old);
+                        o.fields.borrow_mut().insert(property, new);
+                        return Value::Unit;
+                    }
+                }
+                L::leaves(self, o);
                 self.symbol_call(object, name, args, span)
             }
             Value::Unknown(why) => Value::Unknown(why),

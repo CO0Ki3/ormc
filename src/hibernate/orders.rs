@@ -80,6 +80,90 @@ pub fn open() -> Orders {
     one(Order::Open, ANY)
 }
 
+/// The order in an argument as the interpreter writes it, such as `Sort.by("name")` or
+/// `PageRequest.of(0, 20, DESC, "id")`. `None` if the text does not say all of it.
+pub fn written(text: &str) -> Option<Orders> {
+    let order = match text.strip_prefix("PageRequest.of(") {
+        Some(rest) => match &arguments(rest.strip_suffix(')')?)?[..] {
+            [_, _] => none(),
+            [_, _, sort] => sorted(sort)?,
+            [_, _, direction, names @ ..] => by(Some(direction), names)?,
+            _ => return None,
+        },
+        None => sorted(text)?,
+    };
+    let page = Page {
+        first: None,
+        is_paged: true,
+    };
+    Some(one(order, page))
+}
+
+fn sorted(text: &str) -> Option<Order> {
+    if text == "Sort.unsorted()" {
+        return Some(none());
+    }
+    let rest = text.strip_prefix("Sort.by(")?;
+    let (inside, turned) = match rest.strip_suffix(").descending()") {
+        Some(inside) => (inside, Some(true)),
+        None => match rest.strip_suffix(").ascending()") {
+            Some(inside) => (inside, Some(false)),
+            None => (rest.strip_suffix(')')?, None),
+        },
+    };
+    let all = arguments(inside)?;
+    let order = match &all[..] {
+        [first, names @ ..] if matches!(&**first, "ASC" | "DESC") => by(Some(first), names)?,
+        names => by(None, names)?,
+    };
+    Some(match (order, turned) {
+        (Order::By(items), Some(descending)) => {
+            let turn = |item| Item { descending, ..item };
+            Order::By(items.into_iter().map(turn).collect())
+        }
+        (order, _) => order,
+    })
+}
+
+fn by(direction: Option<&String>, names: &[String]) -> Option<Order> {
+    let descending = match direction.map(String::as_str) {
+        None | Some("ASC") => false,
+        Some("DESC") => true,
+        Some(_) => return None,
+    };
+    let item = |name: &String| {
+        let property = name.strip_prefix('"')?.strip_suffix('"')?;
+        // What it leads through needs joins.
+        let is_plain = property.chars().all(|c| c.is_alphanumeric() || c == '_');
+        is_plain.then(|| Item {
+            property: property.into(),
+            descending,
+            ignores_case: false,
+        })
+    };
+    let items = names.iter().map(item).collect::<Option<Vec<_>>>()?;
+    (!items.is_empty()).then_some(Order::By(items))
+}
+
+/// The parts between commas that are in no other parentheses.
+fn arguments(text: &str) -> Option<Vec<String>> {
+    let (mut out, mut depth, mut quoted) = (vec![String::new()], 0, false);
+    for c in text.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' | '[' if !quoted => depth += 1,
+            ')' | ']' if !quoted && depth == 0 => return None,
+            ')' | ']' if !quoted => depth -= 1,
+            _ => {}
+        }
+        match c {
+            ',' if depth == 0 && !quoted => out.push(String::new()),
+            c => out.last_mut()?.push(c),
+        }
+    }
+    Some(out.into_iter().map(|s| s.trim().into()).collect())
+}
+
 fn none() -> Order {
     Order::By(vec![])
 }

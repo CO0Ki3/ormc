@@ -1,6 +1,6 @@
 //! Writes the tree as text.
 
-use super::{Dialect, Expr, From, Join, JoinKind, Part, Query, Select, Table};
+use super::{Dialect, Expr, From, Join, JoinKind, Part, Query, Select, Table, TableName};
 use crate::program::Span;
 use crate::report::Statement;
 
@@ -90,7 +90,59 @@ impl Printer<'_> {
                 self.from(from);
                 self.end(from, filter.as_ref(), holes);
             }
+            Query::Insert { into, values } => {
+                self.text("insert into ");
+                self.table_name(into);
+                if values.is_empty() {
+                    let nothing = self.dialect.nothing();
+                    self.text(nothing);
+                    return;
+                }
+                let (columns, values): (Vec<_>, Vec<_>) = values.iter().cloned().unzip();
+                self.text(" (");
+                self.list(&columns, ",");
+                self.text(") values (");
+                self.list(&values, ",");
+                self.text(")");
+            }
+            Query::UpdateRow { of, set, by } => {
+                self.text("update ");
+                self.table_name(of);
+                self.text(" set ");
+                self.pairs(set, ",");
+                self.text(" where ");
+                self.pairs(by, " and ");
+            }
+            Query::DeleteRow { from, by } => {
+                self.text("delete from ");
+                self.table_name(from);
+                self.text(" where ");
+                self.pairs(by, " and ");
+            }
+            Query::Text(sql) => self.text(sql),
         }
+    }
+
+    /// `a=?,b=?`
+    fn pairs(&mut self, pairs: &[(Expr, Expr)], between: &str) {
+        for (i, (column, value)) in pairs.iter().enumerate() {
+            if i > 0 {
+                self.text(between);
+            }
+            self.expr(column);
+            if !matches!(column, Expr::Hole(..)) {
+                self.text("=");
+                self.expr(value);
+            }
+        }
+    }
+
+    fn table_name(&mut self, table: &TableName) {
+        if let Some(place) = self.dialect.place(table) {
+            self.text(place);
+            self.text(".");
+        }
+        self.text(&table.name);
     }
 
     fn end(&mut self, from: &[From], filter: Option<&Expr>, holes: &[Expr]) {

@@ -43,6 +43,21 @@ pub trait Dialect {
         (" in (", ")")
     }
 
+    /// An insert that gives no column a value.
+    fn nothing(&self) -> &'static str {
+        " default values"
+    }
+
+    /// What asks for the next number of a sequence.
+    fn next_number(&self, sequence: &str) -> Vec<String> {
+        vec![format!("select nextval('{sequence}')")]
+    }
+
+    /// What locks a row in a table with the numbers of several sequences.
+    fn number_lock(&self) -> &'static str {
+        " for update of tbl"
+    }
+
     /// How many associations in a row are joined when an object is loaded, if Hibernate
     /// has a limit for the database.
     fn depth(&self) -> Option<usize> {
@@ -65,6 +80,22 @@ fn escape_by(p: &mut Printer, escape: &Expr) {
 pub struct MySql;
 
 impl Dialect for MySql {
+    fn nothing(&self) -> &'static str {
+        " values ( )"
+    }
+
+    /// It has none, so a table with one row stands for each.
+    fn next_number(&self, sequence: &str) -> Vec<String> {
+        vec![
+            format!("select next_val as id_val from {sequence} for update"),
+            format!("update {sequence} set next_val= ? where next_val=?"),
+        ]
+    }
+
+    fn number_lock(&self) -> &'static str {
+        " for update"
+    }
+
     fn depth(&self) -> Option<usize> {
         Some(2)
     }

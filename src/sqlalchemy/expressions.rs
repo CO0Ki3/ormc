@@ -138,7 +138,9 @@ fn doubt(guard: &Guard) -> Option<String> {
                 return None;
             }
             Test::Holds(text) if text == REFUSED => return Some("the truth of a condition".into()),
-            Test::Holds(text) | Test::Is(text) => format!("{} {text}", atom.subject),
+            Test::Holds(text) | Test::Is(text) | Test::Being(text) => {
+                format!("{} {text}", atom.subject)
+            }
             Test::Null => atom.subject.clone(),
         };
         let mut words = text.split_whitespace();

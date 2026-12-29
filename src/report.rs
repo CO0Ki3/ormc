@@ -63,6 +63,8 @@ pub struct Variant {
     pub when: String,
     /// The same as a condition.
     pub guard: Guard,
+    /// How often it is sent, in words, if that is not once.
+    pub first: String,
     pub statement: Statement,
     /// What follows it, in this order.
     pub then: Vec<Load>,
@@ -103,6 +105,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let mut found: Vec<(Guard, Statement)> = vec![];
     let mut then: HashMap<String, Vec<Load>> = HashMap::new();
     let mut notes: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut firsts: HashMap<String, String> = HashMap::new();
     let mut all = BTreeSet::new();
     // As far as a file says it.
     let mut order: Vec<Atom> = vec![];
@@ -113,6 +116,9 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         one.guard.atoms(&mut atoms);
         let mut see = |yes: &BTreeSet<Atom>, when: Guard| {
             let statement = one.query.write(yes, dialect);
+            firsts
+                .entry(statement.sql.clone())
+                .or_insert_with(|| one.query.first(yes, dialect));
             then.entry(statement.sql.clone())
                 .or_insert_with(|| one.query.loads(yes, dialect));
             // The same statement can be a page or not.
@@ -173,6 +179,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         Variant {
             when,
             guard,
+            first: firsts.remove(&statement.sql).unwrap_or_default(),
             then: then.remove(&statement.sql).unwrap_or_default(),
             notes: notes.remove(&statement.sql).into_iter().flatten().collect(),
             statement,
@@ -291,6 +298,7 @@ fn simple(guard: &Guard, atoms: &BTreeSet<Atom>) -> Vec<Vec<(Atom, bool)>> {
 pub fn report(program: &Program, sent: &[Sent], dialect: Dialect) -> String {
     let mut out = String::new();
     let (mut queries, mut partly) = (0, 0);
+    let (mut calls, mut partly_called) = (0, 0);
     let place = |span: Span| match program.files.get(span.file.0 as usize) {
         Some(file) => format!("{}:{}", file.path, span.line),
         None => "?".into(),
@@ -300,17 +308,28 @@ pub fn report(program: &Program, sent: &[Sent], dialect: Dialect) -> String {
             let _ = writeln!(out, "{line}\n");
         }
     }
-    for all in &places(sent) {
+    let places = places(sent);
+    if places.iter().any(|all| all[0].query.is_call()) {
+        let _ = writeln!(
+            out,
+            "What gets one object by its id is not sent if the session has that object already.\n"
+        );
+    }
+    for all in &places {
         let one = all[0];
         let (variants, asked) = variants(all, dialect);
         let conditions = asked.atoms.len();
-        queries += 1;
         let statements = variants.iter().flat_map(|v| {
             let loads = v.then.iter().map(|load| &load.statement);
             std::iter::once(&v.statement).chain(loads)
         });
         let holes: Vec<_> = statements.flat_map(|s| &s.holes).collect();
-        partly += !holes.is_empty() as usize;
+        let (all, open) = match one.query.is_call() {
+            true => (&mut calls, &mut partly_called),
+            false => (&mut queries, &mut partly),
+        };
+        *all += 1;
+        *open += !holes.is_empty() as usize;
         let _ = writeln!(out, "{} {}", place(one.span), one.function);
         let shown = if variants.len() > 1 << LIST {
             2
@@ -322,13 +341,16 @@ pub fn report(program: &Program, sent: &[Sent], dialect: Dialect) -> String {
             if !variant.when.is_empty() {
                 let _ = writeln!(out, "  if {}", variant.when);
             }
+            if !variant.first.is_empty() {
+                let _ = writeln!(out, "  {}", variant.first);
+            }
             let _ = writeln!(out, "  {}", variant.statement.sql);
             if !variant.then.is_empty() && variant.then == before {
                 let _ = writeln!(out, "  then the same as above");
                 continue;
             }
             for load in &variant.then {
-                let _ = writeln!(out, "  then {}", load.when);
+                let _ = writeln!(out, "{}", format!("  then {}", load.when).trim_end());
                 let _ = writeln!(out, "  {}", load.statement.sql);
             }
             before = &variant.then;
@@ -347,6 +369,13 @@ pub fn report(program: &Program, sent: &[Sent], dialect: Dialect) -> String {
             }
         }
         out.push('\n');
+    }
+    if calls > 0 {
+        let _ = writeln!(
+            out,
+            "{calls} calls such as save, findById and delete, {partly_called} of them with parts \
+             that are not understood"
+        );
     }
     let _ = writeln!(
         out,
@@ -368,7 +397,7 @@ fn ends(variants: &[Variant], shown: usize) -> Vec<&Variant> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::frontend::parse;
     use crate::program::FileId;
@@ -421,7 +450,7 @@ mod tests {
     }
 
     /// Without the types of parameters, and with one parameter for all values of a list.
-    fn plain(sql: &str) -> String {
+    pub(crate) fn plain(sql: &str) -> String {
         renumbered(&exact(sql))
     }
 
@@ -470,7 +499,7 @@ mod tests {
         out + rest
     }
 
-    fn read(parts: &[&str]) -> Program {
+    pub(crate) fn read(parts: &[&str]) -> Program {
         let mut program = Program::default();
         let mut files = vec![];
         for part in parts {

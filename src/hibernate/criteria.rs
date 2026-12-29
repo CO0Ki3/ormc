@@ -190,7 +190,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 }
             }
             ("createStoredProcedureQuery", _) => Of::Hole("a stored procedure".into()),
-            _ => return self.opaque(&format!("the entity manager.{name}"), None, args, span),
+            _ => {
+                if let Some(value) = self.entity_call(name, &args, span) {
+                    return value;
+                }
+                return self.opaque(&format!("the entity manager.{name}"), None, args, span);
+            }
         };
         self.library.typed.push(Typed { of, more: vec![] });
         part(Part::Typed(self.library.typed.len() - 1))
@@ -822,12 +827,27 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             paging.is_made = is_made;
             paging
         });
+        self.ask(&entity, name, &spec, paging, span);
+        Some(symbol(format!("the result of line {}", span.line)))
+    }
+
+    /// `findAll(sort)` and `findAll(pageable)`
+    pub fn ask_for_all(&mut self, entity: &str, paging: Paging, span: Span) {
+        let from = self.sent.len();
+        let entity = entity.to_string();
+        self.ask(&entity, "findAll", &Spec::All(vec![]), Some(paging), span);
+        for one in &mut self.sent[from..] {
+            super::calls::mark(one);
+        }
+    }
+
+    fn ask(&mut self, entity: &str, name: &str, spec: &Spec, paging: Option<Paging>, span: Span) {
         let is_page = paging.as_ref().is_some_and(|p| p.page.is_some());
         let made = |me: &mut Self, verb| {
             let id = me.new_criteria(verb);
-            let root = Expr::Var(me.new_root(id, entity.clone()));
+            let root = Expr::Var(me.new_root(id, entity.to_string()));
             me.change(id, ClauseKind::From(root.clone()), span);
-            let condition = me.condition_of(&spec, &expr(root.clone()), id);
+            let condition = me.condition_of(spec, &expr(root.clone()), id);
             me.change(id, ClauseKind::Where(condition), span);
             (id, root)
         };
@@ -850,20 +870,29 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             }
             _ => {
                 let (id, root) = made(self, Verb::Select);
+                let root_of = root.clone();
                 self.put(id, ClauseKind::Select(vec![root]), span);
                 if name == "findOne" {
                     self.change(id, ClauseKind::Limit(Expr::Param("2".into())), span);
                 }
                 if let Some(paging) = &paging {
                     let mut query = self.library.queries[id].clone();
-                    // Its callers are not asked, so there is nothing to find.
-                    let find = &mut |_: &_| Err("an order".into());
-                    let among = format!("by properties of {}", last(&entity));
+                    let find = &mut |item: &super::orders::Item| {
+                        let path = item.property.split('.');
+                        let value = path.fold(root_of.clone(), |e, name| {
+                            Expr::Path(Box::new(e), name.into())
+                        });
+                        Ok((vec![], value))
+                    };
+                    let among = format!("by properties of {}", last(entity));
                     paging.add(&mut query, First::HasOffset, &among, span, find);
                     self.library.queries[id] = query;
                 }
                 queries.push(id);
             }
+        }
+        for id in queries {
+            self.send_query(id, span);
         }
         if is_page {
             // Spring asks the specification once more for the count.
@@ -875,10 +904,6 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             self.send_query(id, span);
             self.path = path;
         }
-        for id in queries {
-            self.send_query(id, span);
-        }
-        Some(symbol(format!("the result of line {}", span.line)))
     }
 
     fn send_query(&mut self, id: usize, span: Span) {

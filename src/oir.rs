@@ -364,6 +364,16 @@ impl Given {
                 let (subject, text) = (subject.value(term.place)?, text.value(term.place)?);
                 ask(subject.as_code()?, Test::Holds(text.as_code()?))
             }
+            Kind::Call(None, name, args, _) if name == "being" => {
+                let [subject, state] = &args[..] else {
+                    return wrong(
+                        term.place,
+                        "expected `being(value, the state that it is in)`",
+                    );
+                };
+                let (subject, state) = (subject.value(term.place)?, state.value(term.place)?);
+                ask(subject.as_code()?, Test::Being(state.as_code()?))
+            }
             Kind::Name(_) | Kind::Member(..) | Kind::Number(_) | Kind::Text(_) => {
                 let text = term.as_code()?;
                 ask(text.clone(), Test::Holds(text))
@@ -477,14 +487,16 @@ fn answer(atom: &Atom, yes: bool, span: Span) -> Term {
         let subject = Term::code(&atom.subject, span);
         new(Kind::Infix(sign, Box::new(subject), Box::new(value)))
     };
+    let about = |name: &str, text| {
+        let args = vec![Term::code(&atom.subject, span).into(), code(text).into()];
+        new(Kind::Call(None, name.into(), args, false))
+    };
     let question = match &atom.test {
         Test::Null => return equals(new(Kind::Null)),
         Test::Is(value) => return equals(Term::code(value, span)),
         Test::Holds(text) if *text == atom.subject => code(text),
-        Test::Holds(text) => {
-            let args = vec![Term::code(&atom.subject, span).into(), code(text).into()];
-            new(Kind::Call(None, "holds".into(), args, false))
-        }
+        Test::Holds(text) => about("holds", text),
+        Test::Being(state) => about("being", state),
     };
     match yes {
         true => question,

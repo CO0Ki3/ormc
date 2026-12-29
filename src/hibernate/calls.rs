@@ -1,0 +1,970 @@
+//! Calls that send something without a query: `save`, `findById`, `delete` and the others that
+//! repositories have by themselves, and those of an entity manager.
+//!
+//! They are reported where they are called. What they send depends on the object: whether it
+//! is new, whether the session has it, and what it holds. The code often says so, and what it
+//! does not say becomes a condition.
+
+use super::lower::{self, Held, Known, What};
+use super::mapping::{Entity, Model};
+use super::query::Query;
+use super::querydsl::{Args, Hibernate, Part, QueryDsl, V, statements};
+use super::spring::{Paging, repository_entity};
+use crate::eval::{Interpreter, Object, Sent, Statements, Value, choice, lower_first, symbol};
+use crate::guard::{Atom, Guard, Test};
+use crate::names::{Names, last};
+use crate::program::{File, Function, Literal, Span, TypeKind};
+use crate::report::{Dialect, Load, Statement};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::rc::Rc;
+
+/// What a field of this name says about the object. No language allows such names.
+const STATE: &str = "(state)";
+/// Code without source had the object, and may have changed what it holds.
+const LEFT: &str = "(left)";
+
+/// Not stored yet.
+const NEW: &str = "new";
+/// It has a row, and whether the session has it is not known.
+const STORED: &str = "stored";
+const LOADED: &str = "loaded";
+/// The session has a stand-in for it, which is loaded once somebody needs it.
+const REFERENCE: &str = "reference";
+
+/// What a call does, before it is known whether the object is new.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Verb {
+    Find,
+    Save,
+    Persist,
+    Merge,
+    Delete,
+    DeleteById,
+    DeleteFound,
+    Remove,
+}
+
+/// A call for one object, or for each of several.
+struct Call {
+    model: Rc<Model>,
+    verb: Verb,
+    entity: String,
+    known: Known,
+    is_new: Guard,
+    is_loaded: Guard,
+    is_reference: Guard,
+    path: String,
+    each: bool,
+    span: Span,
+}
+
+impl Call {
+    /// What happens for these answers, or nothing.
+    fn what(&self, yes: &BTreeSet<Atom>) -> Option<What> {
+        let (new, loaded) = (self.is_new.holds(yes), self.is_loaded.holds(yes));
+        Some(match self.verb {
+            Verb::Find if loaded => return None,
+            Verb::Find => What::Find,
+            Verb::Save | Verb::Persist | Verb::Merge if loaded => What::Update,
+            Verb::Save if new => What::Persist,
+            Verb::Persist => What::Persist,
+            // An id from the code can have a row, so that is looked up even for a new object.
+            Verb::Merge if new && !self.has_free_id() => What::MergeNew,
+            Verb::Save | Verb::Merge => What::Merge,
+            Verb::Delete | Verb::Remove if new => return None,
+            Verb::Delete | Verb::DeleteById if loaded => What::Remove,
+            Verb::Delete | Verb::Remove if self.is_reference.holds(yes) => What::FindAndRemove,
+            Verb::Remove => What::Remove,
+            Verb::DeleteFound => What::RemoveFound,
+            Verb::Delete => What::MergeAndRemove,
+            Verb::DeleteById => What::FindAndRemove,
+        })
+    }
+
+    fn has_free_id(&self) -> bool {
+        let entity = self.model.entities.get(&self.entity);
+        entity.is_some_and(Entity::has_free_id)
+    }
+
+    fn steps(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> (Vec<Load>, Vec<String>) {
+        let Some(what) = self.what(yes) else {
+            return (vec![], vec![]);
+        };
+        let (steps, notes) = lower::steps(
+            what,
+            &self.entity,
+            &self.known,
+            (&self.path, self.each),
+            &self.model,
+            super::words(dialect),
+            self.span,
+        );
+        let mut all: Vec<Load> = vec![];
+        for step in steps {
+            let statement = super::print(&step.query, dialect);
+            let load = Load {
+                when: step.when,
+                statement,
+            };
+            if !all.contains(&load) {
+                all.push(load);
+            }
+        }
+        (all, notes)
+    }
+}
+
+impl Statements for Call {
+    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+        self.is_new.atoms(out);
+        self.is_loaded.atoms(out);
+        self.is_reference.atoms(out);
+    }
+
+    fn is_call(&self) -> bool {
+        true
+    }
+
+    fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {
+        !self.steps(yes, dialect).0.is_empty()
+    }
+
+    fn first(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> String {
+        let first = self.steps(yes, dialect).0.into_iter().next();
+        first.map_or(String::new(), |first| first.when)
+    }
+
+    fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
+        let first = self.steps(yes, dialect).0.into_iter().next();
+        first.expect("only asked if it exists").statement
+    }
+
+    fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
+        self.steps(yes, dialect).0.into_iter().skip(1).collect()
+    }
+
+    fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
+        self.steps(yes, dialect).1
+    }
+}
+
+/// A query that a repository makes by itself.
+struct Own {
+    query: Box<dyn Statements>,
+    note: Option<String>,
+}
+
+impl Statements for Own {
+    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+        self.query.atoms(out);
+    }
+
+    fn is_call(&self) -> bool {
+        true
+    }
+
+    fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
+        self.query.write(yes, dialect)
+    }
+
+    fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
+        self.query.loads(yes, dialect)
+    }
+
+    fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
+        let mut notes = self.query.notes(yes, dialect);
+        notes.extend(self.note.clone());
+        notes
+    }
+}
+
+/// Makes a query one that nobody wrote.
+pub fn mark(sent: &mut Sent) {
+    let nothing: Box<dyn Statements> = Box::new(Nothing);
+    let query = std::mem::replace(&mut sent.query, nothing);
+    sent.query = Box::new(Own { query, note: None });
+}
+
+struct Nothing;
+
+impl Statements for Nothing {
+    fn atoms(&self, _out: &mut BTreeSet<Atom>) {}
+
+    fn write(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> Statement {
+        unreachable!("only there for a moment")
+    }
+}
+
+/// `findAll()` and what deletes everything that it gives.
+struct AllThenRemove {
+    all: Hibernate,
+    call: Call,
+}
+
+impl Statements for AllThenRemove {
+    fn atoms(&self, _out: &mut BTreeSet<Atom>) {}
+
+    fn is_call(&self) -> bool {
+        true
+    }
+
+    fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
+        self.all.write(yes, dialect)
+    }
+
+    fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
+        let mut all = self.all.loads(yes, dialect);
+        all.extend(self.call.steps(yes, dialect).0);
+        all
+    }
+}
+
+/// Functions that run in a transaction, by their address.
+pub fn transactional(names: &Names) -> HashSet<*const Function> {
+    let is_it =
+        |list: &[crate::program::Annotation]| list.iter().any(|a| last(&a.name) == "Transactional");
+    let mut out = HashSet::new();
+    for ty in &names.types {
+        let mut lineage = names.lineage(*ty).into_iter();
+        let all = lineage.any(|t| is_it(&t.decl.annotations));
+        for function in &ty.decl.functions {
+            if all && !function.is_private || is_it(&function.annotations) {
+                out.insert(function as *const Function);
+            }
+        }
+    }
+    out
+}
+
+/// Names of the types that are repositories of entities.
+pub fn repositories(names: &Names, model: &Model) -> HashSet<String> {
+    let types = names.types.iter().filter(|ty| {
+        let entity = repository_entity(names, **ty);
+        ty.decl.kind == TypeKind::Interface
+            && entity.is_some_and(|(name, file)| model.find(file, &name).is_some())
+    });
+    types.map(|ty| ty.decl.name.clone()).collect()
+}
+
+/// Whether somebody in the file has a repository.
+pub fn uses_repository(file: &File, repositories: &HashSet<String>) -> bool {
+    if repositories.is_empty() {
+        return false;
+    }
+    let mut imports = file.imports.iter();
+    if imports.any(|i| repositories.contains(last(&i.path))) {
+        return true;
+    }
+    // Those of the same package need no import.
+    fn has(decl: &crate::program::TypeDecl, all: &HashSet<String>) -> bool {
+        let known = |ty: &Option<crate::program::TypeRef>| {
+            ty.as_ref().is_some_and(|ty| all.contains(last(&ty.name)))
+        };
+        let functions = decl.constructors.iter().chain(&decl.functions);
+        decl.fields.iter().any(|f| known(&f.ty))
+            || functions.flat_map(|f| &f.params).any(|p| known(&p.ty))
+            || decl.types.iter().any(|t| has(t, all))
+    }
+    file.types.iter().any(|t| has(t, repositories))
+}
+
+/// A text that reads well as the name of an object.
+fn is_short(text: &str) -> bool {
+    let fits = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+    text.len() <= 40 && text.starts_with(char::is_alphabetic) && text.chars().all(fits)
+}
+
+impl<'p> Interpreter<'p, QueryDsl<'p>> {
+    /// Whether all of this happens in one transaction, so that the session stays the same.
+    fn is_one_session(&self) -> bool {
+        let outer = self.running().first().copied();
+        outer.is_some_and(|f| self.library.transactional.contains(&(f as *const Function)))
+    }
+
+    fn state_of(&self, object: &Object<'p, Part>, state: &str) -> Guard {
+        let value = object.fields.borrow().get(STATE).cloned();
+        let is = |v: &V<'p>| matches!(v, Value::Constant(name, _) if name == state);
+        match value.map(|v| self.settle(v)) {
+            Some(Value::Choice(items)) => {
+                let (mut found, mut before) = (Guard::NEVER, Guard::NEVER);
+                for (guard, value) in items {
+                    if is(&value) {
+                        found = found.or(guard.clone().and(before.clone().negate()));
+                    }
+                    before = before.or(guard);
+                }
+                found
+            }
+            Some(value) if is(&value) => Guard::ALWAYS,
+            _ => Guard::NEVER,
+        }
+    }
+
+    fn set_state(&self, object: &Object<'p, Part>, state: &str) {
+        let new = Value::Constant(state.into(), None);
+        let old = object.fields.borrow().get(STATE).cloned();
+        let old = old.unwrap_or(Value::Unit);
+        let new = choice(self.path.clone(), new, old);
+        object.fields.borrow_mut().insert(STATE.into(), new);
+    }
+
+    /// The object has a row now, and is in the session as long as that lives.
+    fn store(&self, object: &Object<'p, Part>) {
+        let state = if self.is_one_session() {
+            LOADED
+        } else {
+            STORED
+        };
+        self.set_state(object, state);
+    }
+
+    /// `new Order(...)`
+    pub fn made(&self, object: &Object<'p, Part>) {
+        if self.entity_of_object(object).is_some() {
+            object
+                .fields
+                .borrow_mut()
+                .insert(STATE.into(), Value::Constant(NEW.into(), None));
+        }
+    }
+
+    /// Code without source gets the object.
+    pub fn leaves(&self, object: &Object<'p, Part>) {
+        if object.fields.borrow().contains_key(STATE) {
+            object.fields.borrow_mut().insert(LEFT.into(), Value::Unit);
+        }
+    }
+
+    fn entity_of_object(&self, object: &Object<'p, Part>) -> Option<String> {
+        let decl = object.ty.decl;
+        self.library.model.find(object.ty.file, &decl.name).cloned()
+    }
+
+    /// What is known about an object that a call gets.
+    fn known(&self, object: &Object<'p, Part>, depth: usize) -> Known {
+        let is_made = self.state_of(object, NEW) == Guard::ALWAYS;
+        let fields = object.fields.borrow();
+        let entity = self.entity_of_object(object);
+        let mut held = BTreeMap::new();
+        let left = fields.contains_key(LEFT);
+        let model = entity
+            .as_ref()
+            .and_then(|e| self.library.model.entities.get(e));
+        let associations = model.iter().flat_map(|e| &e.properties);
+        for property in associations.filter(|p| p.loading.is_some()) {
+            if left || !is_made || depth == 0 {
+                continue;
+            }
+            let value = fields.get(&property.name).map(|v| self.settle(v.clone()));
+            let holds = match value {
+                None => {
+                    // Nobody gave it a value, and its class has none for it.
+                    let field = self.names.field(object.ty, &property.name);
+                    match field.is_some_and(|(f, _)| f.init.is_none()) {
+                        true => Held::Nothing,
+                        false => continue,
+                    }
+                }
+                Some(Value::Null | Value::Unit) => Held::Nothing,
+                Some(Value::List(id)) if self.lists[id].is_empty() => Held::Nothing,
+                Some(Value::List(id)) => {
+                    let one = |(_, v): &(Guard, V<'p>)| match self.settle(v.clone()) {
+                        Value::Object(o) => self.known(&o, depth - 1),
+                        _ => Known::default(),
+                    };
+                    Held::These(self.lists[id].iter().map(one).collect())
+                }
+                Some(Value::Object(o)) => Held::These(vec![self.known(&o, depth - 1)]),
+                _ => continue,
+            };
+            held.insert(property.name.clone(), holds);
+        }
+        let stored = [LOADED, STORED, REFERENCE].map(|state| self.state_of(object, state));
+        let stored = stored.into_iter().fold(Guard::NEVER, Guard::or);
+        Known {
+            entity: entity.filter(|_| is_made),
+            held,
+            is_stored: stored == Guard::ALWAYS,
+        }
+    }
+
+    /// Whether Spring takes the object for a new one, if it is not stored already.
+    fn newness(&mut self, object: &V<'p>, entity: &Entity, path: &str) -> Guard {
+        let unknown = Guard::atom(path, Test::Being(NEW.into()));
+        if entity.saving.says_new {
+            return unknown;
+        }
+        let Value::Object(object) = object else {
+            // The code gives the id, so an object without one is a mistake.
+            return match entity.has_free_id() {
+                true => Guard::NEVER,
+                false => unknown,
+            };
+        };
+        let made = self.state_of(object, NEW);
+        let stored = [LOADED, STORED, REFERENCE].map(|state| self.state_of(object, state));
+        let stored = stored.into_iter().fold(Guard::NEVER, Guard::or);
+        let open = made.clone().or(stored).negate();
+        let is_boxed = |ty: &str| ty.starts_with(char::is_uppercase);
+        let version = entity.properties.iter().find(|p| p.write.is_version);
+        if version.is_some_and(|p| is_boxed(&p.ty)) {
+            return made.or(open.and(unknown));
+        }
+        let id = entity.id().map(|p| p.name.clone());
+        let given = id.and_then(|id| object.fields.borrow().get(&id).cloned());
+        let has_none = match given.map(|v| self.settle(v)) {
+            None => Guard::ALWAYS,
+            Some(Value::Literal(Literal::Number(n))) => match n.trim_end_matches(['L', 'l']) {
+                "0" => Guard::ALWAYS,
+                _ => Guard::NEVER,
+            },
+            Some(value) => self.is_null(&value),
+        };
+        let open = match entity.has_free_id() {
+            true => Guard::NEVER,
+            false => open.and(unknown),
+        };
+        made.and(has_none).or(open)
+    }
+
+    /// Sends what a call does with one object, or with each of a list.
+    fn send_call(
+        &mut self,
+        verb: Verb,
+        entity: &str,
+        value: Option<&V<'p>>,
+        each: bool,
+        span: Span,
+    ) {
+        let model = self.library.model.clone();
+        let own = match value {
+            Some(Value::Object(o)) => self.entity_of_object(o),
+            _ => None,
+        };
+        let entity = own.unwrap_or_else(|| entity.into());
+        let Some(found) = model.entities.get(&entity) else {
+            return;
+        };
+        let class = last(&found.name).to_string();
+        let text = value.map(|v| self.text(v)).filter(|t| is_short(t));
+        let path = match (text, each) {
+            (Some(text), _) => text,
+            (None, true) => format!("{}s", lower_first(&class)),
+            (None, false) => lower_first(&class),
+        };
+        let mut known = Known::default();
+        let (mut is_new, mut is_loaded) = (Guard::NEVER, Guard::NEVER);
+        let mut is_reference = Guard::NEVER;
+        match value {
+            Some(Value::List(id)) => {
+                let each_of = format!("each of {path}");
+                let items: Vec<_> = self.lists[*id].iter().map(|(_, v)| v.clone()).collect();
+                let all: Vec<_> = items
+                    .into_iter()
+                    .map(|v| {
+                        let v = self.settle(v);
+                        let new = self.newness(&v, found, &each_of);
+                        let known = match &v {
+                            Value::Object(o) => self.known(o, 4),
+                            _ => Known::default(),
+                        };
+                        (new, known)
+                    })
+                    .collect();
+                let same = all.windows(2).all(|two| two[0].0 == two[1].0);
+                is_new = match (all.first(), same) {
+                    (Some((new, _)), true) => new.clone(),
+                    _ => Guard::atom(&each_of, Test::Being(NEW.into())),
+                };
+                known = lower::common(all.into_iter().map(|(_, known)| known).collect());
+            }
+            Some(value) => {
+                let subject = match each {
+                    true => format!("each of {path}"),
+                    false => path.clone(),
+                };
+                is_new = self.newness(value, found, &subject);
+                if let Value::Object(object) = value {
+                    is_loaded = self.state_of(object, LOADED);
+                    is_reference = self.state_of(object, REFERENCE);
+                    known = self.known(object, 4);
+                }
+            }
+            None => {}
+        }
+        let call = Call {
+            model: model.clone(),
+            verb,
+            entity,
+            known,
+            is_new,
+            is_loaded,
+            is_reference,
+            path,
+            each,
+            span,
+        };
+        self.send(Box::new(call), span);
+    }
+
+    /// An object that comes from the database.
+    fn found(&mut self, entity: &str, text: String, nullable: bool) -> V<'p> {
+        let model = self.library.model.clone();
+        let types = self.names.types.iter().copied();
+        let ty = types
+            .filter(|t| {
+                model
+                    .entities
+                    .get(entity)
+                    .is_some_and(|e| e.class == t.decl.name)
+            })
+            .find(|t| {
+                model
+                    .find(t.file, &t.decl.name)
+                    .is_some_and(|key| key == entity)
+            });
+        let Some(ty) = ty else {
+            return symbol(text);
+        };
+        let value = self.object(ty, text, nullable);
+        if let Value::Object(object) = &value {
+            self.store(object);
+        }
+        value
+    }
+
+    /// Something in an `Optional`, or in a builder of Lombok.
+    fn keep(&mut self, value: V<'p>) -> usize {
+        self.library.kept.push(value);
+        self.library.kept.len() - 1
+    }
+
+    pub fn optional_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> V<'p> {
+        let value = self.library.kept[id].clone();
+        let Value::Object(object) = &value else {
+            return self.jvm_call(value, name, args, span);
+        };
+        let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
+        let text = format!("{}.{name}({})", object.text, texts.join(", "));
+        let named = |nullable| {
+            Value::Object(Object {
+                text: text.clone(),
+                nullable,
+                ..object.clone()
+            })
+        };
+        let first = args.first().map(|(_, v)| v.clone());
+        match (name, first) {
+            ("get" | "orElseThrow" | "getOrThrow" | "orThrow", _) => named(false),
+            ("orElse" | "getOrNull" | "orElseNull" | "unwrap", None | Some(Value::Null)) => {
+                named(true)
+            }
+            ("orElse" | "orElseGet" | "getOrElse", Some(other)) => {
+                let there = Guard::atom(
+                    &object.text,
+                    Test::Holds(format!("{}.isPresent()", object.text)),
+                );
+                let path = self.path.clone();
+                self.path = path.clone().and(there.clone().negate());
+                let other = match other {
+                    Value::Function(_) => self.apply(&other, vec![]),
+                    other => other,
+                };
+                self.path = path;
+                choice(there, named(false), other)
+            }
+            ("ifPresent" | "ifPresentOrElse" | "map" | "flatMap", Some(f @ Value::Function(_))) => {
+                let there = Guard::atom(
+                    &object.text,
+                    Test::Holds(format!("{}.isPresent()", object.text)),
+                );
+                let path = self.path.clone();
+                self.path = path.clone().and(there.clone());
+                let inner = Value::Object(Object {
+                    nullable: false,
+                    ..object.clone()
+                });
+                let result = self.apply(&f, vec![inner]);
+                if let (true, Some((_, other))) = (name == "ifPresentOrElse", args.get(1)) {
+                    self.path = path.clone().and(there.negate());
+                    let other = other.clone();
+                    self.apply(&other, vec![]);
+                }
+                self.path = path;
+                match (name, self.settle(result)) {
+                    ("map" | "flatMap", object @ Value::Object(_)) => {
+                        Value::Part(Part::Optional(self.keep(object)))
+                    }
+                    ("map" | "flatMap", optional @ Value::Part(Part::Optional(_))) => optional,
+                    _ => symbol(text),
+                }
+            }
+            ("filter" | "or" | "stream", _) => Value::Part(Part::Optional(id)),
+            _ => self.jvm_call(value, name, args, span),
+        }
+    }
+
+    /// `Order.builder()`, if Lombok writes that method.
+    pub fn builder_of(&mut self, ty: crate::names::Type<'p>) -> Option<V<'p>> {
+        let is_builder = |list: &[crate::program::Annotation]| {
+            let names = ["Builder", "SuperBuilder"];
+            list.iter().any(|a| {
+                names.contains(&last(&a.name))
+                    && a.args
+                        .iter()
+                        .all(|a| a.name.as_deref() == Some("toBuilder"))
+            })
+        };
+        self.library.model.find(ty.file, &ty.decl.name)?;
+        let by_constructor = ty
+            .decl
+            .constructors
+            .iter()
+            .any(|c| is_builder(&c.annotations));
+        if !is_builder(&ty.decl.annotations) && !by_constructor {
+            return None;
+        }
+        let object = self.object(ty, lower_first(&ty.decl.name), false);
+        if let (Value::Object(object), false) = (&object, by_constructor) {
+            // The builder takes no notice of other initial values.
+            for owner in self.names.lineage(ty) {
+                for field in owner.decl.fields.iter().filter(|f| !f.is_static) {
+                    let is_default = field
+                        .annotations
+                        .iter()
+                        .any(|a| a.name.ends_with("Default"));
+                    let value = match is_default && field.init.is_some() {
+                        true => self.field_of(field, owner.file, Some(owner), None),
+                        false => Value::Null,
+                    };
+                    object.fields.borrow_mut().insert(field.name.clone(), value);
+                }
+            }
+        }
+        let id = self.keep(object);
+        Some(Value::Part(Part::Making(id)))
+    }
+
+    pub fn making_call(&mut self, id: usize, name: &str, args: &Args<'p>) -> V<'p> {
+        let Value::Object(object) = self.library.kept[id].clone() else {
+            return symbol(format!("{name}() of a builder"));
+        };
+        match args.first() {
+            None if name == "build" => {
+                let by_constructor = object
+                    .ty
+                    .decl
+                    .constructors
+                    .iter()
+                    .find(|c| c.annotations.iter().any(|a| last(&a.name) == "Builder"));
+                let made = match by_constructor {
+                    Some(constructor) => {
+                        let fields = object.fields.borrow().clone();
+                        let value = |name: &str| fields.get(name).cloned().unwrap_or(Value::Null);
+                        let params = constructor.params.iter();
+                        let args = params.map(|p| (Some(p.name.clone()), value(&p.name)));
+                        let name = object.ty.decl.name.clone();
+                        self.construct(&name, args.collect(), object.ty.file, constructor.span)
+                    }
+                    None => Value::Object(object),
+                };
+                if let Value::Object(object) = &made {
+                    self.made(object);
+                }
+                made
+            }
+            Some((_, value)) => {
+                let old = object
+                    .fields
+                    .borrow()
+                    .get(name)
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let new = choice(self.path.clone(), value.clone(), old);
+                object.fields.borrow_mut().insert(name.into(), new);
+                Value::Part(Part::Making(id))
+            }
+            None => Value::Part(Part::Making(id)),
+        }
+    }
+
+    /// `repository.save(order)` and the like. `None` if it is no such call.
+    pub fn repository_call(
+        &mut self,
+        object: &V<'p>,
+        name: &str,
+        args: &Args<'p>,
+        span: Span,
+    ) -> Option<V<'p>> {
+        let Value::Object(repository) = object else {
+            return None;
+        };
+        if !self.library.repositories.contains(&repository.ty.decl.name) {
+            return None;
+        }
+        // What is declared is reported where that is.
+        if self.names.method(repository.ty, name, args.len()).is_some() {
+            return None;
+        }
+        let (entity, file) = repository_entity(&self.names, repository.ty)?;
+        let entity = self.library.model.find(file, &entity)?.clone();
+        let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
+        let text = format!("{}.{name}({})", repository.text, texts.join(", "));
+        let first = args.first().map(|(_, v)| v.clone());
+        let span = self.place(span);
+        match (name, first, args.len()) {
+            (
+                "findById" | "findByIdOrNull" | "getById" | "getOne" | "getReferenceById",
+                Some(_),
+                1,
+            ) => {
+                let is_reference = !name.starts_with("findBy");
+                if !is_reference {
+                    self.send_call(Verb::Find, &entity, None, false, span);
+                }
+                let found = self.found(&entity, text, name == "findByIdOrNull");
+                if let (Value::Object(object), true) = (&found, is_reference) {
+                    self.set_state(object, REFERENCE);
+                }
+                Some(match name {
+                    "findById" => Value::Part(Part::Optional(self.keep(found))),
+                    _ => found,
+                })
+            }
+            ("save" | "saveAndFlush", Some(value), 1) => {
+                Some(self.save(Verb::Save, &entity, value, span))
+            }
+            ("saveAll" | "saveAllAndFlush", Some(value), 1) => {
+                let value = self.settle(value);
+                self.send_call(Verb::Save, &entity, Some(&value), true, span);
+                self.store_all(&value);
+                Some(value)
+            }
+            ("delete", Some(value), 1) => {
+                self.one(Verb::Delete, &entity, value, span);
+                Some(Value::Unit)
+            }
+            ("deleteAll", Some(value), 1) => {
+                let value = self.settle(value);
+                self.send_call(Verb::Delete, &entity, Some(&value), true, span);
+                Some(Value::Unit)
+            }
+            ("deleteById", Some(_), 1) => {
+                self.send_call(Verb::DeleteById, &entity, None, false, span);
+                Some(Value::Unit)
+            }
+            ("deleteAllById", Some(_), 1) => {
+                self.send_call(Verb::DeleteById, &entity, None, true, span);
+                Some(Value::Unit)
+            }
+            ("deleteAll", None, _) => {
+                let all = self.text_query("select x from {} x", &entity, span)?;
+                let class = last(&self.library.model.entities[&entity].name).to_string();
+                let call = Call {
+                    model: self.library.model.clone(),
+                    verb: Verb::DeleteFound,
+                    known: Known::default(),
+                    is_new: Guard::NEVER,
+                    is_loaded: Guard::NEVER,
+                    is_reference: Guard::NEVER,
+                    path: format!("{}s", lower_first(&class)),
+                    entity,
+                    each: true,
+                    span,
+                };
+                let all = Hibernate {
+                    model: self.library.model.clone(),
+                    query: all,
+                };
+                self.send(Box::new(AllThenRemove { all, call }), span);
+                Some(Value::Unit)
+            }
+            ("existsById", Some(_), 1) => {
+                let id = self.id_name(&entity);
+                let query = format!("select count(*) from {{}} x where x.{id} = :id");
+                self.send_text(&query, &entity, None, span)?;
+                Some(symbol(text))
+            }
+            ("count", None, _) => {
+                self.send_text("select count(*) from {} x", &entity, None, span)?;
+                Some(symbol(text))
+            }
+            ("findAllById", Some(_), 1) => {
+                let id = self.id_name(&entity);
+                let query = format!("select x from {{}} x where x.{id} in :ids");
+                self.send_text(&query, &entity, None, span)?;
+                Some(symbol(text))
+            }
+            ("deleteAllInBatch", None, _) => {
+                self.send_text("delete from {} x", &entity, None, span)?;
+                Some(Value::Unit)
+            }
+            ("deleteAllInBatch" | "deleteInBatch", Some(_), 1) => {
+                let id = self.id_name(&entity);
+                let query = format!("delete from {{}} x where x.{id} = :id");
+                let note = "with such a condition for each of them, joined by or";
+                self.send_text(&query, &entity, Some(note), span)?;
+                Some(Value::Unit)
+            }
+            ("deleteAllByIdInBatch", Some(_), 1) => {
+                let id = self.id_name(&entity);
+                let query = format!("delete from {{}} x where x.{id} in :ids");
+                self.send_text(&query, &entity, None, span)?;
+                Some(Value::Unit)
+            }
+            ("findAll", None, _) => {
+                self.send_text("select x from {} x", &entity, None, span)?;
+                Some(symbol(text))
+            }
+            ("findAll", Some(value), 1) => {
+                self.find_all(&entity, &value, span)?;
+                Some(symbol(text))
+            }
+            ("flush", ..) => Some(Value::Unit),
+            _ => None,
+        }
+    }
+
+    /// Calls of an entity manager that need no query.
+    pub fn entity_call(&mut self, name: &str, args: &Args<'p>, span: Span) -> Option<V<'p>> {
+        let first = self.settle(args.first()?.1.clone());
+        let span = self.place(span);
+        match name {
+            "find" | "getReference" if args.len() > 1 => {
+                let Value::Type(class) = &first else {
+                    return None;
+                };
+                let class = last(class.strip_suffix(" class").unwrap_or(class)).to_string();
+                let file = self.program.files.get(span.file.0 as usize)?;
+                let entity = self.library.model.find(file, &class)?.clone();
+                if name == "find" {
+                    self.send_call(Verb::Find, &entity, None, false, span);
+                }
+                let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
+                let text = format!("the entity manager.{name}({})", texts.join(", "));
+                let found = self.found(&entity, text, name == "find");
+                if let (Value::Object(object), "getReference") = (&found, name) {
+                    self.set_state(object, REFERENCE);
+                }
+                Some(found)
+            }
+            "persist" | "merge" | "remove" | "persistAndFlush" => {
+                let verb = match name {
+                    "merge" => Verb::Merge,
+                    "remove" => Verb::Remove,
+                    _ => Verb::Persist,
+                };
+                let entity = match &first {
+                    Value::Object(o) => self.entity_of_object(o),
+                    _ => None,
+                };
+                let Some(entity) = entity else {
+                    let why = format!("the class of {} in {name}()", self.text(&first));
+                    let hole = super::querydsl::hole(&self.library.model, &why, span);
+                    self.send(
+                        Box::new(Own {
+                            query: hole,
+                            note: None,
+                        }),
+                        span,
+                    );
+                    return Some(first);
+                };
+                match verb {
+                    Verb::Remove => {
+                        self.one(verb, &entity, first, span);
+                        Some(Value::Unit)
+                    }
+                    _ => Some(self.save(verb, &entity, first, span)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn one(&mut self, verb: Verb, entity: &str, value: V<'p>, span: Span) {
+        self.each(value, &mut |me, value| {
+            if !matches!(value, Value::Null) {
+                me.send_call(verb, entity, Some(&value), false, span);
+            }
+            Value::Unit
+        });
+    }
+
+    fn save(&mut self, verb: Verb, entity: &str, value: V<'p>, span: Span) -> V<'p> {
+        self.each(value, &mut |me, value| {
+            if matches!(value, Value::Null) {
+                return value;
+            }
+            me.send_call(verb, entity, Some(&value), false, span);
+            match &value {
+                Value::Object(object) => {
+                    me.store(object);
+                    value
+                }
+                other => {
+                    let text = me.text(other);
+                    me.found(entity, text, false)
+                }
+            }
+        })
+    }
+
+    fn store_all(&mut self, values: &V<'p>) {
+        if let Value::List(id) = values {
+            for (_, value) in &self.lists[*id] {
+                if let Value::Object(object) = self.settle(value.clone()) {
+                    self.store(&object);
+                }
+            }
+        }
+    }
+
+    fn id_name(&self, entity: &str) -> String {
+        let id = self.library.model.entities[entity].id();
+        id.map_or("id".into(), |id| id.name.clone())
+    }
+
+    fn text_query(&self, text: &str, entity: &str, span: Span) -> Option<Query> {
+        let find = |name: &str| (name == "X").then(|| entity.to_string());
+        let text = text.replace("{}", "X");
+        super::jpql::parse(&text, &self.library.model, &find, span).ok()
+    }
+
+    fn send_text(
+        &mut self,
+        text: &str,
+        entity: &str,
+        note: Option<&str>,
+        span: Span,
+    ) -> Option<()> {
+        let query = self.text_query(text, entity, span)?;
+        self.send_own(query, note, span);
+        Some(())
+    }
+
+    fn send_own(&mut self, query: Query, note: Option<&str>, span: Span) {
+        let model = self.library.model.clone();
+        for query in statements(&model, query) {
+            let note = note.map(String::from);
+            self.send(Box::new(Own { query, note }), span);
+        }
+    }
+
+    /// `findAll(sort)` and `findAll(pageable)`
+    fn find_all(&mut self, entity: &str, value: &V<'p>, span: Span) -> Option<()> {
+        let text = self.text(value);
+        let is_sort = match value {
+            Value::Object(_) | Value::List(_) => return None,
+            _ => !text.contains("Page") && text.to_lowercase().contains("sort"),
+        };
+        let mut paging = Paging::named(text.clone(), is_sort);
+        paging.is_made = text.contains("PageRequest.of(");
+        paging.settle(&text);
+        self.ask_for_all(entity, paging, span);
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

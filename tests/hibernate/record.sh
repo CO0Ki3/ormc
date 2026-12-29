@@ -14,4 +14,6 @@ for database in MySQL PostgreSQL; do
     other shop.loads.Main $database 10 > "expected.batches.$end"
     # Every kind of association in every clause.
     other shop.loads.Kinds $database > "expected.kinds.$end"
+    # What is sent without a query, for each kind of entity and each state of the object.
+    other shop.saves.Main $database > "expected.saves.$end"
 done

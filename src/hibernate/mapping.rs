@@ -67,6 +67,7 @@ fn key(ty: &Type, before: usize) -> String {
 #[derive(Debug)]
 pub struct Entity {
     pub name: String,
+    pub class: String,
     pub table: String,
     pub schema: Option<String>,
     pub catalog: Option<String>,
@@ -81,6 +82,82 @@ pub struct Entity {
     pub is_final: Option<bool>,
     /// What about the entity ormc does not translate.
     pub holes: Vec<String>,
+    pub saving: Saving,
+}
+
+/// What an entity says about the statements that write it.
+#[derive(Debug, Default, Clone)]
+pub struct Saving {
+    /// Only columns with a value are in an insert, and only those that changed in an update.
+    pub few_inserted: bool,
+    pub few_updated: bool,
+    /// Changes are not written.
+    pub is_immutable: bool,
+    /// The object itself says whether it is new.
+    pub says_new: bool,
+    /// The text of `@SQLDelete`.
+    pub delete: Option<String>,
+    /// What is not translated about it, which only matters for writing.
+    pub holes: Vec<String>,
+}
+
+/// How a property is written.
+#[derive(Debug, Clone)]
+pub struct Write {
+    pub in_insert: bool,
+    pub in_update: bool,
+    /// What is done to the entity, it does to what the property holds.
+    pub persists: bool,
+    pub merges: bool,
+    pub removes: bool,
+    /// What is no longer in it is deleted.
+    pub orphans: bool,
+    pub is_version: bool,
+    /// `@MapsId`: the id is that of the entity that it leads to.
+    pub shares_id: bool,
+    /// Where an id comes from.
+    pub id_from: IdFrom,
+    pub hole: Option<String>,
+}
+
+impl Default for Write {
+    fn default() -> Write {
+        Write {
+            in_insert: true,
+            in_update: true,
+            persists: false,
+            merges: false,
+            removes: false,
+            orphans: false,
+            is_version: false,
+            shares_id: false,
+            id_from: IdFrom::Code,
+            hole: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum IdFrom {
+    /// Nothing gives it one, so the code has to.
+    Code,
+    /// The column counts by itself.
+    Column,
+    /// Made without asking the database.
+    Random,
+    /// With how many numbers are taken at a time. Without a name, the table gives it one.
+    Sequence {
+        name: Option<String>,
+        block: u64,
+    },
+    Table {
+        table: String,
+        /// The column with the names, and the one with the numbers.
+        key: String,
+        value: String,
+        block: u64,
+    },
+    Unknown(String),
 }
 
 /// How an entity shares its tables with those it inherits from.
@@ -92,6 +169,8 @@ pub struct Family {
     value: Option<String>,
     /// The column that says which entity a row is, if one table has several.
     pub kind: Option<String>,
+    /// The kind of exactly this entity.
+    pub own: Option<String>,
     /// The kinds that belong to this entity, unless all do.
     pub only: Vec<String>,
     /// The table of the entity it inherits from, if that has its own.
@@ -113,6 +192,7 @@ pub struct Property {
     pub kind: PropertyKind,
     /// How what it leads to is loaded, if that is more than a value.
     pub loading: Option<Loading>,
+    pub write: Write,
 }
 
 /// When and how Hibernate loads what an association leads to.
@@ -292,6 +372,13 @@ impl Entity {
 
     pub fn property(&self, name: &str) -> Option<&Property> {
         self.properties.iter().find(|p| p.name == name)
+    }
+
+    /// Whether the code gives the id, and nothing else tells whether there is a row.
+    pub fn has_free_id(&self) -> bool {
+        let tells = |p: &Property| p.write.is_version || !p.id && p.write.shares_id;
+        self.id().is_some_and(|id| id.write.id_from == IdFrom::Code)
+            && !self.properties.iter().any(tells)
     }
 
     pub fn id(&self) -> Option<&Property> {
@@ -510,6 +597,7 @@ impl Model {
                         _ => is_final,
                     },
                     name: text(entity, "name").unwrap_or_else(|| decl.name.clone()),
+                    class: decl.name.clone(),
                     table: String::new(),
                     properties: vec![],
                     schema: None,
@@ -517,6 +605,10 @@ impl Model {
                     restriction: None,
                     family: Family::default(),
                     holes: vec![],
+                    saving: Saving {
+                        says_new: names.extends(*ty, &|t| t == "Persistable"),
+                        ..Saving::default()
+                    },
                 };
                 let find = |name: &str| annotation(&annotations, name);
                 if let Some(ExprKind::Member { name, .. } | ExprKind::Name(name)) =
@@ -620,6 +712,7 @@ impl Model {
                     table = root.table.clone();
                     let kind = root.family.discriminator.clone();
                     family.kind = Some(kind.unwrap_or_else(|| "dtype".into()));
+                    family.own = Some(me.family.value.clone().unwrap_or_else(|| me.name.clone()));
                     if line.len() > 1 {
                         let value = me.family.value.clone();
                         family.only.push(value.unwrap_or_else(|| me.name.clone()));
@@ -826,11 +919,35 @@ fn add_type<'p>(ty: Type<'p>, reader: &Reader<'_, 'p>, entity: &mut Entity) {
             .holes
             .push(format!("@SecondaryTable on {}", decl.name));
     }
+    // What a class above that is no entity itself says about the statements is not heard.
+    let is_own = annotation(&annotations, "Entity").is_some();
+    let saving = &mut entity.saving;
+    let has = |name: &str| is_own && annotation(&annotations, name).is_some();
+    saving.few_inserted |= has("DynamicInsert");
+    saving.few_updated |= has("DynamicUpdate");
+    saving.is_immutable |= has("Immutable");
+    if let Some(asked) = annotation(&annotations, "SQLDelete").filter(|_| is_own) {
+        match text(Some(asked), "sql") {
+            Some(sql) => saving.delete = Some(sql),
+            None => saving.holes.push(format!("@SQLDelete on {}", decl.name)),
+        }
+    }
+    for name in [
+        "SQLInsert",
+        "SQLUpdate",
+        "SQLDeleteAll",
+        "OptimisticLocking",
+        "RowId",
+    ] {
+        if has(name) {
+            saving.holes.push(format!("@{name} on {}", decl.name));
+        }
+    }
     if annotation(&annotations, "SoftDelete").is_some() {
         entity.holes.push(format!("@SoftDelete on {}", decl.name));
     }
     for (name, argument) in [("SQLRestriction", "value"), ("Where", "clause")] {
-        if let Some(found) = annotation(&annotations, name) {
+        if let Some(found) = annotation(&annotations, name).filter(|_| is_own) {
             match text(Some(found), argument) {
                 Some(sql) => entity.restriction = Some(sql),
                 None => entity.holes.push(format!("@{name} on {}", decl.name)),
@@ -1135,6 +1252,7 @@ fn composite(annotations: &[Annotation], name: &str) -> PropertyKind {
         above: 0,
         kind: PropertyKind::Column(column),
         loading: None,
+        write: Write::default(),
     });
     PropertyKind::Embedded(parts.collect())
 }
@@ -1253,6 +1371,196 @@ fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Propert
             }),
         kind,
         loading: loading(&annotations, ty, of.file),
+        write: write(
+            field,
+            of,
+            &annotations,
+            ty.map_or("", |t| short(&t.name)),
+            reader,
+        ),
+    }
+}
+
+/// How a property is written, from its annotations and the type of the field.
+fn write<'p>(
+    field: &Field,
+    of: Type<'p>,
+    annotations: &[Annotation],
+    ty: &str,
+    reader: &Reader<'_, 'p>,
+) -> Write {
+    let has = |name: &str| annotation(annotations, name);
+    let associations = ["OneToOne", "ManyToOne", "OneToMany", "ManyToMany"];
+    let association = associations.iter().find_map(|name| has(name));
+    let mut write = Write::default();
+    let mut cascade = |e: &ExprKind| match last_name(e) {
+        Some("ALL") => (write.persists, write.merges, write.removes) = (true, true, true),
+        Some("PERSIST") => write.persists = true,
+        Some("MERGE") => write.merges = true,
+        Some("REMOVE") => write.removes = true,
+        Some("REFRESH" | "DETACH") => {}
+        _ => write.hole = Some(format!("what {} cascades", field.name)),
+    };
+    match association.and_then(|a| value(a, "cascade")) {
+        Some(ExprKind::Array(items)) => items.iter().for_each(|e| cascade(&e.kind)),
+        Some(one) => cascade(one),
+        None => {}
+    }
+    let is = |annotation: Option<&Annotation>, name: &str, wanted: bool| {
+        let said = annotation.and_then(|a| value(a, name));
+        matches!(said, Some(ExprKind::Literal(Literal::Bool(b))) if *b == wanted)
+    };
+    write.orphans = is(association, "orphanRemoval", true);
+    let column = has("Column").or(has("JoinColumn"));
+    write.in_insert = !is(column, "insertable", false);
+    write.in_update = !is(column, "updatable", false);
+    write.is_version = has("Version").is_some();
+    write.shares_id = has("MapsId").is_some();
+    for name in [
+        "Cascade",
+        "Generated",
+        "GeneratedColumn",
+        "ColumnTransformer",
+        "CurrentTimestamp",
+    ] {
+        if has(name).is_some() {
+            write.hole = Some(format!("@{name} of {}", field.name));
+        }
+    }
+    let from_database = |a: &Annotation| value(a, "source").and_then(last_name) == Some("DB");
+    if [has("CreationTimestamp"), has("UpdateTimestamp")]
+        .into_iter()
+        .flatten()
+        .any(from_database)
+    {
+        write.hole = Some(format!("the time that the database gives {}", field.name));
+    }
+    if has("Id").or(has("EmbeddedId")).is_some() {
+        write.id_from = id_from(mapped(field, of.decl), of, ty, reader);
+    }
+    write
+}
+
+/// Where an id comes from. `raw` has all annotations of the field.
+fn id_from<'p>(raw: &[Annotation], of: Type<'p>, ty: &str, reader: &Reader<'_, 'p>) -> IdFrom {
+    let has = |name: &str| annotation(raw, name);
+    for name in ["UuidGenerator", "Tsid"] {
+        if has(name).is_some() {
+            return IdFrom::Random;
+        }
+    }
+    let Some(asked) = has("GeneratedValue") else {
+        // Annotations of others can make ids as well.
+        let known = [
+            "Id",
+            "Column",
+            "EmbeddedId",
+            "Type",
+            "JdbcTypeCode",
+            "Comment",
+            "Size",
+        ];
+        let other = raw
+            .iter()
+            .find(|a| short(&a.name).contains("Generat") && !known.contains(&short(&a.name)));
+        return other.map_or(IdFrom::Code, |a| {
+            IdFrom::Unknown(format!("the ids of @{}", short(&a.name)))
+        });
+    };
+    let strategy = value(asked, "strategy").map(|e| last_name(e).unwrap_or("?"));
+    let named = match value(asked, "generator") {
+        None => None,
+        Some(_) => match text(Some(asked), "generator") {
+            Some(name) => Some(name),
+            None => return IdFrom::Unknown("the name of a generator".into()),
+        },
+    };
+    let numbered = [
+        "Long",
+        "long",
+        "Int",
+        "int",
+        "Integer",
+        "Short",
+        "short",
+        "BigInteger",
+    ];
+    if let Some(name) = &named {
+        // On the field, the class, or anywhere else in the program.
+        let mut all: Vec<&Annotation> = raw.iter().chain(&of.decl.annotations).collect();
+        for ty in &reader.names.types {
+            all.extend(&ty.decl.annotations);
+            all.extend(ty.decl.fields.iter().flat_map(|f| mapped(f, ty.decl)));
+        }
+        let is_it = |a: &&&Annotation| text(Some(a), "name").as_ref() == Some(name);
+        let find = |kind: &str| {
+            all.iter()
+                .filter(|a| short(&a.name) == kind)
+                .find(is_it)
+                .copied()
+        };
+        if let Some(sequence) = find("SequenceGenerator") {
+            return match block(sequence) {
+                Some(block) => IdFrom::Sequence {
+                    name: Some(snake_case(
+                        &text(Some(sequence), "sequenceName").unwrap_or(name.clone()),
+                    )),
+                    block,
+                },
+                None => IdFrom::Unknown("the size of a block of ids".into()),
+            };
+        }
+        if let Some(table) = find("TableGenerator") {
+            let or = |name: &str, other: &str| {
+                snake_case(&text(Some(table), name).unwrap_or(other.into()))
+            };
+            return match block(table) {
+                Some(block) => IdFrom::Table {
+                    table: or("table", "hibernate_sequences"),
+                    key: or("pkColumnName", "sequence_name"),
+                    value: or("valueColumnName", "next_val"),
+                    block,
+                },
+                None => IdFrom::Unknown("the size of a block of ids".into()),
+            };
+        }
+        if let Some(own) = find("GenericGenerator") {
+            let how = text(Some(own), "strategy")
+                .unwrap_or_default()
+                .to_lowercase();
+            return match how.contains("uuid") {
+                true => IdFrom::Random,
+                false => IdFrom::Unknown(format!("the generator {name}")),
+            };
+        }
+        if strategy != Some("IDENTITY") && strategy != Some("UUID") {
+            return IdFrom::Unknown(format!("the generator {name}"));
+        }
+    }
+    match strategy {
+        Some("IDENTITY") => IdFrom::Column,
+        Some("UUID") => IdFrom::Random,
+        None | Some("AUTO") if ty == "UUID" => IdFrom::Random,
+        None | Some("AUTO" | "SEQUENCE") if numbered.contains(&ty) => IdFrom::Sequence {
+            name: None,
+            block: 50,
+        },
+        Some("TABLE") => IdFrom::Table {
+            table: "hibernate_sequences".into(),
+            key: "sequence_name".into(),
+            value: "next_val".into(),
+            block: 50,
+        },
+        _ => IdFrom::Unknown("how the id is made".into()),
+    }
+}
+
+/// How many numbers a generator takes at a time.
+fn block(generator: &Annotation) -> Option<u64> {
+    match value(generator, "allocationSize") {
+        None => Some(50),
+        Some(ExprKind::Literal(Literal::Number(n))) => n.parse().ok(),
+        Some(_) => None,
     }
 }
 

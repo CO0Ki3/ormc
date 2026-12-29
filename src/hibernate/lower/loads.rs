@@ -101,7 +101,14 @@ pub fn after_query(query: &Query, model: &Model, dialect: &dyn sql::Dialect) -> 
     for root in roots {
         lowering.not_fetched(root, None, only_fetched, &mut open);
     }
-    all_loads(open, Some((&lowering, &select)), model, dialect, span)
+    all_loads(
+        open,
+        Some((&lowering, &select)),
+        model,
+        dialect,
+        span,
+        false,
+    )
 }
 
 /// What follows a query in SQL whose rows become an entity.
@@ -115,7 +122,75 @@ pub fn after_rows(
     lowering.add(entity.into(), None, None, None, None, &mut vec![]);
     let mut open = vec![];
     lowering.not_fetched(0, None, false, &mut open);
-    all_loads(open, None, model, dialect, span)
+    all_loads(open, None, model, dialect, span, false)
+}
+
+/// The statement that gets one object by its id, and what follows it.
+pub(super) struct ById {
+    pub one: Select,
+    pub then: Vec<Load>,
+}
+
+/// With what the object wants at once. If another object is merged into it, that is also
+/// what this cascades to.
+pub(super) fn by_id(
+    entity: &str,
+    is_merge: bool,
+    model: &Model,
+    dialect: &dyn sql::Dialect,
+    span: Span,
+) -> ById {
+    let mut loader = Loader::new(model, dialect, span);
+    loader.is_merge = is_merge;
+    let mut columns = vec![];
+    let (index, column) = loader.entity_by(entity, None, &mut columns);
+    let param = |text: &str| Sql::Param(text.into());
+    let id = model.entities.get(entity).and_then(|e| e.id());
+    let test = match id.map(|p| &p.kind) {
+        // Several columns are one key.
+        Some(kind @ PropertyKind::Embedded(_)) => {
+            let mut keys = vec![];
+            let alias = loader.lowering.levels[0][index].alias.clone();
+            loader.lowering.property_columns(&alias, kind, &mut keys);
+            let values = keys.iter().map(|_| param("id")).collect();
+            loader.holes.clear();
+            Sql::In {
+                value: Box::new(Sql::List(keys)),
+                not: false,
+                values: vec![Sql::List(values)],
+            }
+        }
+        _ => Sql::compare(column, "=", param("id")),
+    };
+    let one = loader.finish(columns);
+    let one = Select {
+        filter: loader.filter(index, test),
+        ..one
+    };
+    let then = all_loads(loader.open, None, model, dialect, span, true);
+    ById { one, then }
+}
+
+/// The statement that gets a collection by the id of its owner, and what follows it.
+pub(super) fn collection_of(
+    owner: &str,
+    property: &Property,
+    model: &Model,
+    dialect: &dyn sql::Dialect,
+    span: Span,
+) -> ById {
+    let mut loader = Loader::new(model, dialect, span);
+    loader.is_collection = true;
+    let open = Open {
+        owner: owner.into(),
+        property,
+        alias: None,
+        from: None,
+    };
+    let start = Start::Collection(owner.into(), property.name.clone());
+    let (one, _) = loader.load(&start, &open, "id", None);
+    let then = all_loads(loader.open, None, model, dialect, span, false);
+    ById { one, then }
 }
 
 fn all_loads(
@@ -124,6 +199,7 @@ fn all_loads(
     model: &Model,
     dialect: &dyn sql::Dialect,
     span: Span,
+    is_one: bool,
 ) -> Vec<Load> {
     let mut plans: Vec<Plan> = vec![];
     let mut waiting = VecDeque::from(open);
@@ -156,15 +232,10 @@ fn all_loads(
             continue;
         }
         let loader = |aliases| {
-            let mut lowering = Lowering::new(model, dialect.depth(), span);
-            lowering.aliases = aliases;
-            Loader {
-                lowering,
-                rows: Rows::One,
-                is_collection: matches!(start, Start::Collection(..)),
-                open: vec![],
-                holes: vec![],
-            }
+            let mut loader = Loader::new(model, dialect, span);
+            loader.lowering.aliases = aliases;
+            loader.is_collection = matches!(start, Start::Collection(..));
+            loader
         };
         let select = query.map(|(_, select)| select);
         let mut first = loader(HashMap::new());
@@ -198,7 +269,7 @@ fn all_loads(
             from: vec![open.from],
         });
     }
-    one_at_a_time(&mut plans);
+    one_at_a_time(&mut plans, is_one);
     plans
         .into_iter()
         .flat_map(Plan::loads)
@@ -208,13 +279,13 @@ fn all_loads(
 
 /// Hibernate only waits for as many keys as the rows before have. What is left from a load of
 /// one row cannot be several, unless two associations lead to the same entity.
-fn one_at_a_time(plans: &mut [Plan]) {
+fn one_at_a_time(plans: &mut [Plan], is_one: bool) {
     let mut several = vec![false; plans.len()];
     loop {
         let from = |plan: &Plan| {
             let mut all = plan.from.iter().enumerate();
             all.any(|(i, from)| match from {
-                None => true,
+                None => !is_one || plan.from[..i].contains(from),
                 Some(at) => {
                     let before: &Plan = &plans[*at];
                     let is_batch = before.several.is_some() && several[*at];
@@ -550,25 +621,26 @@ struct Loader<'m> {
     lowering: Lowering<'m>,
     rows: Rows,
     is_collection: bool,
+    /// What a merge cascades to is wanted as well.
+    is_merge: bool,
     open: Vec<Open<'m>>,
     holes: Vec<Sql>,
 }
 
 impl<'m> Loader<'m> {
-    /// The forms for one key and for several, if there is one for that.
-    fn load(
-        &mut self,
-        start: &Start,
-        open: &Open,
-        key: &str,
-        query: Option<&Select>,
-    ) -> (Select, Option<(Select, bool)>) {
-        let mut columns = vec![];
-        let (index, column) = match start {
-            Start::Entity(entity) => self.entity_by(entity, None, &mut columns),
-            Start::ByKey(entity, property) => self.entity_by(entity, Some(property), &mut columns),
-            Start::Collection(..) => self.collection(open, &mut columns),
-        };
+    fn new(model: &'m Model, dialect: &dyn sql::Dialect, span: Span) -> Loader<'m> {
+        Loader {
+            lowering: Lowering::new(model, dialect.depth(), span),
+            rows: Rows::One,
+            is_collection: false,
+            is_merge: false,
+            open: vec![],
+            holes: vec![],
+        }
+    }
+
+    /// The statement without a condition.
+    fn finish(&mut self, columns: Vec<Sql>) -> Select {
         let mut unique: Vec<Sql> = vec![];
         for column in columns {
             if !unique.contains(&column) {
@@ -584,24 +656,39 @@ impl<'m> Loader<'m> {
                 }
             }
         }
-        let from = self.lowering.tables();
-        let source = &self.lowering.levels[0][index];
-        let (kind, restriction) = (source.kind.clone(), source.restriction.clone());
-        let one = Select {
+        Select {
             columns: unique,
-            from,
+            from: self.lowering.tables(),
             orders,
             holes: std::mem::take(&mut self.holes),
             ..Select::default()
+        }
+    }
+
+    /// The condition for some keys, with what all rows of the source have to meet.
+    fn filter(&self, index: usize, keys: Sql) -> Option<Sql> {
+        let source = &self.lowering.levels[0][index];
+        let all = source.kind.iter().cloned().chain([keys]);
+        flat(all.chain(source.restriction.clone()).collect())
+    }
+
+    /// The forms for one key and for several, if there is one for that.
+    fn load(
+        &mut self,
+        start: &Start,
+        open: &Open,
+        key: &str,
+        query: Option<&Select>,
+    ) -> (Select, Option<(Select, bool)>) {
+        let mut columns = vec![];
+        let (index, column) = match start {
+            Start::Entity(entity) => self.entity_by(entity, None, &mut columns),
+            Start::ByKey(entity, property) => self.entity_by(entity, Some(property), &mut columns),
+            Start::Collection(..) => self.collection(open, &mut columns),
         };
+        let one = self.finish(columns);
         let by = |keys: Sql| Select {
-            filter: flat(
-                kind.iter()
-                    .cloned()
-                    .chain([keys])
-                    .chain(restriction.clone())
-                    .collect(),
-            ),
+            filter: self.filter(index, keys),
             ..one.clone()
         };
         let param = || Sql::Param(key.into());
@@ -884,7 +971,8 @@ impl<'m> Loader<'m> {
                 Rows::OfSet => loading.holds != Holds::Bag,
                 Rows::OfBag => false,
             };
-        let is_joined = loading.fetch == Fetch::AtOnce
+        let is_wanted = loading.fetch == Fetch::AtOnce || self.is_merge && property.write.merges;
+        let is_joined = is_wanted
             && loading.style == Style::Join
             && self.lowering.depth.is_none_or(|most| depth <= most)
             && fits
@@ -909,7 +997,9 @@ impl<'m> Loader<'m> {
             let alias = self.lowering.reach(alias, property.above);
             self.lowering.property_columns(&alias, &property.kind, out);
         }
-        if self.lowering.is_wanted(property, loading, false) {
+        // The key of a stand-in is enough for a merge that goes no further.
+        let is_merged = self.is_merge && property.write.merges && !is_back;
+        if self.lowering.is_wanted(property, loading, false) || is_merged {
             self.open.push(Open {
                 owner: name.into(),
                 property,

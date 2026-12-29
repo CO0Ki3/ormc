@@ -17,6 +17,8 @@ pub enum Test {
     Null,
     /// Equal to a constant.
     Is(String),
+    /// In what state it is, in a word: `new`.
+    Being(String),
     /// Any other question, in full: `name.isBlank()`.
     Holds(String),
 }
@@ -543,6 +545,7 @@ impl std::fmt::Display for Atom {
         match &self.test {
             Test::Null => write!(f, "{} == null", self.subject),
             Test::Is(value) => write!(f, "{} == {value}", self.subject),
+            Test::Being(state) => write!(f, "{} is {state}", self.subject),
             Test::Holds(text) => write!(f, "{text}"),
         }
     }
@@ -554,6 +557,7 @@ fn answer(atom: &Atom, yes: bool) -> String {
         _ if yes => atom.to_string(),
         Test::Null => format!("{} != null", atom.subject),
         Test::Is(value) => format!("{} != {value}", atom.subject),
+        Test::Being(state) => format!("{} is not {state}", atom.subject),
         Test::Holds(text) if text.contains(' ') => format!("!({text})"),
         Test::Holds(text) => format!("!{text}"),
     }

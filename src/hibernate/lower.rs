@@ -2,8 +2,10 @@
 //! columns, the way Hibernate 6 does it. How that is written is up to `sql.rs`.
 
 mod loads;
+mod writes;
 
 pub use loads::{Load, after_query, after_rows};
+pub use writes::{Held, Known, What, common, steps};
 
 use super::mapping::{Entity, Model, Property, PropertyKind};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
@@ -651,6 +653,13 @@ impl<'m> Lowering<'m> {
             ClauseKind::Where(e) => Some(e),
             _ => None,
         });
+        let changed = self.levels[0].first().map(|s| s.entity.clone());
+        let changed = changed.and_then(|name| self.entity(&name));
+        let shares = |e: &Entity| !e.family.above.is_empty() || !e.family.below.is_empty();
+        if changed.is_some_and(|e| shares(e) && e.family.kind.is_none()) {
+            // Hibernate collects the ids in a temporary table first.
+            holes.push(self.hole("a change of many rows in several tables"));
+        }
         let from = self.tables();
         let filter = self.with_restrictions(filter, true);
         match verb {

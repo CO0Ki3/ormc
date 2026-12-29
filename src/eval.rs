@@ -57,6 +57,16 @@ pub trait Statements {
         vec![]
     }
 
+    /// Whether no query is written for it, as with `save(order)`.
+    fn is_call(&self) -> bool {
+        false
+    }
+
+    /// How often the statement is sent, in words, if that is not once.
+    fn first(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> String {
+        String::new()
+    }
+
     /// What the ORM loads by itself right after that statement.
     fn loads(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> Vec<Load> {
         vec![]
@@ -133,6 +143,12 @@ pub trait Library<'p>: Sized {
 
     /// A call that was followed only in part, since it takes too long.
     fn gave_up(_me: &mut Interpreter<'p, Self>, _callee: Callee<'p>) {}
+
+    /// An object was made, by code that has its source.
+    fn made(_me: &mut Interpreter<'p, Self>, _object: &Object<'p, Self::Part>) {}
+
+    /// Code without source gets an object, and may change what is in it.
+    fn leaves(_me: &mut Interpreter<'p, Self>, _object: &Object<'p, Self::Part>) {}
 
     /// The end of a function that is reported on its own, and what it gives back. Without
     /// a function it is the value of a variable outside of them.
@@ -726,6 +742,8 @@ pub struct Interpreter<'p, L: Library<'p>> {
     running: Vec<&'p Function>,
     /// Private functions that were followed to their end from somewhere, by their address.
     reached: HashSet<*const Function>,
+    /// The statement that is followed right now.
+    line: Span,
     depth: usize,
     steps: usize,
     /// `steps` must not go beyond this.
@@ -754,6 +772,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         function: String::new(),
         running: vec![],
         reached: HashSet::new(),
+        line: Span::NOWHERE,
         depth: 0,
         steps: 0,
         limit: STEPS,
@@ -977,6 +996,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             self.given = Guard::ALWAYS;
             self.path = Guard::ALWAYS;
             self.send_unknown(why, span);
+        }
+    }
+
+    /// The functions that are followed right now, the outermost one first.
+    pub fn running(&self) -> &[&'p Function] {
+        &self.running
+    }
+
+    /// Where something is, or at least the statement that leads there.
+    pub fn place(&self, span: Span) -> Span {
+        match span == Span::NOWHERE {
+            true => self.line,
+            false => span,
         }
     }
 
@@ -1344,7 +1376,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 return;
             }
             let path = std::mem::replace(&mut self.path, alive);
+            let line = std::mem::replace(&mut self.line, stmt.span);
             self.stmt(stmt, scope);
+            self.line = line;
             self.path = path;
         }
     }
@@ -1364,6 +1398,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return Value::Unit;
         }
         let path = std::mem::replace(&mut self.path, alive);
+        self.line = last.span;
         let value = match &last.kind {
             StmtKind::Expr(e) => self.eval(e, scope),
             StmtKind::If {
@@ -3007,6 +3042,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.run(callee, Some(ty), this, vars);
             }
         }
+        L::made(self, &object);
         Value::Object(object)
     }
 
@@ -3034,6 +3070,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         part = Some(format!("the result of {text}"));
                     }
                 }
+                Value::Object(object) => L::leaves(self, &object),
                 value if self.is_part(&value) => part = Some(format!("the result of {text}")),
                 _ => {}
             }

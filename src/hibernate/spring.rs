@@ -698,6 +698,13 @@ impl Paging {
         }
     }
 
+    /// Reads the order from the argument itself, if that says it.
+    pub fn settle(&mut self, text: &str) {
+        if let Some(asked) = orders::written(text) {
+            self.asked = asked;
+        }
+    }
+
     fn of(function: &Function) -> Paging {
         let named = |names: &[&str]| {
             let is = |p: &&Param| {

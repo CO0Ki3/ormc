@@ -7,6 +7,7 @@
 //!   and columns.
 //! - `sql` writes the tree for a database.
 
+mod calls;
 mod criteria;
 mod jpql;
 mod lower;
@@ -31,10 +32,7 @@ pub use version::{others as other_versions, versions};
 
 pub fn find(program: &Program) -> Vec<Sent> {
     let model = Rc::new(mapping::Model::new(program));
-    let mut sent = interpret(
-        program,
-        querydsl::QueryDsl::new(model.clone(), mapping::named_queries(program)),
-    );
+    let mut sent = interpret(program, querydsl::QueryDsl::new(model.clone(), program));
     sent.extend(spring::find(program, &model));
     sent
 }

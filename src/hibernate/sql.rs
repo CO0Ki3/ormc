@@ -27,6 +27,23 @@ pub enum Query {
         filter: Option<Expr>,
         holes: Vec<Expr>,
     },
+    // One row for one object, without an alias.
+    Insert {
+        into: TableName,
+        /// Columns with their values.
+        values: Vec<(Expr, Expr)>,
+    },
+    UpdateRow {
+        of: TableName,
+        set: Vec<(Expr, Expr)>,
+        by: Vec<(Expr, Expr)>,
+    },
+    DeleteRow {
+        from: TableName,
+        by: Vec<(Expr, Expr)>,
+    },
+    /// Written by somebody else.
+    Text(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

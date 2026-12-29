@@ -6,14 +6,14 @@ use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use super::sql;
 use super::text::{Entities, Piece, Rope};
 use crate::eval::{
-    self, Interpreter, Library, Statements, Value, choice, lower_first, symbol, unknown,
+    self, Interpreter, Library, Object, Statements, Value, choice, lower_first, symbol, unknown,
 };
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
-use crate::names::{Type, last, parent};
-use crate::program::{BinaryOp, File, FileId, Literal, Span, TypeRef, UnaryOp};
+use crate::names::{Names, Type, last, parent};
+use crate::program::{BinaryOp, File, FileId, Function, Literal, Program, Span, TypeRef, UnaryOp};
 use crate::report::{Dialect, Load, Statement};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// What QueryDSL makes while the code is followed.
@@ -27,6 +27,11 @@ pub struct QueryDsl<'p> {
     pub texts: Vec<Rope>,
     pub typed: Vec<Typed>,
     pub specs: Vec<V<'p>>,
+    /// Objects in an `Optional`, and those that a builder of Lombok makes.
+    pub kept: Vec<V<'p>>,
+    /// The names of the repositories, and the functions that run in a transaction.
+    pub repositories: HashSet<String>,
+    pub transactional: HashSet<*const Function>,
     /// The texts of `@NamedQuery`, and whether they are SQL.
     pub named: HashMap<String, (String, bool)>,
     /// The entities by their names in the file of the last text.
@@ -57,6 +62,9 @@ pub enum Part {
     Text(Rc<Rope>),
     Building(usize),
     Spec(Rc<Spec>),
+    /// By their numbers in `kept`.
+    Optional(usize),
+    Making(usize),
     /// A value with the number of the list that it is looked for in.
     In(Rc<Expr>, usize),
 }
@@ -358,10 +366,14 @@ impl<'p> QueryDsl<'p> {
         self.loops.last().is_some_and(|(.., texts)| id < *texts)
     }
 
-    pub fn new(model: Rc<Model>, named: HashMap<String, (String, bool)>) -> QueryDsl<'p> {
+    pub fn new(model: Rc<Model>, program: &Program) -> QueryDsl<'p> {
+        let names = Names::new(program);
         QueryDsl {
+            named: super::mapping::named_queries(program),
+            repositories: super::calls::repositories(&names, &model),
+            transactional: super::calls::transactional(&names),
+            kept: vec![],
             model,
-            named,
             criteria: vec![],
             roots: vec![],
             texts: vec![],
@@ -390,6 +402,9 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
+        if super::calls::uses_repository(file, &me.library.repositories) {
+            return true;
+        }
         file.imports.iter().any(|i| {
             let (of, name) = (last(parent(&i.path)), last(&i.path));
             let q_type = me.q_type(file, of).or(me.q_type(file, name));
@@ -422,6 +437,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         self.texts.clear();
         self.typed.clear();
         self.specs.clear();
+        self.kept.clear();
         self.loops.clear();
     }
 
@@ -472,6 +488,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
             Part::Text(rope) => rope_text(rope),
             Part::Building(id) => rope_text(&me.library.texts[*id]),
             Part::Spec(_) => "a specification".into(),
+            Part::Optional(id) | Part::Making(id) => me.text(&me.library.kept[*id]),
             Part::In(..) => "a condition".into(),
         }
     }
@@ -696,6 +713,14 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         me.construct_library(ty, args, span)
     }
 
+    fn made(me: &mut Interpreter<'p, Self>, object: &Object<'p, Part>) {
+        Interpreter::made(me, object);
+    }
+
+    fn leaves(me: &mut Interpreter<'p, Self>, object: &Object<'p, Part>) {
+        Interpreter::leaves(me, object);
+    }
+
     fn escape(me: &mut Interpreter<'p, Self>, part: &Part, to: &str, span: Span) {
         match part {
             Part::Query(id) => {
@@ -727,19 +752,24 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn hole(&self, why: &str, span: Span) -> Box<dyn Statements> {
-        Box::new(Hibernate {
-            model: self.model.clone(),
-            query: Query {
-                verb: Verb::Select,
-                jpql: false,
-                clauses: vec![Clause {
-                    guard: Guard::ALWAYS,
-                    kind: ClauseKind::Hole(why.into()),
-                    span,
-                }],
-            },
-        })
+        hole(&self.model, why, span)
     }
+}
+
+/// A query of which nothing is known but the reason for that.
+pub fn hole(model: &Rc<Model>, why: &str, span: Span) -> Box<dyn Statements> {
+    Box::new(Hibernate {
+        model: model.clone(),
+        query: Query {
+            verb: Verb::Select,
+            jpql: false,
+            clauses: vec![Clause {
+                guard: Guard::ALWAYS,
+                kind: ClauseKind::Hole(why.into()),
+                span,
+            }],
+        },
+    })
 }
 
 impl<'p> Interpreter<'p, QueryDsl<'p>> {
@@ -834,6 +864,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 _ => symbol(format!("{}.{name}()", rope_text(rope))),
             },
             Value::Part(Part::In(_, values)) => self.in_call(object, values, name, &args),
+            Value::Part(Part::Optional(id)) => self.optional_call(id, name, args, span),
+            Value::Part(Part::Making(id)) => self.making_call(id, name, &args),
             Value::Part(Part::Spec(spec)) => self.spec_call((*spec).clone(), name, &args),
             Value::Function(_) if matches!(name, "and" | "or") => {
                 let Some(spec) = self.spec(&object) else {
@@ -865,10 +897,13 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             Value::Symbol(_) if name == "applyPagination" && args.len() == 2 => {
                 self.paginate(&args, span)
             }
-            object => match self.executor_call(&object, name, &args, span) {
-                Some(value) => value,
-                None => self.jvm_call(object, name, args, span),
-            },
+            object => {
+                let sent = self.executor_call(&object, name, &args, span);
+                match sent.or_else(|| self.repository_call(&object, name, &args, span)) {
+                    Some(value) => value,
+                    None => self.jvm_call(object, name, args, span),
+                }
+            }
         }
     }
 
@@ -1405,6 +1440,11 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 let this = matches!(found.decl.kind, crate::program::TypeKind::Object)
                     .then(|| self.object(found, "this".into(), false));
                 return self.call(callee, this, args);
+            }
+            if name == "builder"
+                && let Some(builder) = self.builder_of(found)
+            {
+                return builder;
             }
         }
         let exprs = self.exprs(&args);
