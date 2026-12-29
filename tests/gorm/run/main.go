@@ -34,7 +34,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	for _, target := range []any{shop.NewShapes(db), shop.NewSearch(db), shop.NewWrites(db)} {
+	for _, target := range []any{shop.NewShapes(db), shop.NewSearch(db), shop.NewWrites(db), shop.NewMore(db)} {
 		value := reflect.ValueOf(target)
 		// They come in the order of their names.
 		for i := range value.NumMethod() {

@@ -432,3 +432,97 @@ UPDATE `orders` SET `updated_at`=?,`status`=? WHERE id = ? AND `orders`.`deleted
 UPDATE `orders` SET `updated_at`=?,`status`=?,`remark`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
 UPDATE `orders` SET `updated_at`=?,`status`=?,`total`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
 UPDATE `orders` SET `updated_at`=?,`status`=?,`total`=?,`remark`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- More.ClauseConditions
+SELECT * FROM `orders` WHERE (`status` = ? OR `total` >= ?) AND `remark` <> ? AND `remark` LIKE ? AND `orders`.`deleted_at` IS NULL
+-- More.CollectedKeys
+SELECT * FROM `order_lines` WHERE order_id IN (?)
+SELECT * FROM `order_lines` WHERE order_id IN (NULL)
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+-- More.CollectedRows
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`) VALUES (?,?,?,?)
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`) VALUES (?,?,?,?),(?,?,?,?)
+INSERT INTO `order_lines` (`order_id`,`sku`,`quantity`,`unit_price`) VALUES (?,?,?,?),(?,?,?,?),(?,?,?,?)
+-- More.CountAfterFind
+SELECT * FROM `orders` WHERE total > ? AND `orders`.`deleted_at` IS NULL LIMIT ? OFFSET ?
+SELECT count(*) FROM `orders` WHERE total > ? AND `orders`.`deleted_at` IS NULL 
+-- More.CreateOnce
+INSERT INTO `coupons` (`code`,`deleted_at`) VALUES (?,?)
+SELECT * FROM `customers` WHERE email = ? AND `customers`.`deleted_at` IS NULL ORDER BY `customers`.`id` LIMIT ?
+-- More.GivenAway
+SELECT * FROM `coupons` WHERE `coupons`.`id` = ? AND `coupons`.`deleted_at` = ? ORDER BY `coupons`.`id` LIMIT ?
+-- More.GroupOfGroups
+SELECT * FROM `orders` WHERE ((status = ? AND (total > ? OR total < ?)) OR (remark = ? AND customer_id = ?)) AND `orders`.`deleted_at` IS NULL
+-- More.HavingTwice
+SELECT `status`,count(*) AS count FROM `orders` WHERE `orders`.`deleted_at` IS NULL GROUP BY `status`,`customer_id` HAVING count(*) > ? AND (sum(total) > ? OR sum(total) < ?)
+-- More.Hook
+INSERT INTO `vouchers` (`id`,`code`,`is_deleted`,`deleted_at`) VALUES (?,?,?,?)
+-- More.JoinSubquery
+SELECT `orders`.`id`,`orders`.`total` FROM `orders` JOIN (SELECT `order_id` FROM `order_lines` WHERE quantity > ? GROUP BY `order_id`) AS big ON big.order_id = orders.id WHERE orders.total > ?
+-- More.LimitedDelete
+DELETE FROM `order_lines` WHERE quantity = ? ORDER BY id LIMIT ?
+-- More.ModelDelete
+UPDATE `orders` SET `deleted_at`=? WHERE status = ? AND `orders`.`deleted_at` IS NULL
+UPDATE `orders` SET `deleted_at`=? WHERE status = ? AND `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL
+-- More.NestedJoin
+SELECT `order_lines`.`id`,`order_lines`.`order_id`,`order_lines`.`sku`,`order_lines`.`quantity`,`order_lines`.`unit_price`,`Order`.`id` AS `Order__id`,`Order`.`created_at` AS `Order__created_at`,`Order`.`updated_at` AS `Order__updated_at`,`Order`.`deleted_at` AS `Order__deleted_at`,`Order`.`customer_id` AS `Order__customer_id`,`Order`.`status` AS `Order__status`,`Order`.`total` AS `Order__total`,`Order`.`placed_at` AS `Order__placed_at`,`Order`.`remark` AS `Order__remark`,`Order__Customer`.`id` AS `Order__Customer__id`,`Order__Customer`.`created_at` AS `Order__Customer__created_at`,`Order__Customer`.`updated_at` AS `Order__Customer__updated_at`,`Order__Customer`.`deleted_at` AS `Order__Customer__deleted_at`,`Order__Customer`.`name` AS `Order__Customer__name`,`Order__Customer`.`email` AS `Order__Customer__email`,`Order__Customer`.`phone` AS `Order__Customer__phone`,`Order__Customer`.`active` AS `Order__Customer__active`,`Order__Customer`.`address_city` AS `Order__Customer__address_city`,`Order__Customer`.`address_zip_code` AS `Order__Customer__address_zip_code` FROM `order_lines` LEFT JOIN `orders` `Order` ON `order_lines`.`order_id` = `Order`.`id` AND `Order`.`deleted_at` IS NULL LEFT JOIN `customers` `Order__Customer` ON `Order`.`customer_id` = `Order__Customer`.`id` AND `Order__Customer`.`deleted_at` IS NULL WHERE Order__Customer.name = ?
+-- More.NotStruct
+SELECT * FROM `orders` WHERE (`orders`.`customer_id` <> ? AND `orders`.`status` <> ?) AND `orders`.`id` NOT IN (?,?) AND `orders`.`deleted_at` IS NULL
+-- More.NotText
+SELECT * FROM `orders` WHERE NOT (status = ? OR total = ?) AND `remark` <> ? AND `orders`.`deleted_at` IS NULL
+-- More.OrFirst
+SELECT * FROM `orders` WHERE (status = ? AND total > ?) AND `orders`.`deleted_at` IS NULL
+-- More.OrMap
+SELECT * FROM `orders` WHERE (total > ? OR (`orders`.`remark` = ? AND `orders`.`status` = ?)) AND `orders`.`deleted_at` IS NULL
+-- More.OrderByMany
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL ORDER BY `total` DESC,`orders`.`id`
+-- More.PluginDelete
+UPDATE `coupons` SET `deleted_at`=? WHERE id = ? AND `coupons`.`deleted_at` = ?
+-- More.PluginFind
+SELECT * FROM `coupons` WHERE (code = ? OR code = ?) AND `coupons`.`deleted_at` = ?
+-- More.PluginFlag
+UPDATE `vouchers` SET `is_deleted`=?,`deleted_at`=? WHERE code = ? AND `vouchers`.`is_deleted` = ?
+-- More.PluginUpdate
+UPDATE `coupons` SET `code`=? WHERE id = ? AND `coupons`.`deleted_at` = ?
+-- More.PreloadNestedCondition
+SELECT * FROM `customers` WHERE `customers`.`deleted_at` IS NULL
+SELECT * FROM `order_lines` WHERE `order_lines`.`order_id` = ? ORDER BY sku
+SELECT * FROM `orders` WHERE `orders`.`customer_id` = ? AND `orders`.`deleted_at` IS NULL
+-- More.PreloadOfJoin
+SELECT * FROM `order_lines` WHERE `order_lines`.`order_id` = ? AND quantity > ?
+SELECT * FROM `profiles` WHERE `profiles`.`customer_id` = ?
+SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`orders`.`placed_at`,`orders`.`remark`,`Customer`.`id` AS `Customer__id`,`Customer`.`created_at` AS `Customer__created_at`,`Customer`.`updated_at` AS `Customer__updated_at`,`Customer`.`deleted_at` AS `Customer__deleted_at`,`Customer`.`name` AS `Customer__name`,`Customer`.`email` AS `Customer__email`,`Customer`.`phone` AS `Customer__phone`,`Customer`.`active` AS `Customer__active`,`Customer`.`address_city` AS `Customer__address_city`,`Customer`.`address_zip_code` AS `Customer__address_zip_code` FROM `orders` LEFT JOIN `customers` `Customer` ON `orders`.`customer_id` = `Customer`.`id` AND `Customer`.`deleted_at` IS NULL WHERE `orders`.`deleted_at` IS NULL
+-- More.PreloadUnscoped
+SELECT * FROM `customers`
+SELECT * FROM `orders` WHERE `orders`.`customer_id` = ?
+-- More.SaveHook
+INSERT INTO `vouchers` (`id`,`code`,`is_deleted`,`deleted_at`) VALUES (?,?,?,?)
+-- More.SaveOne
+INSERT INTO `customers` (`created_at`,`updated_at`,`deleted_at`,`name`,`email`,`phone`,`active`,`address_city`,`address_zip_code`) VALUES (?,?,?,?,?,?,?,?,?)
+INSERT INTO `profiles` (`motto`,`customer_id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `customer_id`=VALUES(`customer_id`)
+-- More.SaveSelected
+UPDATE `orders` SET `updated_at`=?,`status`=?,`total`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- More.SchemaTable
+SELECT * FROM `archive`.`orders` WHERE total > ?
+-- More.SecondTry
+SELECT * FROM `customers` WHERE email = ? AND `customers`.`deleted_at` IS NULL ORDER BY `customers`.`id` LIMIT ?
+SELECT * FROM `customers` WHERE name = ? AND `customers`.`deleted_at` IS NULL ORDER BY `customers`.`id` LIMIT ?
+-- More.SelectSubquery
+SELECT id, (SELECT SUM(quantity) FROM `order_lines` WHERE order_id = orders.id) AS total FROM `orders` WHERE status = ? AND `orders`.`deleted_at` IS NULL
+-- More.Shadowed
+SELECT * FROM `orders` WHERE `orders`.`deleted_at` IS NULL
+SELECT * FROM `orders` WHERE status = ? AND total > ? AND `orders`.`deleted_at` IS NULL
+-- More.TypedList
+SELECT * FROM `orders` WHERE status IN (?,?) AND `status` = (?,?) AND `orders`.`deleted_at` IS NULL
+-- More.UpdateColumnsStruct
+UPDATE `orders` SET `total`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- More.UpdateLoaded
+SELECT * FROM `orders` WHERE `orders`.`id` = ? AND `orders`.`deleted_at` IS NULL ORDER BY `orders`.`id` LIMIT ?
+UPDATE `orders` SET `updated_at`=?,`status`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+UPDATE `orders` SET `updated_at`=?,`status`=?,`remark`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- More.UpdateOmit
+UPDATE `orders` SET `status`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL
+-- More.UpdatePointer
+UPDATE `orders` SET `updated_at`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+UPDATE `orders` SET `updated_at`=?,`total`=? WHERE `orders`.`deleted_at` IS NULL AND `id` = ?
+-- More.UpdateSelectMap
+UPDATE `orders` SET `status`=?,`updated_at`=? WHERE id = ? AND `orders`.`deleted_at` IS NULL

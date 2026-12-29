@@ -12,8 +12,13 @@ import (
 
 // A connection that writes down what it gets, and answers every query with the same row.
 type fake struct {
-	sent  []string
+	sent []string
+	// Whether queries find nothing, and changes reach no row. An insert always adds one.
 	empty bool
+}
+
+func (f *fake) finds(sql string) bool {
+	return !f.empty || strings.HasPrefix(sql, "INSERT")
 }
 
 func open(f *fake) *sql.DB {
@@ -39,24 +44,24 @@ func (f *fake) CheckNamedValue(*driver.NamedValue) error { return nil }
 
 func (f *fake) ExecContext(_ context.Context, sql string, _ []driver.NamedValue) (driver.Result, error) {
 	f.sent = append(f.sent, sql)
-	return f, nil
-}
-
-func (f *fake) LastInsertId() (int64, error) { return 1, nil }
-
-func (f *fake) RowsAffected() (int64, error) {
-	if f.empty {
-		return 0, nil
+	if f.finds(sql) {
+		return one{}, nil
 	}
-	return 1, nil
+	return driver.RowsAffected(0), nil
 }
+
+// The answer to a change of one row.
+type one struct{}
+
+func (one) LastInsertId() (int64, error) { return 1, nil }
+func (one) RowsAffected() (int64, error) { return 1, nil }
 
 func (f *fake) QueryContext(_ context.Context, sql string, _ []driver.NamedValue) (driver.Rows, error) {
 	if sql == "SELECT VERSION()" {
 		return &rows{names: []string{"version"}, version: true}, nil
 	}
 	f.sent = append(f.sent, sql)
-	return &rows{names: columns(sql), done: f.empty}, nil
+	return &rows{names: columns(sql), done: !f.finds(sql)}, nil
 }
 
 type rows struct {

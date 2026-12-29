@@ -432,3 +432,97 @@ UPDATE "orders" SET "updated_at"=$1,"status"=$2 WHERE id = $3 AND "orders"."dele
 UPDATE "orders" SET "updated_at"=$1,"status"=$2,"remark"=$3 WHERE id = $4 AND "orders"."deleted_at" IS NULL
 UPDATE "orders" SET "updated_at"=$1,"status"=$2,"total"=$3 WHERE id = $4 AND "orders"."deleted_at" IS NULL
 UPDATE "orders" SET "updated_at"=$1,"status"=$2,"total"=$3,"remark"=$4 WHERE id = $5 AND "orders"."deleted_at" IS NULL
+-- More.ClauseConditions
+SELECT * FROM "orders" WHERE ("status" = $1 OR "total" >= $2) AND "remark" <> $3 AND "remark" LIKE $4 AND "orders"."deleted_at" IS NULL
+-- More.CollectedKeys
+SELECT * FROM "order_lines" WHERE order_id IN ($1)
+SELECT * FROM "order_lines" WHERE order_id IN (NULL)
+SELECT * FROM "orders" WHERE "orders"."deleted_at" IS NULL
+-- More.CollectedRows
+INSERT INTO "order_lines" ("order_id","sku","quantity","unit_price") VALUES ($1,$2,$3,$4) RETURNING "id"
+INSERT INTO "order_lines" ("order_id","sku","quantity","unit_price") VALUES ($1,$2,$3,$4),($5,$6,$7,$8) RETURNING "id"
+INSERT INTO "order_lines" ("order_id","sku","quantity","unit_price") VALUES ($1,$2,$3,$4),($5,$6,$7,$8),($9,$10,$11,$12) RETURNING "id"
+-- More.CountAfterFind
+SELECT * FROM "orders" WHERE total > $1 AND "orders"."deleted_at" IS NULL LIMIT $2 OFFSET $3
+SELECT count(*) FROM "orders" WHERE total > $1 AND "orders"."deleted_at" IS NULL 
+-- More.CreateOnce
+INSERT INTO "coupons" ("code","deleted_at") VALUES ($1,$2) RETURNING "id"
+SELECT * FROM "customers" WHERE email = $1 AND "customers"."deleted_at" IS NULL ORDER BY "customers"."id" LIMIT $2
+-- More.GivenAway
+SELECT * FROM "coupons" WHERE "coupons"."id" = $1 AND "coupons"."deleted_at" = $2 ORDER BY "coupons"."id" LIMIT $3
+-- More.GroupOfGroups
+SELECT * FROM "orders" WHERE ((status = $1 AND (total > $2 OR total < $3)) OR (remark = $4 AND customer_id = $5)) AND "orders"."deleted_at" IS NULL
+-- More.HavingTwice
+SELECT "status",count(*) AS count FROM "orders" WHERE "orders"."deleted_at" IS NULL GROUP BY "status","customer_id" HAVING count(*) > $1 AND (sum(total) > $2 OR sum(total) < $3)
+-- More.Hook
+INSERT INTO "vouchers" ("id","code","is_deleted","deleted_at") VALUES ($1,$2,$3,$4)
+-- More.JoinSubquery
+SELECT "orders"."id","orders"."total" FROM "orders" JOIN (SELECT "order_id" FROM "order_lines" WHERE quantity > $1 GROUP BY "order_id") AS big ON big.order_id = orders.id WHERE orders.total > $2
+-- More.LimitedDelete
+DELETE FROM "order_lines" WHERE quantity = $1
+-- More.ModelDelete
+UPDATE "orders" SET "deleted_at"=$1 WHERE status = $2 AND "orders"."deleted_at" IS NULL
+UPDATE "orders" SET "deleted_at"=$1 WHERE status = $2 AND "orders"."id" = $3 AND "orders"."deleted_at" IS NULL
+-- More.NestedJoin
+SELECT "order_lines"."id","order_lines"."order_id","order_lines"."sku","order_lines"."quantity","order_lines"."unit_price","Order"."id" AS "Order__id","Order"."created_at" AS "Order__created_at","Order"."updated_at" AS "Order__updated_at","Order"."deleted_at" AS "Order__deleted_at","Order"."customer_id" AS "Order__customer_id","Order"."status" AS "Order__status","Order"."total" AS "Order__total","Order"."placed_at" AS "Order__placed_at","Order"."remark" AS "Order__remark","Order__Customer"."id" AS "Order__Customer__id","Order__Customer"."created_at" AS "Order__Customer__created_at","Order__Customer"."updated_at" AS "Order__Customer__updated_at","Order__Customer"."deleted_at" AS "Order__Customer__deleted_at","Order__Customer"."name" AS "Order__Customer__name","Order__Customer"."email" AS "Order__Customer__email","Order__Customer"."phone" AS "Order__Customer__phone","Order__Customer"."active" AS "Order__Customer__active","Order__Customer"."address_city" AS "Order__Customer__address_city","Order__Customer"."address_zip_code" AS "Order__Customer__address_zip_code" FROM "order_lines" LEFT JOIN "orders" "Order" ON "order_lines"."order_id" = "Order"."id" AND "Order"."deleted_at" IS NULL LEFT JOIN "customers" "Order__Customer" ON "Order"."customer_id" = "Order__Customer"."id" AND "Order__Customer"."deleted_at" IS NULL WHERE Order__Customer.name = $1
+-- More.NotStruct
+SELECT * FROM "orders" WHERE ("orders"."customer_id" <> $1 AND "orders"."status" <> $2) AND "orders"."id" NOT IN ($3,$4) AND "orders"."deleted_at" IS NULL
+-- More.NotText
+SELECT * FROM "orders" WHERE NOT (status = $1 OR total = $2) AND "remark" <> $3 AND "orders"."deleted_at" IS NULL
+-- More.OrFirst
+SELECT * FROM "orders" WHERE (status = $1 AND total > $2) AND "orders"."deleted_at" IS NULL
+-- More.OrMap
+SELECT * FROM "orders" WHERE (total > $1 OR ("orders"."remark" = $2 AND "orders"."status" = $3)) AND "orders"."deleted_at" IS NULL
+-- More.OrderByMany
+SELECT * FROM "orders" WHERE "orders"."deleted_at" IS NULL ORDER BY "total" DESC,"orders"."id"
+-- More.PluginDelete
+UPDATE "coupons" SET "deleted_at"=$1 WHERE id = $2 AND "coupons"."deleted_at" = $3
+-- More.PluginFind
+SELECT * FROM "coupons" WHERE (code = $1 OR code = $2) AND "coupons"."deleted_at" = $3
+-- More.PluginFlag
+UPDATE "vouchers" SET "is_deleted"=$1,"deleted_at"=$2 WHERE code = $3 AND "vouchers"."is_deleted" = $4
+-- More.PluginUpdate
+UPDATE "coupons" SET "code"=$1 WHERE id = $2 AND "coupons"."deleted_at" = $3
+-- More.PreloadNestedCondition
+SELECT * FROM "customers" WHERE "customers"."deleted_at" IS NULL
+SELECT * FROM "order_lines" WHERE "order_lines"."order_id" = $1 ORDER BY sku
+SELECT * FROM "orders" WHERE "orders"."customer_id" = $1 AND "orders"."deleted_at" IS NULL
+-- More.PreloadOfJoin
+SELECT "orders"."id","orders"."created_at","orders"."updated_at","orders"."deleted_at","orders"."customer_id","orders"."status","orders"."total","orders"."placed_at","orders"."remark","Customer"."id" AS "Customer__id","Customer"."created_at" AS "Customer__created_at","Customer"."updated_at" AS "Customer__updated_at","Customer"."deleted_at" AS "Customer__deleted_at","Customer"."name" AS "Customer__name","Customer"."email" AS "Customer__email","Customer"."phone" AS "Customer__phone","Customer"."active" AS "Customer__active","Customer"."address_city" AS "Customer__address_city","Customer"."address_zip_code" AS "Customer__address_zip_code" FROM "orders" LEFT JOIN "customers" "Customer" ON "orders"."customer_id" = "Customer"."id" AND "Customer"."deleted_at" IS NULL WHERE "orders"."deleted_at" IS NULL
+SELECT * FROM "order_lines" WHERE "order_lines"."order_id" = $1 AND quantity > $2
+SELECT * FROM "profiles" WHERE "profiles"."customer_id" = $1
+-- More.PreloadUnscoped
+SELECT * FROM "customers"
+SELECT * FROM "orders" WHERE "orders"."customer_id" = $1
+-- More.SaveHook
+INSERT INTO "vouchers" ("id","code","is_deleted","deleted_at") VALUES ($1,$2,$3,$4)
+-- More.SaveOne
+INSERT INTO "customers" ("created_at","updated_at","deleted_at","name","email","phone","active","address_city","address_zip_code") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING "id"
+INSERT INTO "profiles" ("motto","customer_id") VALUES ($1,$2) ON CONFLICT ("customer_id") DO UPDATE SET "customer_id"="excluded"."customer_id" RETURNING "customer_id"
+-- More.SaveSelected
+UPDATE "orders" SET "updated_at"=$1,"status"=$2,"total"=$3 WHERE "orders"."deleted_at" IS NULL AND "id" = $4
+-- More.SchemaTable
+SELECT * FROM "archive"."orders" WHERE total > $1
+-- More.SecondTry
+SELECT * FROM "customers" WHERE email = $1 AND "customers"."deleted_at" IS NULL ORDER BY "customers"."id" LIMIT $2
+SELECT * FROM "customers" WHERE name = $1 AND "customers"."deleted_at" IS NULL ORDER BY "customers"."id" LIMIT $2
+-- More.SelectSubquery
+SELECT id, (SELECT SUM(quantity) FROM "order_lines" WHERE order_id = orders.id) AS total FROM "orders" WHERE status = $1 AND "orders"."deleted_at" IS NULL
+-- More.Shadowed
+SELECT * FROM "orders" WHERE "orders"."deleted_at" IS NULL
+SELECT * FROM "orders" WHERE status = $1 AND total > $2 AND "orders"."deleted_at" IS NULL
+-- More.TypedList
+SELECT * FROM "orders" WHERE status IN ($1,$2) AND "status" = ($3,$4) AND "orders"."deleted_at" IS NULL
+-- More.UpdateColumnsStruct
+UPDATE "orders" SET "total"=$1 WHERE id = $2 AND "orders"."deleted_at" IS NULL
+-- More.UpdateLoaded
+SELECT * FROM "orders" WHERE "orders"."id" = $1 AND "orders"."deleted_at" IS NULL ORDER BY "orders"."id" LIMIT $2
+UPDATE "orders" SET "updated_at"=$1,"status"=$2 WHERE "orders"."deleted_at" IS NULL AND "id" = $3
+UPDATE "orders" SET "updated_at"=$1,"status"=$2,"remark"=$3 WHERE "orders"."deleted_at" IS NULL AND "id" = $4
+-- More.UpdateOmit
+UPDATE "orders" SET "status"=$1 WHERE id = $2 AND "orders"."deleted_at" IS NULL
+-- More.UpdatePointer
+UPDATE "orders" SET "updated_at"=$1 WHERE "orders"."deleted_at" IS NULL AND "id" = $2
+UPDATE "orders" SET "updated_at"=$1,"total"=$2 WHERE "orders"."deleted_at" IS NULL AND "id" = $3
+-- More.UpdateSelectMap
+UPDATE "orders" SET "status"=$1,"updated_at"=$2 WHERE id = $3 AND "orders"."deleted_at" IS NULL
