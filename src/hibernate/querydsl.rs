@@ -355,6 +355,15 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     type Part = Part;
 
     const CAREFUL: bool = true;
+    const TANGLE: usize = 60_000;
+
+    fn varies(me: &Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
+        if me.is_part(old) {
+            return unknown(format!("{name} changes in a loop"));
+        }
+        // Another value is still one, but what was known of the old one says nothing about it.
+        symbol(format!("{name} after some rounds"))
+    }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
         file.imports.iter().any(|i| {

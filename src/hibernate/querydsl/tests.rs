@@ -324,3 +324,30 @@ fn a_round_ends_with_continue() {
     );
     assert_eq!(found, ["!a: ITEM"]);
 }
+
+#[test]
+fn a_value_that_a_loop_changes_is_still_a_value() {
+    let found = java(
+        "void f(Long start) { Long at = start; while (at != null) {
+            at = query.select(item.id).from(item).where(item.id.gt(at)).fetchFirst(); } }",
+    );
+    assert_eq!(
+        found,
+        ["at after some rounds != null: select i1_0.id from item i1_0 where i1_0.id>? limit ?"]
+    );
+    let found = java(
+        "void f(List<Long> ids) { BooleanExpression any = null; for (Long id : ids) {
+            any = any == null ? item.id.eq(id) : any.or(item.id.eq(id)); }
+            query.selectFrom(item).where(any).fetch(); }",
+    );
+    assert!(found.iter().all(|sql| sql.contains("unknown")), "{found:?}");
+}
+
+#[test]
+fn a_loop_can_make_a_checked_value_null() {
+    let found = java(
+        "void f(Long at, boolean a) { if (at == null) return; while (a) { at = next(at); }
+            query.selectFrom(item).where(at == null ? null : item.id.eq(at)).fetch(); }",
+    );
+    assert!(found.iter().any(|sql| sql.ends_with("ITEM")), "{found:?}");
+}
