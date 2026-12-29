@@ -58,14 +58,15 @@ Hibernate:
   on or off. It reports the other four as not understood.
 - A table of 1,205 queries has 15 kinds of associations in every clause, with JPQL,
   QueryDSL, criteria and names of methods. ormc predicts all of them.
-- For `save`, `findById`, `delete` and the others without a query, 45 kinds of entities get
-  each of 31 calls, with the object in up to 13 states. Together with some flows these are
-  1,426 functions. ormc predicts 1,319 of them, and reports the other 107 as not understood.
-  A service with 44 more functions was written by an independent reader.
+- For `save`, `findById`, `delete` and the others without a query, 47 kinds of entities get
+  each of 31 calls, with the object in up to 14 states. Together with some flows these are
+  1,489 functions. ormc predicts 1,382 of them, and reports the other 107 as not understood.
+  A service with 47 more functions is recorded too. An independent reader wrote 44 of them.
 - In 522 public repositories it finds about 26,900 such calls outside of tests, and understands
   93% of them in full. Of the calls in the source that go to a repository of entities, it
   finds about 95%.
 - Of 30 such calls drawn at random, that reader found 24 right, before the mistakes were fixed.
+  After that, a second reader took 35 others and found 28 right. Those mistakes are fixed as well.
 - In the same repositories it finds about 26,000 queries and understands 86% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.

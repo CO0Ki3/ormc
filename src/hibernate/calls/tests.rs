@@ -115,8 +115,9 @@ fn is_outside(function: &str, state: &str, line: &str) -> bool {
         // Only objects of the session can be removed.
         || name == "remove" && !state.contains("loaded")
         // New objects in one that is deleted are stored for a moment.
-        || is_delete && (line.starts_with("insert") || line.starts_with("select null"))
-        || name == "remove" && line.starts_with("select null")
+        || is_delete && line.starts_with("insert")
+        // If their id comes from the code, Hibernate looks for a row before that.
+        || (is_delete || name == "remove") && state == "loaded changed" && line.starts_with("select null")
         // Another set in an object of the session, which the code here does not show.
         || state.starts_with("loaded replaced") && line == "delete from shirt_colors where shirt_id=?"
         // `cart.items.clear()` loads them.
@@ -995,4 +996,31 @@ fn an_empty_embedded_value_is_the_same_as_none() {
         );
         assert!(note.is_none_or(|note| text.contains(note)), "{code} {text}");
     }
+}
+
+#[test]
+fn an_object_that_is_made_under_a_condition_has_no_other_case() {
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            String name; String note; }
+        class Plan { String name; String note; }
+        interface Carts extends JpaRepository<Cart, Long> {}";
+    let shop = "package shop; class Shop { Carts carts;
+        Plan plan(String a) { if (a == null) { throw new IllegalStateException(); }
+            Plan plan = new Plan(); plan.name = a; if (a.isEmpty()) { plan.note = a; } return plan; }
+        void name(String a) { Plan plan = plan(a); if (plan.name.length() > 3) carts.deleteById(1L); }
+        void note(String a) { Plan plan = plan(a); if (plan.note == null) carts.deleteById(1L); } }";
+    let text = report(&[("Cart.java", model), ("Shop.java", shop)]);
+    let of = |name: &str| {
+        let start = text.find(&format!("Shop.{name}\n"));
+        start.map_or("", |at| text[at..].split("\n\n").next().unwrap())
+    };
+    assert!(
+        of("name").contains("  if a != null && a.length() > 3\n"),
+        "{text}"
+    );
+    assert!(
+        of("note").contains("  if a != null && !a.isEmpty()\n"),
+        "{text}"
+    );
 }

@@ -338,10 +338,24 @@ they send. It follows from the mapping and from the object.
   in all of them if there is no condition. 885 of 1,120 calls were right at once. Most of the
   others had a few common reasons that no single example had shown.
 
-In the 522 repositories it takes 14% more time than without the calls. No place in main code has
+In the 522 repositories it takes 15% more time than without the calls. No place in main code has
 lost its query. An independent reader compared 30 random calls and found 24 right. The six others
 were an id of two columns, a missing insert, a subclass, an alias, a condition in a helper and a
 primitive id. The reader also wrote a service with 44 functions, and it is in the recording now.
+
+After those were fixed, a second reader took 35 others and found 28 right. The recording could
+not have shown most of the mistakes, since its code was too plain. What they taught:
+
+- **An object that is only made if there is none is one of two.** After
+  `if (box == null) box = new Box()` ormc only knew the new one, so the usual case was lost.
+  Queries had the same mistake.
+- **A merge passes over a list that nobody has read.** `delete` of a cart from an earlier session
+  looks for each item only if the items were loaded there. The recording always had them loaded.
+- **An embedded value belongs to its object.** A change in it is written with the row. An
+  empty one is the same as none, so a getter that makes one changes nothing.
+- **An id that cannot be null is new at 0.** In Kotlin and with `long` in Java, `== null` is a
+  condition that never holds.
+- **Two columns are one id.** Items that leave a list are found by both of them.
 
 ## SQLAlchemy
 

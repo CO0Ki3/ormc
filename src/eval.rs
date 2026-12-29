@@ -770,6 +770,8 @@ type Variable<'p, P> = (Rc<Scope<'p, P>>, Value<'p, P>);
 
 /// A field of this name says that the code has made the object, and that nobody else had it.
 pub const MADE: &str = "(made)";
+/// The condition under which the code has made an object.
+const MADE_IF: &str = "(made if)";
 const DEPTH: usize = 40;
 const STEPS: usize = 20_000;
 /// For a function in a file that has nothing to do with queries.
@@ -2053,7 +2055,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     ) {
         let old = object.fields.borrow().get(name).cloned();
         let old = match old {
-            None if L::FIELDS && self.path != Guard::ALWAYS => {
+            None if L::FIELDS && !self.is_always(object) => {
                 Some(self.member(&Value::Object(object.clone()), name))
             }
             old => old,
@@ -2063,6 +2065,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             None => value,
         };
         object.fields.borrow_mut().insert(name.into(), new);
+    }
+
+    /// Whether the present statement runs whenever there is such an object. If the code has made
+    /// it under a condition, there is none without that.
+    fn is_always(&self, object: &Object<'p, L::Part>) -> bool {
+        let made = match object.fields.borrow().get(MADE_IF) {
+            Some(Value::Choice(items)) => items[0].0.clone(),
+            _ => Guard::ALWAYS,
+        };
+        made == self.path || made.and(self.path.clone().negate()) == Guard::NEVER
     }
 
     /// The value of a field that nobody gave one.
@@ -3213,6 +3225,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             nullable: false,
             fields: Rc::default(),
         };
+        if L::FIELDS && self.path != Guard::ALWAYS {
+            let when = Value::Choice(vec![(self.path.clone(), Value::Unit)]);
+            object.fields.borrow_mut().insert(MADE_IF.into(), when);
+        }
         if L::FIELDS && is_seen {
             object.fields.borrow_mut().insert(MADE.into(), Value::Unit);
         }
