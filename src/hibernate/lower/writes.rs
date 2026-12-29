@@ -8,7 +8,7 @@
 use super::loads::{ById, by_id, collection_of};
 use super::*;
 use crate::hibernate::mapping::{Fetch, Holds, IdFrom};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One statement of a call, and when it is sent.
 pub struct Step {
@@ -48,6 +48,8 @@ pub struct Known {
     pub held: BTreeMap<String, Held>,
     /// It has a row already.
     pub is_stored: bool,
+    /// Collections that are other ones than those that were loaded.
+    pub replaced: BTreeSet<String>,
 }
 
 /// What is true for all of several objects.
@@ -397,7 +399,7 @@ impl<'m> Writer<'m> {
         }
         for property in &entity.properties {
             if self.held(known, property).is_some() {
-                self.fill(entity, property, place, false);
+                self.fill(entity, property, place, false, false);
             }
         }
     }
@@ -625,7 +627,14 @@ impl<'m> Writer<'m> {
     }
 
     /// Writes what a collection holds. Before, there was nothing, or some of it.
-    fn fill(&mut self, entity: &Entity, property: &Property, place: &Place, is_old: bool) {
+    fn fill(
+        &mut self,
+        entity: &Entity,
+        property: &Property,
+        place: &Place,
+        is_old: bool,
+        is_other: bool,
+    ) {
         let Some(rows) = self.own_rows(entity, property) else {
             return;
         };
@@ -653,7 +662,7 @@ impl<'m> Writer<'m> {
                 values: vec![pair(&owner, "id"), pair(&element, &property.name)],
             },
         };
-        let is_bag = holds == Some(&Holds::Bag) && !is_key;
+        let is_bag = (holds == Some(&Holds::Bag) || is_other) && !is_key;
         if !is_old {
             let when = all.when(If::Always);
             self.filled.push(Step { when, query: add });
@@ -716,7 +725,8 @@ impl<'m> Writer<'m> {
         }
         for property in &entity.properties {
             // An empty one can have had something before.
-            self.fill(entity, property, place, true);
+            let is_other = known.replaced.contains(&property.name);
+            self.fill(entity, property, place, true, is_other);
         }
     }
 

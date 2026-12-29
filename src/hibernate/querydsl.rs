@@ -39,6 +39,12 @@ pub struct QueryDsl<'p> {
     /// The functions with calls of them, and the files that have queries, or inherit some.
     callers: HashSet<*const Function>,
     queries_in: HashSet<*const File>,
+    /// The objects that the session has, and what happened to them since.
+    pub tracked: Vec<super::calls::Tracked<'p>>,
+    /// What a function made from each element, by the text of the list that this gives.
+    pub mapped: HashMap<String, V<'p>>,
+    /// What loops add to lists, by the numbers of those.
+    pub filled: HashMap<usize, Vec<V<'p>>>,
     /// The classes of the entities, by their numbers in `Names`.
     pub classes: HashMap<String, usize>,
     /// Tests, if there is something else.
@@ -483,6 +489,9 @@ impl<'p> QueryDsl<'p> {
             transactional: super::calls::transactional(&names),
             kept: vec![],
             rows: HashMap::new(),
+            tracked: vec![],
+            mapped: HashMap::new(),
+            filled: HashMap::new(),
             model,
             criteria: vec![],
             roots: vec![],
@@ -502,6 +511,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
 
     const CAREFUL: bool = true;
     const CONSTRUCTORS: bool = true;
+    const FAILS: bool = true;
     const TANGLE: usize = 60_000;
 
     fn varies(me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
@@ -564,6 +574,9 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         self.specs.clear();
         self.kept.clear();
         self.rows.clear();
+        self.tracked.clear();
+        self.mapped.clear();
+        self.filled.clear();
         self.loops.clear();
     }
 
@@ -843,6 +856,39 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         Interpreter::made(me, object);
     }
 
+    fn element_of(me: &mut Interpreter<'p, Self>, text: &str) -> Option<V<'p>> {
+        me.row_or_made(text, "a value of")
+    }
+
+    fn elements(me: &mut Interpreter<'p, Self>, values: &V<'p>, _span: Span) -> Option<V<'p>> {
+        let text = me.text(values);
+        me.row_or_made(&text, "each of")
+    }
+
+    fn gives(me: &mut Interpreter<'p, Self>, text: &str, value: &V<'p>) {
+        me.library.mapped.insert(text.into(), value.clone());
+    }
+
+    fn filled(me: &mut Interpreter<'p, Self>, list: usize, value: &V<'p>) {
+        let all = me.library.filled.entry(list).or_default();
+        all.push(value.clone());
+    }
+
+    fn assigned(
+        me: &mut Interpreter<'p, Self>,
+        object: &Object<'p, Part>,
+        name: &str,
+        _value: &V<'p>,
+    ) {
+        me.note_change(object, name);
+    }
+
+    fn finish(me: &mut Interpreter<'p, Self>, callee: Option<Callee<'p>>, _value: V<'p>) {
+        if let Some(callee) = callee {
+            me.tell_changes(callee.function.span);
+        }
+    }
+
     fn leaves(me: &mut Interpreter<'p, Self>, object: &Object<'p, Part>) {
         Interpreter::leaves(me, object);
     }
@@ -1030,6 +1076,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 self.paginate(&args, span)
             }
             object => {
+                if let Value::Symbol(list) = &object {
+                    let text = list.text.clone();
+                    self.changes_list(&text, name);
+                }
                 if let Value::Object(o) = &object
                     && super::calls::is_optional(name)
                     && self.has_state(o)

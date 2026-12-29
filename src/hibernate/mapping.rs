@@ -707,7 +707,12 @@ impl Model {
             let mut properties: Vec<Property> = vec![];
             for (above, name) in line.iter().enumerate().rev() {
                 for property in &self.entities[name].properties {
-                    if properties.iter().all(|p| p.name != property.name) {
+                    let is_there = properties.iter().any(|p| p.name == property.name);
+                    if is_there && !property.id && property.loading.is_some() {
+                        let name = &property.name;
+                        holes.push(format!("{name}, which two classes of {} have", me.name));
+                    }
+                    if !is_there {
                         let mut property = property.clone();
                         if strategy == "JOINED" && !property.id {
                             property.above = above;
@@ -1301,7 +1306,15 @@ fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Propert
                 entity: target(false),
                 mapped_by,
             }
-        } else if has("JoinTable").is_some() || has("JoinColumns").is_some() {
+        } else if [
+            "JoinTable",
+            "JoinColumns",
+            "JoinColumnsOrFormulas",
+            "JoinFormula",
+        ]
+        .iter()
+        .any(|name| has(name).is_some())
+        {
             PropertyKind::Hole(format!("how {} is joined", field.name))
         } else {
             PropertyKind::ToOne {
@@ -1355,7 +1368,11 @@ fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Propert
     } else if has("Formula").is_some() {
         PropertyKind::Hole(format!("the formula of {}", field.name))
     } else {
-        let embedded = ty.and_then(|t| reader.embeddable(of, short(&t.name)));
+        let embedded = ty.and_then(|t| match has("EmbeddedId") {
+            // It works without `@Embeddable` on the class.
+            Some(_) => reader.names.type_named(of.file, short(&t.name)),
+            None => reader.embeddable(of, short(&t.name)),
+        });
         match embedded {
             Some(inner) => {
                 let mut inner = properties(inner, reader);

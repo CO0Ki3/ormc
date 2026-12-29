@@ -1,6 +1,8 @@
 //! What the standard libraries of Java and Kotlin do, for every ORM on the JVM.
 
-use crate::eval::{Args, Interpreter, Library, Value, choice, lower_first, symbol, unknown};
+use crate::eval::{
+    Args, Interpreter, Library, Symbol, Value, choice, lower_first, symbol, unknown,
+};
 use crate::guard::{Guard, Test};
 use crate::names::last;
 use crate::program::{File, Literal, Span, TypeRef};
@@ -55,6 +57,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 {
                     let property = lower_first(rest);
                     if self.names.field(o.ty, &property).is_some() {
+                        L::assigned(self, o, &property, value);
                         let old = self.member(&object, &property);
                         let new = choice(self.path.clone(), value.clone(), old);
                         o.fields.borrow_mut().insert(property, new);
@@ -171,7 +174,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.enter_loop();
         let value = self.opaque(&format!("{text}.{name}"), about, args, span);
         self.leave_loop();
-        value
+        match value {
+            // A builder always makes something.
+            Value::Symbol(s) if name == "build" => Value::Symbol(Symbol {
+                nullable: false,
+                ..s
+            }),
+            value => value,
+        }
     }
 
     fn list_call(
@@ -248,6 +258,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     value => vec![(Guard::ALWAYS, value.clone())],
                 };
                 if self.is_outside(id) {
+                    L::filled(self, id, value);
                     new = vec![(Guard::ALWAYS, unknown("a loop adds to it"))];
                 }
                 for (guard, value) in new {

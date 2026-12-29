@@ -181,7 +181,7 @@ impl Input {
                     }
                     *file = oir::prog::read_file(op, &file.path)?;
                 }
-                "sql.statement" => {
+                "sql.statement" | "sql.note" => {
                     let one = oir::sql::read(op, &given, &mut self.database)?;
                     self.found.sent.push(one);
                 }

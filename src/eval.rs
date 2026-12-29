@@ -309,6 +309,10 @@ pub trait Library<'p>: Sized {
     /// Whether a function that calls itself is followed again.
     const RECURSES: bool = true;
 
+    /// Whether nothing goes on after a call of a function that throws, unless somebody catches
+    /// it.
+    const FAILS: bool = false;
+
     /// Whether what a constructor sends is reported.
     const CONSTRUCTORS: bool = false;
 
@@ -424,6 +428,19 @@ pub trait Library<'p>: Sized {
         _value: Val<'p, Self>,
     ) {
     }
+
+    /// What is known of the elements that code without source gives to a function, if `text`
+    /// is what it does with them.
+    fn element_of(_me: &mut Interpreter<'p, Self>, _text: &str) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// A function made this from each element for something without source, whose result has
+    /// this text.
+    fn gives(_me: &mut Interpreter<'p, Self>, _text: &str, _value: &Val<'p, Self>) {}
+
+    /// A loop adds this to a list, nobody knows how often.
+    fn filled(_me: &mut Interpreter<'p, Self>, _list: usize, _value: &Val<'p, Self>) {}
 
     /// A field of an object gets a value.
     fn assigned(
@@ -775,6 +792,8 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// `steps` must not go beyond this.
     limit: usize,
     pub muted: usize,
+    /// How many handlers are around that go on after an error.
+    catching: usize,
     /// The fields that each file changes, by its address.
     changed: HashMap<*const File, HashMap<&'p str, Change<'p>>>,
     /// Failures after which nothing goes on, since the handler throws again.
@@ -803,6 +822,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         steps: 0,
         limit: STEPS,
         muted: 0,
+        catching: 0,
         thrown: Guard::NEVER,
         changed: HashMap::new(),
         rethrown: vec![],
@@ -1016,6 +1036,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.path = Guard::ALWAYS;
         self.given = Guard::ALWAYS;
         self.thrown = Guard::NEVER;
+        self.catching = 0;
         self.rethrown.clear();
         self.steps = 0;
         self.limit = STEPS;
@@ -1192,7 +1213,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             allow(budget);
         }
         self.muted += own as usize;
+        let thrown = self.thrown.clone();
         let value = self.run(callee, None, this, vars);
+        if L::FAILS && self.catching == 0 && self.thrown != thrown {
+            let goes_on = self.thrown.clone().negate();
+            self.given = self.given.clone().and(goes_on);
+        }
         self.muted -= own as usize;
         let mut gave_up = (aside || beside) && self.steps > self.limit;
         if beside {
@@ -1497,10 +1523,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             StmtKind::Try { body, handlers, .. } => {
                 let fails = Guard::from(throws(last.span));
                 let before = self.before_try(body, scope);
+                self.catching += 1;
                 let normal = self.under(fails.clone().negate(), |me| {
                     let inner = me.nested(scope, Kind::Plain);
                     me.block_value(body, &inner)
                 });
+                self.catching -= 1;
                 self.stopped(&before, last.span, None);
                 let failed = self.under(fails.clone(), |me| {
                     let inner = me.nested(scope, Kind::Plain);
@@ -1771,10 +1799,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     self.before_throw(&values, handlers, stmt.span, scope, before.clone());
                 } else {
                     let fails = Guard::from(throws(stmt.span));
+                    self.catching += 1;
                     self.under(fails.clone().negate(), |me| {
                         me.stmts(body, &inner);
                         Value::Unit
                     });
+                    self.catching -= 1;
                     self.stopped(&values, stmt.span, None);
                     self.under(fails, |me| {
                         for handler in handlers {
@@ -1972,7 +2002,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     return;
                 }
                 if let Some(Value::Object(object)) = self.this(scope) {
-                    object.fields.borrow_mut().insert(name.clone(), value);
+                    L::assigned(self, &object, name, &value);
+                    let old = object.fields.borrow().get(name).cloned();
+                    let new = match old {
+                        Some(old) => choice(self.path.clone(), value, old),
+                        None => value,
+                    };
+                    object.fields.borrow_mut().insert(name.clone(), new);
                 }
             }
             _ if L::assign(self, target, &value, scope) => {}
@@ -2937,6 +2973,20 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         scope: &Rc<Scope<'p, L::Part>>,
         span: Span,
     ) -> Value<'p, L::Part> {
+        // `super(id)` and `this(id, null)` in a constructor.
+        if L::CONSTRUCTORS
+            && matches!(name, "super" | "this")
+            && let (Some(ty), Some(Value::Object(object))) = (scope.ty, self.this(scope))
+        {
+            let of = match name {
+                "this" => Some(ty),
+                _ => self.class_above(ty),
+            };
+            if let Some(of) = of {
+                self.set_up(&object, of, args);
+            }
+            return Value::Unit;
+        }
         for s in scope.chain() {
             let found = s.vars.borrow().get(name).cloned();
             if let Some(value) = found {
@@ -3119,29 +3169,71 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
             }
         }
-        let fits = |f: &&Function| f.params.len() == args.len();
-        let constructors = &ty.decl.constructors;
-        if let Some(constructor) = constructors.iter().find(fits).or(constructors.first()) {
-            let callee = Callee {
-                function: constructor,
-                file: ty.file,
-                owner: Some(ty.id),
-            };
-            let this = Some(Value::Object(object.clone()));
-            let vars = self.bind(&constructor.params, args, callee, &this);
-            let mut fields = object.fields.borrow_mut();
-            for (name, value) in &vars {
-                if ty.decl.fields.iter().any(|f| f.name == *name) {
-                    fields.insert(name.clone(), value.clone());
-                }
-            }
-            drop(fields);
-            if constructor.body.is_some() {
-                self.run(callee, Some(ty), this, vars);
-            }
-        }
+        self.set_up(&object, ty, args);
         L::made(self, &object);
         Value::Object(object)
+    }
+
+    /// Runs the constructor of a type for an object of it, or of one that inherits from it.
+    fn set_up(
+        &mut self,
+        object: &Object<'p, L::Part>,
+        ty: Type<'p>,
+        args: Vec<(Option<String>, Value<'p, L::Part>)>,
+    ) {
+        if self.depth >= DEPTH {
+            return;
+        }
+        let constructors = &ty.decl.constructors;
+        // One can call another one.
+        let runs = |f: &Function| self.running.iter().any(|r| std::ptr::eq(*r, f));
+        let mut fitting = constructors.iter().filter(|f| f.params.len() == args.len());
+        let fitting = fitting.find(|f| !runs(f));
+        let Some(constructor) = fitting.or(constructors.first()).filter(|f| !runs(f)) else {
+            return;
+        };
+        let callee = Callee {
+            function: constructor,
+            file: ty.file,
+            owner: Some(ty.id),
+        };
+        let this = Some(Value::Object(object.clone()));
+        let vars = self.bind(&constructor.params, args, callee, &this);
+        let mut fields = object.fields.borrow_mut();
+        for (name, value) in &vars {
+            if ty.decl.fields.iter().any(|f| f.name == *name) {
+                fields.insert(name.clone(), value.clone());
+            }
+        }
+        drop(fields);
+        // `class Order(id: Long) : Base(id)`
+        if L::CONSTRUCTORS && !ty.decl.super_args.is_empty() {
+            let scope = Rc::new(Scope {
+                vars: RefCell::new(vars.clone()),
+                outer: None,
+                this: this.clone(),
+                kind: Kind::Plain,
+                frame: Rc::default(),
+                label: None,
+                file: ty.file,
+                ty: Some(ty),
+                muted: self.muted,
+            });
+            let given = ty.decl.super_args.iter();
+            let given = given.map(|a| (a.name.clone(), self.eval(&a.value, &scope)));
+            let given = given.collect();
+            if let Some(above) = self.class_above(ty) {
+                self.set_up(object, above, given);
+            }
+        }
+        if constructor.body.is_some() {
+            self.run(callee, Some(ty), this, vars);
+        }
+    }
+
+    fn class_above(&self, ty: Type<'p>) -> Option<Type<'p>> {
+        let mut all = self.names.parents(ty).into_iter();
+        all.find(|t| t.decl.kind == TypeKind::Class)
     }
 
     /// A call of something without source. Functions given to it may run.
@@ -3153,11 +3245,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         span: Span,
     ) -> Value<'p, L::Part> {
         let mut part = None;
+        let mut made = None;
         for (_, arg) in &args {
             match self.settle(arg.clone()) {
                 Value::Function(_) => {
-                    let element = symbol(format!("a value of {text}"));
+                    let element = L::element_of(self, text);
+                    let element = element.unwrap_or_else(|| symbol(format!("a value of {text}")));
                     let result = self.apply(arg, vec![element.clone(), element]);
+                    let result = self.settle(result);
+                    if matches!(result, Value::Object(_)) {
+                        made = Some(result.clone());
+                    }
                     if self.is_part(&result) {
                         part = Some(format!("{text} decides what happens to it"));
                     }
@@ -3177,8 +3275,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return unknown(why);
         }
         let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
+        let whole = clip(format!("{text}({})", texts.join(", ")));
+        if let Some(made) = made {
+            L::gives(self, &whole, &made);
+        }
         Value::Symbol(Symbol {
-            text: clip(format!("{text}({})", texts.join(", "))),
+            text: whole,
             nullable: true,
             about,
         })

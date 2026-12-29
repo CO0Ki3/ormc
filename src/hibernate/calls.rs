@@ -60,6 +60,8 @@ struct Call {
     each: bool,
     span: Span,
     known_steps: RefCell<Vec<(What, Dialect, Rc<Steps>)>>,
+    /// What somebody should know about this one.
+    note: Option<String>,
 }
 
 /// The statements in order with when they are sent, and the notes.
@@ -85,6 +87,7 @@ impl Call {
             each: true,
             span,
             known_steps: RefCell::default(),
+            note: None,
         }
     }
 
@@ -188,7 +191,9 @@ impl Statements for Call {
     }
 
     fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
-        self.steps(yes, dialect).1.clone()
+        let mut notes = self.steps(yes, dialect).1.clone();
+        notes.extend(self.note.clone());
+        notes
     }
 }
 
@@ -556,6 +561,39 @@ fn several(one: &str) -> String {
     }
 }
 
+/// An object that the session has.
+pub struct Tracked<'p> {
+    object: Object<'p, Part>,
+    /// Which property has changed since the object was loaded or saved, and when.
+    changed: Vec<(String, Guard)>,
+    /// How many elements its lists had by then, if they are known one by one.
+    sizes: Vec<(String, usize, usize)>,
+}
+
+/// A line that only says something about a function.
+struct Note {
+    text: String,
+}
+
+/// The name of what is no call but a note.
+pub const NOTE: &str = "(note)";
+
+impl Statements for Note {
+    fn atoms(&self, _out: &mut BTreeSet<Atom>) {}
+
+    fn call(&self) -> Option<&str> {
+        Some(NOTE)
+    }
+
+    fn write(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> Statement {
+        Statement {
+            sql: format!("note: {}", self.text),
+            params: vec![],
+            holes: vec![],
+        }
+    }
+}
+
 /// Methods of an `Optional`, which no entity has.
 pub fn is_optional(name: &str) -> bool {
     [
@@ -648,21 +686,167 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     }
 
     /// The object has a row now, and is in the session as long as that lives.
-    fn store(&self, object: &Object<'p, Part>) {
+    fn store(&mut self, object: &Object<'p, Part>) {
         let state = if self.is_one_session() {
             LOADED
         } else {
             STORED
         };
         self.set_state(object, state);
+        if state == LOADED {
+            self.track(object);
+        }
         // It gets an id and a version with that, which nobody knows.
         let entity = self.entity_of_object(object);
-        let entity = entity.and_then(|key| self.library.model.entities.get(&key));
+        let model = self.library.model.clone();
+        let entity = entity.and_then(|key| model.entities.get(&key));
         for property in entity.iter().flat_map(|e| &e.properties) {
             if property.write.is_version || property.id && property.write.id_from != IdFrom::Code {
                 object.fields.borrow_mut().remove(&property.name);
             }
         }
+    }
+
+    /// From here on, somebody has to write what changes in the object.
+    fn track(&mut self, object: &Object<'p, Part>) {
+        let fields = object.fields.borrow();
+        let lists = fields.iter().filter_map(|(name, value)| match value {
+            Value::List(id) => Some((name.clone(), *id, self.lists[*id].len())),
+            _ => None,
+        });
+        let sizes = lists.collect();
+        drop(fields);
+        let all = &mut self.library.tracked;
+        all.retain(|t| !Rc::ptr_eq(&t.object.fields, &object.fields));
+        all.push(Tracked {
+            object: object.clone(),
+            changed: vec![],
+            sizes,
+        });
+    }
+
+    fn forget_object(&mut self, object: &Object<'p, Part>) {
+        let all = &mut self.library.tracked;
+        all.retain(|t| !Rc::ptr_eq(&t.object.fields, &object.fields));
+    }
+
+    /// The session has nothing any more.
+    fn clear_session(&mut self) {
+        for one in std::mem::take(&mut self.library.tracked) {
+            self.set_state(&one.object, STORED);
+        }
+    }
+
+    /// Something in an object gets another value.
+    pub fn note_change(&mut self, object: &Object<'p, Part>, name: &str) {
+        let path = self.path.clone();
+        let mut all = self.library.tracked.iter_mut();
+        if let Some(one) = all.find(|t| Rc::ptr_eq(&t.object.fields, &object.fields)) {
+            match one.changed.iter_mut().find(|(known, _)| known == name) {
+                Some((_, when)) => *when = when.clone().or(path),
+                None => one.changed.push((name.into(), path)),
+            }
+        }
+    }
+
+    /// `order.getLines().clear()`, where the lines are not known one by one.
+    pub fn changes_list(&mut self, text: &str, method: &str) {
+        let changes = [
+            "add",
+            "remove",
+            "clear",
+            "retain",
+            "set",
+            "sort",
+            "plusAssign",
+            "minusAssign",
+        ];
+        if !changes.iter().any(|start| method.starts_with(start)) {
+            return;
+        }
+        let Some((owner, name)) = text.rsplit_once('.') else {
+            return;
+        };
+        let name = name.trim_end_matches("()").to_string();
+        let mut all = self.library.tracked.iter();
+        let found = all
+            .find(|t| owner == t.object.text || owner.starts_with(&format!("{}.", t.object.text)));
+        if let Some(object) = found.map(|t| t.object.clone()) {
+            self.note_change(&object, &name);
+        }
+    }
+
+    /// Says what the end of the transaction writes, since no call does.
+    pub fn tell_changes(&mut self, span: Span) {
+        let model = self.library.model.clone();
+        for one in std::mem::take(&mut self.library.tracked) {
+            let Some(entity) = self.entity_of_object(&one.object) else {
+                continue;
+            };
+            let entity = &model.entities[&entity];
+            let is_written = |name: &str| {
+                entity.property(name).is_some_and(|p| {
+                    let adds = p.loading.is_none() || p.write.persists || p.write.orphans;
+                    let is_own = !matches!(
+                        p.kind,
+                        super::mapping::PropertyKind::Inverse { .. }
+                            | super::mapping::PropertyKind::LinkInverse { .. }
+                    );
+                    !entity.saving.is_immutable && p.write.in_update && (adds || is_own)
+                })
+            };
+            let mut when = Guard::NEVER;
+            let mut names: Vec<&str> = vec![];
+            for (name, guard) in one.changed.iter().filter(|(name, _)| is_written(name)) {
+                when = when.or(guard.clone());
+                names.push(name);
+            }
+            for (name, list, size) in &one.sizes {
+                if self.lists[*list].len() > *size && is_written(name) {
+                    when = Guard::ALWAYS;
+                    names.push(name);
+                }
+            }
+            when = when.and(self.state_of(&one.object, LOADED));
+            if names.is_empty() || !when.possible() {
+                continue;
+            }
+            names.sort();
+            names.dedup();
+            let text = match is_short(&one.object.text) {
+                true => one.object.text.clone(),
+                false => lower_first(last(&entity.class)),
+            };
+            let names = names.join(", ");
+            let text = format!(
+                "it changes {names} of {text}, which the session has, and that is written at the \
+                 end of the transaction"
+            );
+            let path = std::mem::replace(&mut self.path, when);
+            self.send(Box::new(Note { text }), span);
+            self.path = path;
+        }
+    }
+
+    /// An element of a list, if that comes from the database or was made by a function.
+    pub fn row_or_made(&mut self, text: &str, what: &str) -> Option<V<'p>> {
+        if self.library.is_quiet {
+            return None;
+        }
+        // What only passes the elements on.
+        let is_same = |rest: &str| !rest.contains("map") && !rest.contains("Map");
+        let mapped = self.library.mapped.iter();
+        let mut mapped =
+            mapped.filter(|(list, _)| text.strip_prefix(&***list).is_some_and(is_same));
+        if let Some((_, made)) = mapped.next() {
+            return Some(made.clone());
+        }
+        let rows = self.library.rows.iter();
+        let mut rows = rows.filter(|(list, _)| text.strip_prefix(&***list).is_some_and(is_same));
+        let entity = rows.next()?.1.clone();
+        // Of the list itself, and not of an object in it.
+        let text = format!("{what} {text}");
+        Some(self.found(&entity, text, false))
     }
 
     /// `new Order(...)`
@@ -685,6 +869,15 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     fn entity_of_object(&self, object: &Object<'p, Part>) -> Option<String> {
         let decl = object.ty.decl;
         self.library.model.find(object.ty.file, &decl.name).cloned()
+    }
+
+    /// The collections of a loaded object that the code gives another one for.
+    fn replaced(&self, object: &Object<'p, Part>) -> BTreeSet<String> {
+        let mut all = self.library.tracked.iter();
+        let one = all.find(|t| Rc::ptr_eq(&t.object.fields, &object.fields));
+        let changed = one.iter().flat_map(|t| &t.changed);
+        let changed = changed.filter(|(name, _)| object.fields.borrow().contains_key(name));
+        changed.map(|(name, _)| name.clone()).collect()
     }
 
     /// What is known about an object that a call gets.
@@ -732,14 +925,43 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             entity: entity.filter(|_| is_made),
             held,
             is_stored: stored == Guard::ALWAYS,
+            replaced: self.replaced(object),
         }
+    }
+
+    /// What the `isNew()` of an object that the code has made gives. What nobody gave a value
+    /// has none.
+    fn says_new(&mut self, object: &Object<'p, Part>) -> Option<Guard> {
+        if object.fields.borrow().contains_key(LEFT) {
+            return None;
+        }
+        let callee = self.names.method(object.ty, "isNew", 0)?;
+        let mut fields = object.fields.borrow().clone();
+        for owner in self.names.lineage(object.ty) {
+            for field in owner.decl.fields.iter().filter(|f| f.init.is_none()) {
+                fields.entry(field.name.clone()).or_insert(Value::Null);
+            }
+        }
+        let object = Object {
+            fields: Rc::new(RefCell::new(fields)),
+            ..object.clone()
+        };
+        self.muted += 1;
+        let value = self.call(callee, Some(Value::Object(object)), vec![]);
+        self.muted -= 1;
+        Some(self.truth(&value))
     }
 
     /// Whether Spring takes the object for a new one, if it is not stored already.
     fn newness(&mut self, object: &V<'p>, entity: &Entity, path: &str) -> Guard {
         let unknown = Guard::atom(path, Test::Being(NEW.into()));
         if entity.saving.says_new {
-            return unknown;
+            return match object {
+                Value::Object(object) if self.state_of(object, NEW) == Guard::ALWAYS => {
+                    self.says_new(object).unwrap_or(unknown)
+                }
+                _ => unknown,
+            };
         }
         let Value::Object(object) = object else {
             // The code gives the id, so an object without one is a mistake.
@@ -781,6 +1003,28 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         made.and(has_none).or(open)
     }
 
+    /// If the session has an object with a list that cascades, what is deleted but still in the
+    /// list is stored again.
+    fn stored_again(&self, entity: &str) -> Option<String> {
+        let model = &self.library.model;
+        let mut tracked = self.library.tracked.iter();
+        tracked.find_map(|one| {
+            let owner = self.entity_of_object(&one.object)?;
+            let mut lists = model.entities[&owner].properties.iter();
+            let list = lists.find(|p| {
+                let is_list = p.loading.as_ref().is_some_and(|l| !l.is_one);
+                let target = super::jpql::target(&p.kind).map(String::as_str);
+                is_list && p.write.persists && target == Some(entity)
+            })?;
+            let owner = lower_first(last(&model.entities[&owner].class));
+            Some(format!(
+                "nothing is deleted if {owner}.{} is loaded and still has it, since that stores it \
+                 again",
+                list.name
+            ))
+        })
+    }
+
     /// Sends what a call does with one object, or with each of a list.
     fn send_call(
         &mut self,
@@ -791,6 +1035,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         span: Span,
     ) {
         let model = self.library.model.clone();
+        let made = match value {
+            Some(list @ Value::Symbol(_)) if each => {
+                let text = self.text(list);
+                self.row_or_made(&text, "each of")
+            }
+            _ => None,
+        };
+        let value = made.as_ref().or(value);
         let own = match value {
             Some(Value::Object(o)) => self.entity_of_object(o),
             _ => None,
@@ -811,7 +1063,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         match value {
             Some(Value::List(id)) => {
                 let each_of = format!("each of {path}");
-                let items: Vec<_> = self.lists[*id].iter().map(|(_, v)| v.clone()).collect();
+                let mut items: Vec<_> = self.lists[*id].iter().map(|(_, v)| v.clone()).collect();
+                // What a loop adds is known, but not how often it does.
+                if let Some(filled) = self.library.filled.get(id) {
+                    items.retain(|v| !matches!(v, Value::Unknown(_)));
+                    items.extend(filled.iter().cloned());
+                }
                 let all: Vec<_> = items
                     .into_iter()
                     .map(|v| {
@@ -845,6 +1102,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             }
             None => {}
         }
+        let is_delete = matches!(verb, Verb::Delete | Verb::Remove);
+        let note = is_delete.then(|| self.stored_again(&entity)).flatten();
         let call = Call {
             name: self.library.called.clone(),
             model: model.clone(),
@@ -858,6 +1117,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             each,
             span,
             known_steps: RefCell::default(),
+            note,
         };
         self.send(Box::new(call), span);
     }
@@ -1093,6 +1353,17 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             all.find(|name| matches!(*name, "EntityGraph" | "Lock" | "QueryHints"))
         });
         if let Some(function) = declared.filter(|f| is_reported(f)) {
+            let clears = |a: &crate::program::Arg| {
+                a.name.as_deref() == Some("clearAutomatically") && a.value.to_string() == "true"
+            };
+            if function
+                .annotations
+                .iter()
+                .flat_map(|a| &a.args)
+                .any(clears)
+            {
+                self.clear_session();
+            }
             return Some(match returned(function, &class)? {
                 Returned::One => self.found(&entity, text, true),
                 Returned::Optional => {
@@ -1257,6 +1528,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return None;
         }
         self.library.called = format!("EntityManager.{name}");
+        if name == "clear" {
+            self.clear_session();
+            return Some(Value::Unit);
+        }
         let first = self.settle(args.first()?.1.clone());
         let span = self.place(span);
         match name {
@@ -1311,6 +1586,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             if !matches!(value, Value::Null) {
                 me.send_call(verb, entity, Some(&value), false, span);
             }
+            if let Value::Object(object) = &value {
+                me.forget_object(object);
+            }
             Value::Unit
         });
     }
@@ -1336,7 +1614,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
 
     fn store_all(&mut self, values: &V<'p>) {
         if let Value::List(id) = values {
-            for (_, value) in &self.lists[*id] {
+            for (_, value) in self.lists[*id].clone() {
                 if let Value::Object(object) = self.settle(value.clone()) {
                     self.store(&object);
                 }

@@ -3,6 +3,7 @@
 use super::{Arg, Given, Kind, Op, Result, Term, wrong};
 use crate::eval::{Sent, Statements};
 use crate::guard::{Atom, Guard, Test, add_new};
+use crate::hibernate::NOTE;
 use crate::program::{Program, Span};
 use crate::report::{Asked, Dialect, Found, Load, Statement, is_alone, is_many, places, variants};
 use std::collections::BTreeSet;
@@ -227,13 +228,16 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
         });
         let notes = variant.notes.into_iter().map(|n| (Guard::ALWAYS, n));
         let text = Text {
-            dialect: Some(dialect),
+            dialect: Some(dialect).filter(|_| call.as_deref() != Some(NOTE)),
             order,
             is_partial,
             call: call.clone(),
             is_alone,
             times: variant.first,
-            pieces: pieces(variant.statement),
+            pieces: match call.as_deref() {
+                Some(NOTE) => whole(variant.statement),
+                _ => pieces(variant.statement),
+            },
             then: then.collect(),
             notes: notes.collect(),
         };
@@ -274,6 +278,26 @@ fn questions(guard: &Guard, order: &[Atom]) -> Vec<Atom> {
     }
     out
 }
+
+/// A note, with what is not understood behind it.
+fn whole(statement: Statement) -> Vec<Piece> {
+    let holes = statement.holes.into_iter();
+    let holes = holes.map(|(why, span)| PieceKind::Hole {
+        why,
+        span,
+        shown: Some(String::new()),
+    });
+    let text = PieceKind::Text(statement.sql, vec![]);
+    let all = std::iter::once(text).chain(holes);
+    let always = |kind| Piece {
+        guard: Guard::ALWAYS,
+        kind,
+    };
+    all.map(always).collect()
+}
+
+/// What the report has in front of a note.
+const START: &str = "note: ";
 
 fn pieces(statement: Statement) -> Vec<Piece> {
     let Statement { sql, params, holes } = statement;
@@ -407,17 +431,31 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
     } = text;
     let new = |name: &str| Op::new(name, *span);
     let mut body = vec![];
-    if let Some(dialect) = dialect {
+    // Its text stands behind the name. It is the same for every database.
+    let (note, pieces) = match &pieces[..] {
+        [
+            Piece {
+                kind: PieceKind::Text(text, _),
+                ..
+            },
+            rest @ ..,
+        ] if call.as_deref() == Some(NOTE) => {
+            (Some(text.strip_prefix(START).unwrap_or(text)), rest)
+        }
+        all => (None, all),
+    };
+    if let Some(dialect) = dialect.filter(|_| note.is_none()) {
         body.push(new("for").arg(Term::code(dialect.name(), *span)));
     }
     if *is_partial {
         body.push(new("partial"));
     }
-    body.extend(call.iter().map(|name| match name.is_empty() {
+    let call = call.iter().filter(|_| note.is_none());
+    body.extend(call.map(|name| match name.is_empty() {
         true => new("call"),
         false => new("call").arg(Term::code(name, *span)),
     }));
-    if *is_alone {
+    if *is_alone && note.is_none() {
         body.push(new("alone"));
     }
     if !times.is_empty() {
@@ -465,7 +503,14 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
     }
     body.extend(inner);
     let name = Term::code(function, *span);
-    Ok(new("sql.statement").arg(name).when(when).body(body))
+    Ok(match note {
+        Some(note) => {
+            let op = new("sql.note").arg(name).arg(Term::text(note, *span));
+            let op = op.when(when);
+            if body.is_empty() { op } else { op.body(body) }
+        }
+        None => new("sql.statement").arg(name).when(when).body(body),
+    })
 }
 
 struct Writer<'t> {
@@ -556,8 +601,24 @@ pub fn read_about(op: &Op, found: &mut Found) -> Result<()> {
 /// Reads a `sql.statement`. The database that its statements are for has to be the same one
 /// as before, if there is one.
 pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Sent> {
-    let [function] = op.args("FUNCTION")?;
     let mut text = Text::default();
+    let function = match &*op.name {
+        "sql.note" => {
+            let [function, note] = op.args("FUNCTION, \"what to know\"")?;
+            let note = note.value(op.place)?.as_text()?;
+            text.call = Some(NOTE.into());
+            text.is_alone = true;
+            text.pieces.push(Piece {
+                guard: Guard::ALWAYS,
+                kind: PieceKind::Text(format!("{START}{note}"), vec![]),
+            });
+            function
+        }
+        _ => {
+            let [function] = op.args("FUNCTION")?;
+            function
+        }
+    };
     // They come first, whatever the condition of the statement asks.
     asks(op, given, &mut text.order)?;
     let when = given.guard(op.when.as_ref(), &mut text.order)?;

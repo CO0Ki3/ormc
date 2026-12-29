@@ -28,6 +28,7 @@ use crate::program::Program;
 use crate::report::{Dialect, Load, Statement};
 use std::rc::Rc;
 
+pub use calls::NOTE;
 pub use version::{others as other_versions, versions};
 
 /// What the program sends, and how many files with tests have calls that are left out.

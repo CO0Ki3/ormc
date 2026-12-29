@@ -127,7 +127,10 @@ fn compare(dialect: Dialect, hibernate: &str) {
     let sent = find(&program);
     let mut by_function: BTreeMap<&str, Vec<&Sent>> = BTreeMap::new();
     for one in &sent {
-        by_function.entry(&one.function).or_default().push(one);
+        let path = &program.files[one.span.file.0 as usize].path;
+        if !path.contains("shop/flows") {
+            by_function.entry(&one.function).or_default().push(one);
+        }
     }
     let (mut wrong, mut count, mut holes) = (String::new(), 0, 0);
     // What is printed has to be sent by one of the calls for an entity.
@@ -527,4 +530,204 @@ fn an_id_from_elsewhere_can_be_none() {
             "{id} {text}"
         );
     }
+}
+
+/// A service with the transactions of Spring, which an independent reader wrote.
+fn compare_flows(dialect: Dialect, hibernate: &str) {
+    let program = read(&["saves"]);
+    let sent = find(&program);
+    let in_service = |name: &str| -> Vec<&Sent> {
+        let own = sent.iter().filter(|one| {
+            let path = &program.files[one.span.file.0 as usize].path;
+            one.function == name && path.contains("shop/flows")
+        });
+        own.collect()
+    };
+    let mut wrong = String::new();
+    for (function, blocks) in blocks(hibernate) {
+        let mut ours = in_service(&function);
+        // These are reported where they are declared.
+        for declared in ["findByEmail", "existsByName", "deleteByPurchaseId"] {
+            let repository = ["CustomerRepository", "PurchaseLineRepository"];
+            let names = repository.map(|r| format!("{r}.{declared}"));
+            ours.extend(names.iter().flat_map(|name| in_service(name)));
+        }
+        let own = in_service(&function);
+        let has_note = own
+            .iter()
+            .any(|one| one.query.call() == Some(crate::hibernate::NOTE));
+        // The code reads a list that is loaded later.
+        let is_later = |sql: &str| {
+            sql.ends_with(" where l1_0.purchase_id=?") || sql.ends_with(" where r1_0.post_id=?")
+        };
+        for block in &blocks {
+            let state = &block.states[0];
+            let any = [true, false].map(|new| printed(&ours, new, dialect));
+            let any: Vec<_> = any.into_iter().flatten().collect();
+            let fails = block.lines.iter().any(|l| l.starts_with("-- fails"));
+            for (n, line) in block.lines.iter().enumerate() {
+                let again = fails && n > 0 && line.starts_with("select");
+                // What the end of the transaction writes has a note.
+                let is_told = has_note && !line.starts_with("select") || is_later(line);
+                if !line.starts_with("--")
+                    && !again
+                    && !is_told
+                    && any.iter().all(|(_, sql)| sql != line)
+                {
+                    let _ = writeln!(wrong, "{function} [{state}] not printed: {line}");
+                }
+            }
+            for (when, sql) in printed(&own, false, dialect) {
+                // What the session has already is not loaded by its id.
+                let is_there = sql.starts_with("note: ")
+                    || sql.ends_with(" from purchase_line pl1_0 where pl1_0.id=?");
+                if when.is_empty() && !fails && !is_there && !block.lines.contains(&sql) {
+                    let _ = writeln!(wrong, "{function} [{state}] not sent: {sql}");
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+#[test]
+fn same_flows_as_hibernate() {
+    let mysql = include_str!("../../../tests/hibernate/expected.flows.mysql.sql");
+    compare_flows(Dialect::MySql, mysql);
+    let postgresql = include_str!("../../../tests/hibernate/expected.flows.postgresql.sql");
+    compare_flows(Dialect::PostgreSql, postgresql);
+}
+
+#[test]
+fn what_the_end_of_the_transaction_writes_has_a_note() {
+    let note = |what: &str| {
+        format!(
+            "note: it changes {what} of cart, which the session has, and that is written at the \
+             end of the transaction"
+        )
+    };
+    let find = "Cart cart = carts.findById(id).orElseThrow();";
+    for (code, changed) in [
+        (format!("{find} cart.setName(name);"), Some("name")),
+        (format!("{find} cart.name = name;"), Some("name")),
+        (format!("{find} cart.add(new Item());"), Some("items")),
+        (format!("{find} cart.getItems().clear();"), Some("items")),
+        (
+            "Cart cart = carts.save(new Cart()); cart.add(new Item());".into(),
+            Some("items"),
+        ),
+        (
+            "for (Cart cart : carts.findAll()) cart.setName(name);".into(),
+            Some("name"),
+        ),
+        // These are saved, or nobody changes them.
+        (
+            format!("{find} cart.setName(name); carts.save(cart);"),
+            None,
+        ),
+        (format!("{find} carts.delete(cart);"), None),
+        (format!("{find} cart.getName();"), None),
+        ("Cart cart = new Cart(); cart.setName(name);".into(), None),
+    ] {
+        let lines = lines(&format!("void m(Long id, String name) {{ {code} }}"));
+        let notes: Vec<_> = lines
+            .iter()
+            .filter(|l| l.starts_with("note: it changes"))
+            .collect();
+        assert_eq!(
+            notes,
+            changed.map(note).iter().collect::<Vec<_>>(),
+            "{code} {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn a_helper_that_throws_is_a_condition() {
+    let lines = lines(
+        "void m(Long id, String name) { Cart cart = carts.findById(id).orElseThrow();
+             check(cart, name); carts.delete(cart); }
+         private static void check(Cart cart, String name) {
+             if (!cart.getName().equals(name)) { throw new IllegalStateException(); } }",
+    );
+    let at = lines
+        .iter()
+        .position(|l| l == "delete from cart where id=?");
+    let before = &lines[..at.unwrap()];
+    assert!(
+        before
+            .iter()
+            .any(|l| l.starts_with("if ") && l.contains("name == name")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn what_is_made_for_each_element_is_new() {
+    for code in [
+        "carts.saveAll(names.stream().map(n -> new Cart()).toList());",
+        "carts.saveAll(names.stream().map(Cart::new).collect(Collectors.toList()));",
+        "List<Cart> all = new ArrayList<>(); for (String n : names) all.add(new Cart()); carts.saveAll(all);",
+        "for (String n : names) { Cart cart = new Cart(); carts.save(cart); }",
+    ] {
+        let lines = lines(&format!("void m(List<String> names) {{ {code} }}"));
+        assert!(lines.iter().any(|l| l == NEW_CART), "{code} {lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l.contains("is not new") && !l.contains("is new")),
+            "{code} {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn an_id_goes_up_to_the_class_that_has_it() {
+    let model = "package shop;
+        @MappedSuperclass abstract class Base {
+            @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            Base(Long id) { this.id = id; } Base() { this(null); } }
+        @Entity class Cart extends Base { Cart(Long id) { super(id); } Cart() { super(); } }
+        interface Carts extends JpaRepository<Cart, Long> {}";
+    for (made, new, old) in [
+        ("new Cart()", true, false),
+        ("new Cart(id)", true, true),
+        ("new Cart(7L)", false, true),
+    ] {
+        let code = format!(
+            "package shop; class Shop {{ Carts carts; void a(Long id) {{ carts.save({made}); }} }}"
+        );
+        let text = report(&[("Cart.java", model), ("Shop.java", &code)]);
+        assert_eq!(text.contains("insert into cart"), new, "{made} {text}");
+        assert_eq!(
+            text.contains("select c1_0.id from cart"),
+            old,
+            "{made} {text}"
+        );
+    }
+}
+
+#[test]
+fn a_loaded_list_can_undo_a_delete() {
+    let code = "void m(Long id) { Cart cart = carts.findById(id).orElseThrow();
+        em.remove(cart.getItems().get(0)); carts.findById(id); } EntityManager em;";
+    let lines = lines(&code.replace("em.remove(cart.getItems().get(0))", "em.remove(new Item())"));
+    // A new one is not deleted at all.
+    assert!(
+        lines.iter().all(|l| !l.contains("nothing is deleted")),
+        "{lines:?}"
+    );
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            @OneToMany(mappedBy = \"cart\", cascade = CascadeType.ALL) List<Item> items; }
+        @Entity class Item { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+            @ManyToOne(fetch = FetchType.LAZY) Cart cart; }
+        interface Carts extends JpaRepository<Cart, Long> {}
+        interface Items extends JpaRepository<Item, Long> {}";
+    let shop = "package shop; @Transactional class Shop { Carts carts; Items items;
+        void a(Long id) { Cart cart = carts.findById(id).orElseThrow(); items.delete(cart.items.get(0)); }
+        void b(Item item) { items.delete(item); } }";
+    let text = report(&[("Cart.java", model), ("Shop.java", shop)]);
+    let note = "note: nothing is deleted if cart.items is loaded and still has it";
+    assert_eq!(text.matches(note).count(), 1, "{text}");
 }

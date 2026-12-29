@@ -252,6 +252,13 @@ or `when false` if the place never sends anything.
 }
 ```
 
+`sql.note FUNCTION, "what to know"` is about a function and not about a statement, so the
+report shows it on its own. `asks`, `partial` and `hole` can stand inside.
+
+```oir
+@Orders:60 sql.note CartService.rename, "nobody saves cart" when cart != null
+```
+
 Two operations are about all statements. `sql.about "what to know"` is a line at the top of
 the report, and `sql.tests_left_out` says in how many files with tests there are such calls
 that are not in this file.

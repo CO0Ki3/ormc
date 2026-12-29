@@ -151,6 +151,13 @@ sql.statement `two words` {
   call
   hole "the calls of a plugin"
 }
+
+@Orders:52 sql.note OrderService.rename, "it changes name of order" when order != null {
+  asks holds(page, `page.isPaged()`)
+  hole "what a plugin does" = ""
+}
+
+@Orders:53 sql.note OrderService.rename, "it changes id of order"
 "#;
 
 #[test]

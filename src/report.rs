@@ -2,6 +2,7 @@
 
 use crate::eval::Sent;
 use crate::guard::{Atom, Guard, Test, add_new, answers, clash, describe, in_order};
+use crate::hibernate::NOTE;
 use crate::program::{Program, Span};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -354,11 +355,14 @@ pub fn report(program: &Program, found: &Found, dialect: Dialect) -> String {
         "{} queries, {partly} of them with parts that are not understood",
         queries.len()
     );
-    if !calls.is_empty() {
+    let count = calls
+        .iter()
+        .filter(|all| all[0].query.call() != Some(NOTE))
+        .count();
+    if count > 0 {
         let _ = write!(
             out,
-            ", and {} calls such as save and findById, {partly_called} of them with such parts",
-            calls.len()
+            ", and {count} calls such as save and findById, {partly_called} of them with such parts",
         );
     }
     out.push('\n');
@@ -379,7 +383,7 @@ pub fn is_alone(all: &[&Sent]) -> bool {
             Some(text) => text.is_alone(),
             None => one.guard != Guard::ALWAYS,
         };
-        name.is_empty() || all.iter().any(depends)
+        name.is_empty() || name == NOTE || all.iter().any(depends)
     })
 }
 

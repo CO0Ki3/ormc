@@ -5,6 +5,8 @@ dependencies {
     implementation(project(":kotlin"))
     implementation(project(":loads"))
     implementation(project(":saves"))
+    // `@CreatedDate` needs it.
+    runtimeOnly("org.springframework:spring-aspects:6.2.15")
     runtimeOnly("com.h2database:h2:2.3.232")
     // With them, Hibernate knows what `@NotNull` means.
     runtimeOnly("org.hibernate.validator:hibernate-validator:8.0.1.Final")
