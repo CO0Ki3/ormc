@@ -55,6 +55,8 @@ pub enum ClauseKind {
     Set(Expr, Expr),
     /// Keeps others from the rows, with the name of the mode in JPA.
     Lock(String),
+    /// An entity graph: what it does not name is loaded later, whatever the mapping says.
+    OnlyFetched,
     /// Something was done to the query that is not understood.
     Hole(String),
 }
@@ -186,6 +188,7 @@ impl ClauseKind {
             ClauseKind::Distinct
             | ClauseKind::Fetch
             | ClauseKind::Lock(_)
+            | ClauseKind::OnlyFetched
             | ClauseKind::Hole(_) => vec![],
         }
     }
@@ -218,6 +221,7 @@ impl ClauseKind {
             ClauseKind::Distinct => ClauseKind::Distinct,
             ClauseKind::Fetch => ClauseKind::Fetch,
             ClauseKind::Lock(mode) => ClauseKind::Lock(mode.clone()),
+            ClauseKind::OnlyFetched => ClauseKind::OnlyFetched,
             ClauseKind::Hole(why) => ClauseKind::Hole(why.clone()),
         }
     }

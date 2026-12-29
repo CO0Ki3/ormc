@@ -2045,6 +2045,7 @@ fn decl(s: &Source, node: Node, name: String, kind: TypeKind) -> TypeDecl {
         supers: vec![],
         super_args: vec![],
         type_params: vec![],
+        is_final: false,
         fields: vec![],
         functions: vec![],
         constructors: vec![],

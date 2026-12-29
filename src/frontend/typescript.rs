@@ -147,6 +147,7 @@ impl Reader<'_> {
             supers: vec![],
             super_args: vec![],
             type_params: vec![],
+            is_final: false,
             fields: vec![],
             functions: vec![],
             constructors: vec![],

@@ -12,7 +12,7 @@ use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
 use crate::names::{Type, last, parent};
 use crate::program::{BinaryOp, File, FileId, Literal, Span, TypeRef, UnaryOp};
-use crate::report::{Dialect, Statement};
+use crate::report::{Dialect, Load, Statement};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -96,6 +96,12 @@ impl Statements for Hibernate {
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
         let query = super::lower::lower(&self.query.choose(yes), &self.model);
         super::print(&query, dialect)
+    }
+
+    fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
+        let query = self.query.choose(yes);
+        let loads = super::lower::after_query(&query, &self.model, super::words(dialect));
+        super::print_loads(loads, dialect)
     }
 }
 

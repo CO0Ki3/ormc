@@ -23,7 +23,7 @@ mod text;
 
 use crate::eval::{Sent, interpret};
 use crate::program::Program;
-use crate::report::{Dialect, Statement};
+use crate::report::{Dialect, Load, Statement};
 use std::rc::Rc;
 
 pub fn find(program: &Program) -> Vec<Sent> {
@@ -37,11 +37,20 @@ pub fn find(program: &Program) -> Vec<Sent> {
 }
 
 fn print(query: &sql::Query, dialect: Dialect) -> Statement {
-    sql::print(
-        query,
-        match dialect {
-            Dialect::MySql => &sql::MySql,
-            Dialect::PostgreSql => &sql::PostgreSql,
-        },
-    )
+    sql::print(query, words(dialect))
+}
+
+fn words(dialect: Dialect) -> &'static dyn sql::Dialect {
+    match dialect {
+        Dialect::MySql => &sql::MySql,
+        Dialect::PostgreSql => &sql::PostgreSql,
+    }
+}
+
+fn print_loads(loads: Vec<lower::Load>, dialect: Dialect) -> Vec<Load> {
+    let loads = loads.into_iter().map(|load| Load {
+        when: load.when,
+        statement: print(&sql::Query::Select(Box::new(load.select)), dialect),
+    });
+    loads.collect()
 }

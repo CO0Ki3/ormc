@@ -271,6 +271,7 @@ fn type_decl(s: &Source, node: Node, decorators: &[Node], imports: Rc<Imports>) 
         supers,
         super_args,
         type_params,
+        is_final: false,
         fields: members.fields,
         functions: members.functions,
         constructors: members.constructors,

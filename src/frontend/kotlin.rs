@@ -111,6 +111,9 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
         decl.name = "Companion".into();
     }
     decl.annotations = annotations(s, node);
+    // Classes are final here unless they say otherwise.
+    let open = ["open", "abstract", "sealed"];
+    decl.is_final = !open.iter().any(|word| modifier(s, node, word));
     for part in children(node) {
         match part.kind() {
             "type_parameters" => {
@@ -180,6 +183,7 @@ fn empty(s: &Source, node: Node, kind: TypeKind) -> TypeDecl {
         supers: vec![],
         super_args: vec![],
         type_params: vec![],
+        is_final: false,
         fields: vec![],
         functions: vec![],
         constructors: vec![],

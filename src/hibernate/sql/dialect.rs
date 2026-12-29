@@ -37,6 +37,17 @@ pub trait Dialect {
 
     /// Whether an update or a delete can have joins.
     fn changes_joins(&self) -> bool;
+
+    /// What comes before and after the keys if several objects are loaded at a time.
+    fn among_keys(&self) -> (&'static str, &'static str) {
+        (" in (", ")")
+    }
+
+    /// How many associations in a row are joined when an object is loaded, if Hibernate
+    /// has a limit for the database.
+    fn depth(&self) -> Option<usize> {
+        None
+    }
 }
 
 fn direction(p: &mut Printer, order: &Order) {
@@ -54,6 +65,10 @@ fn escape_by(p: &mut Printer, escape: &Expr) {
 pub struct MySql;
 
 impl Dialect for MySql {
+    fn depth(&self) -> Option<usize> {
+        Some(2)
+    }
+
     fn place<'t>(&self, table: &'t TableName) -> Option<&'t String> {
         table.catalog.as_ref()
     }
@@ -182,6 +197,10 @@ impl Dialect for MySql {
 pub struct PostgreSql;
 
 impl Dialect for PostgreSql {
+    fn among_keys(&self) -> (&'static str, &'static str) {
+        (" = any (", ")")
+    }
+
     fn place<'t>(&self, table: &'t TableName) -> Option<&'t String> {
         table.schema.as_ref()
     }

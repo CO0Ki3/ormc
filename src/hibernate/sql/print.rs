@@ -303,6 +303,13 @@ impl Printer<'_> {
                 self.select(query);
                 self.text(")");
             }
+            Expr::AmongKeys { value, keys } => {
+                let (before, after) = self.dialect.among_keys();
+                self.expr(value);
+                self.text(before);
+                self.expr(keys);
+                self.text(after);
+            }
             Expr::Of { word, query } => {
                 self.text(word);
                 self.text("(");

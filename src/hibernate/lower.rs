@@ -1,6 +1,10 @@
 //! Turns a finished query into SQL: entities become tables, and paths become joins and
 //! columns, the way Hibernate 6 does it. How that is written is up to `sql.rs`.
 
+mod loads;
+
+pub use loads::{Load, after_query, after_rows};
+
 use super::mapping::{Entity, Model, Property, PropertyKind};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use super::sql::{self, Clock, Escape, Expr as Sql, Lock, Part, Select, Table, TableName, Type};
@@ -8,14 +12,7 @@ use crate::program::{Literal, Span};
 use std::collections::{BTreeSet, HashMap};
 
 pub fn lower(query: &Query, model: &Model) -> sql::Query {
-    let mut lowering = Lowering {
-        model,
-        aliases: HashMap::new(),
-        levels: vec![],
-        span: Span::NOWHERE,
-        optional: false,
-    };
-    lowering.levels.push(vec![]);
+    let mut lowering = Lowering::new(model, Span::NOWHERE);
     match query.verb {
         Verb::Select => sql::Query::Select(Box::new(lowering.select(query))),
         verb => lowering.change(query, verb),
@@ -104,6 +101,8 @@ struct Lowering<'m> {
     span: Span,
     /// A join made here must keep all rows, as in `order by`.
     optional: bool,
+    /// The sources of the entities that are selected.
+    selected: Vec<usize>,
 }
 
 fn upper_letters(name: &str) -> String {
@@ -119,6 +118,17 @@ fn upper_letters(name: &str) -> String {
 }
 
 impl<'m> Lowering<'m> {
+    fn new(model: &'m Model, span: Span) -> Self {
+        Lowering {
+            model,
+            aliases: HashMap::new(),
+            levels: vec![vec![]],
+            span,
+            optional: false,
+            selected: vec![],
+        }
+    }
+
     fn hole(&self, why: impl Into<String>) -> Sql {
         Sql::Hole(why.into(), self.span)
     }
@@ -631,11 +641,30 @@ impl<'m> Lowering<'m> {
         extra: &mut Vec<Sql>,
     ) -> Result<usize, String> {
         let source = &self.levels[level][index];
-        let (owner, from) = (source.alias.clone(), source.entity.clone());
-        let property = self.entity(&from).and_then(|e| e.property(name));
+        let (owner, from) = (source.alias.clone(), &source.entity);
+        let property = self.entity(from).and_then(|e| e.property(name));
         let Some(property) = property else {
             return Err(format!("the property {name} of {from}"));
         };
+        self.follow_property(level, index, property, &owner, var, kind, extra)
+    }
+
+    /// `holder` is the alias of the table that belongs to the property, or that the tables
+    /// above it are counted from.
+    #[allow(clippy::too_many_arguments)]
+    fn follow_property(
+        &mut self,
+        level: usize,
+        index: usize,
+        property: &Property,
+        holder: &str,
+        var: Option<Var>,
+        kind: JoinKind,
+        extra: &mut Vec<Sql>,
+    ) -> Result<usize, String> {
+        let source = &self.levels[level][index];
+        let (owner, from) = (source.alias.clone(), source.entity.clone());
+        let name = &property.name;
         let model = self.model;
         let id = |entity: &str| match &model.entities.get(entity)?.id()?.kind {
             PropertyKind::Column(column) => Some(column.clone()),
@@ -650,7 +679,7 @@ impl<'m> Lowering<'m> {
         let (target, side, key, theirs) = match (&property.kind, many) {
             (PropertyKind::ToOne { entity, column, .. }, _) => {
                 let id = id(entity).ok_or(format!("the id of {entity}"))?;
-                let own = Sql::column(self.reach(&owner, property.above), column);
+                let own = Sql::column(self.reach(holder, property.above), column);
                 (entity.clone(), own, id, false)
             }
             (_, Some(many)) => {
@@ -682,7 +711,7 @@ impl<'m> Lowering<'m> {
         let new = self.add(
             target,
             var,
-            Some((owner, name.into())),
+            Some((owner, name.clone())),
             Some(kind),
             link,
             extra,
@@ -876,7 +905,10 @@ impl<'m> Lowering<'m> {
             // A query inside of another one gives single values.
             Expr::Var(_) | Expr::Path(..) if self.levels.len() > 1 => out.push(self.value(e)),
             Expr::Var(_) | Expr::Path(..) if self.is_entity(e) => match self.source(e) {
-                Some((level, index)) => self.columns(level, index, None, out),
+                Some((level, index)) => {
+                    self.selected.push(index);
+                    self.columns(level, index, None, out);
+                }
                 None => out.push(self.hole("the entity that is selected")),
             },
             e => out.push(self.value(e)),

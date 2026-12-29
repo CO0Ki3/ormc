@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 pub struct Model {
     /// By the name of the class, with more in front if several have the same.
     pub entities: BTreeMap<String, Entity>,
+    /// A setting makes Hibernate load several of whatever it loads at a time.
+    pub batches: bool,
     index: Index,
 }
 
@@ -73,6 +75,10 @@ pub struct Entity {
     /// A condition in SQL that every query of the entity gets.
     pub restriction: Option<String>,
     pub family: Family,
+    pub batch: Batch,
+    /// Hibernate cannot make a stand-in for an object of a final class, so it loads the
+    /// object where it would have waited. `None` if that is not known.
+    pub is_final: Option<bool>,
     /// What about the entity ormc does not translate.
     pub holes: Vec<String>,
 }
@@ -105,6 +111,63 @@ pub struct Property {
     /// 0 if it is in the table of its entity, or how far up the table with it is.
     pub above: usize,
     pub kind: PropertyKind,
+    /// How what it leads to is loaded, if that is more than a value.
+    pub loading: Option<Loading>,
+}
+
+/// When and how Hibernate loads what an association leads to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loading {
+    pub fetch: Fetch,
+    pub style: Style,
+    pub batch: Batch,
+    /// Whether it leads to one entity at most.
+    pub is_one: bool,
+    /// The mapping says that there always is one.
+    pub required: bool,
+    /// `@NotFound`: the key may lead to nothing.
+    pub not_found: bool,
+    pub holds: Holds,
+    /// The column that the key has the values of, if that is not the id.
+    pub refers_to: Option<String>,
+    /// The text of `@OrderBy`.
+    pub order: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fetch {
+    AtOnce,
+    Later,
+    /// With what is not understood.
+    Unknown(String),
+}
+
+/// What `@Fetch` asks for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Style {
+    Join,
+    Select,
+    Subselect,
+}
+
+/// Whether several are loaded at a time.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Batch {
+    /// The setting decides.
+    #[default]
+    Unsaid,
+    Off,
+    On,
+    Unknown,
+}
+
+/// What a collection does with rows that come twice.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Holds {
+    /// It keeps them, so Hibernate joins only one of these.
+    Bag,
+    Set,
+    Other(String),
 }
 
 #[derive(Debug, Clone)]
@@ -411,6 +474,7 @@ impl Model {
             index: &index,
             unread: RefCell::default(),
         };
+        let opened = opened(&program.builds);
         let mut entities = BTreeMap::new();
         let mut shares = vec![];
         let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
@@ -422,7 +486,18 @@ impl Model {
                 *before += 1;
                 let annotations = reader.read(*ty, &decl.annotations);
                 let entity = annotation(&annotations, "Entity");
+                let is_final = match decl.is_final && ty.file.path.ends_with(".kt") {
+                    true => opened.map(|opened| !opened),
+                    false => Some(decl.is_final),
+                };
                 let mut entity = Entity {
+                    batch: batch(&annotations),
+                    // `@Proxy(lazy = false)` asks for the same.
+                    is_final: match annotation(&annotations, "Proxy").and_then(|a| value(a, "lazy"))
+                    {
+                        Some(ExprKind::Literal(Literal::Bool(false))) => Some(true),
+                        _ => is_final,
+                    },
                     name: text(entity, "name").unwrap_or_else(|| decl.name.clone()),
                     table: String::new(),
                     properties: vec![],
@@ -465,7 +540,11 @@ impl Model {
                 entities.insert(key, entity);
             }
         }
-        let mut model = Model { entities, index };
+        let mut model = Model {
+            entities,
+            batches: batches(&program.settings),
+            index,
+        };
         model.inherit();
         model.name_foreign_keys();
         model.name_links();
@@ -663,6 +742,12 @@ impl Model {
             .collect();
         for entity in self.entities.values_mut() {
             for property in &mut entity.properties {
+                if let (PropertyKind::ToOne { entity, .. }, Some(loading)) =
+                    (&property.kind, &mut property.loading)
+                    && loading.refers_to.as_ref() == ids.get(entity)
+                {
+                    loading.refers_to = None;
+                }
                 let PropertyKind::ToOne {
                     entity: target,
                     column,
@@ -764,6 +849,136 @@ fn properties<'p>(ty: Type<'p>, reader: &Reader<'_, 'p>) -> Vec<Property> {
     let mut all: Vec<_> = fields.map(|f| property(f, ty, reader)).collect();
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all
+}
+
+/// `@BatchSize`. Hibernate loads one at a time with a size of 1.
+fn batch(annotations: &[Annotation]) -> Batch {
+    let Some(size) = annotation(annotations, "BatchSize") else {
+        return Batch::Unsaid;
+    };
+    match value(size, "size") {
+        Some(ExprKind::Literal(Literal::Number(n))) => match n.parse::<i64>() {
+            Ok(n) if n > 1 => Batch::On,
+            Ok(_) => Batch::Off,
+            Err(_) => Batch::Unknown,
+        },
+        _ => Batch::Unknown,
+    }
+}
+
+/// The last name of an expression, as `LAZY` of `FetchType.LAZY`.
+fn last_name(e: &ExprKind) -> Option<&str> {
+    match e {
+        ExprKind::Member { name, .. } | ExprKind::Name(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// What the annotations of a property say about loading, with the defaults of JPA. What
+/// cannot be read is not taken for the default.
+fn loading(annotations: &[Annotation], ty: Option<&TypeRef>) -> Option<Loading> {
+    let has = |name: &str| annotation(annotations, name);
+    let one = has("ManyToOne").or(has("OneToOne"));
+    let many = has("OneToMany").or(has("ManyToMany"));
+    let association = one.or(many).or(has("ElementCollection"))?;
+    let is_one = one.is_some();
+    let mut fetch = match value(association, "fetch") {
+        None if is_one => Fetch::AtOnce,
+        None => Fetch::Later,
+        Some(e) => match last_name(e) {
+            Some("EAGER") => Fetch::AtOnce,
+            Some("LAZY") => Fetch::Later,
+            _ => Fetch::Unknown("the fetch type".into()),
+        },
+    };
+    let mut style = Style::Join;
+    if let Some(asked) = has("Fetch") {
+        match value(asked, "value").and_then(last_name) {
+            // It takes no notice of `LAZY`.
+            Some("JOIN") => fetch = Fetch::AtOnce,
+            Some("SELECT") => style = Style::Select,
+            Some("SUBSELECT") => style = Style::Subselect,
+            _ => fetch = Fetch::Unknown("the fetch mode".into()),
+        }
+    }
+    let not_found = has("NotFound").is_some();
+    if not_found && fetch == Fetch::Later {
+        (fetch, style) = (Fetch::AtOnce, Style::Select);
+    }
+    for (name, never) in [("LazyCollection", "FALSE"), ("LazyToOne", "FALSE")] {
+        if let Some(asked) = has(name) {
+            fetch = match value(asked, "value").and_then(last_name) {
+                Some(option) if option == never => Fetch::AtOnce,
+                _ => Fetch::Unknown(format!("@{name}")),
+            };
+        }
+    }
+    let is = |annotation: &str, name: &str, wanted: bool| {
+        let said = has(annotation).and_then(|a| value(a, name));
+        matches!(said, Some(ExprKind::Literal(Literal::Bool(b))) if *b == wanted)
+    };
+    let required = is("ManyToOne", "optional", false)
+        || is("OneToOne", "optional", false)
+        || is("JoinColumn", "nullable", false)
+        || has("MapsId").or(has("Id")).is_some();
+    let name = ty.map_or("", |t| short(&t.name));
+    let holds = match name {
+        _ if has("OrderColumn").is_some() => {
+            Holds::Other("a list with a column for its order".into())
+        }
+        "List" | "MutableList" | "Collection" | "MutableCollection" => Holds::Bag,
+        "Set" | "MutableSet" => Holds::Set,
+        name => Holds::Other(format!("a collection of the type {name}")),
+    };
+    let order = has("OrderBy").map(|a| {
+        let read = match value(a, "value") {
+            None if a.args.is_empty() => Some(String::new()),
+            Some(ExprKind::Literal(Literal::Text(text))) => Some(text.clone()),
+            _ => None,
+        };
+        // No property has such a name.
+        read.unwrap_or_else(|| "?".into())
+    });
+    Some(Loading {
+        fetch,
+        style,
+        batch: batch(annotations),
+        is_one,
+        required,
+        not_found,
+        holds,
+        refers_to: text(has("JoinColumn"), "referencedColumnName").map(|n| snake_case(&n)),
+        order,
+    })
+}
+
+/// Whether a setting turns batches on for everything.
+fn batches(settings: &[String]) -> bool {
+    settings.iter().flat_map(|text| text.lines()).any(|line| {
+        let line = line.replace('-', "_");
+        let Some((before, after)) = line.split_once("default_batch_fetch_size") else {
+            return false;
+        };
+        let size = after.trim_start_matches(|c: char| !c.is_ascii_digit() && c != '$');
+        let end = size.find(|c: char| !c.is_ascii_digit());
+        let number = size[..end.unwrap_or(size.len())].parse::<u64>();
+        // `${...}` comes from somewhere else, and nobody writes it to turn this off.
+        !before.contains('#') && !size.is_empty() && number.map_or(true, |n| n > 1)
+    })
+}
+
+/// Whether a plugin of Kotlin opens the classes of entities, which are final without it.
+/// `None` if no file says how the program is built.
+fn opened(builds: &[String]) -> Option<bool> {
+    let opens = |text: &String| {
+        let blocks = text.split("allOpen").skip(1);
+        let blocks = blocks.map(|rest| rest.split('}').next().unwrap_or(rest));
+        let options = text.lines().filter(|l| l.contains("all-open:"));
+        blocks
+            .chain(options)
+            .any(|part| part.contains("persistence.Entity"))
+    };
+    (!builds.is_empty()).then(|| builds.iter().any(opens))
 }
 
 /// The name in `@JoinColumn(name = "...")`, alone or as the only one in a list.
@@ -969,6 +1184,7 @@ fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Propert
                 _ => false,
             }),
         kind,
+        loading: loading(&annotations, ty),
     }
 }
 

@@ -112,6 +112,7 @@ impl Display for ClauseKind {
             ClauseKind::Offset(e) => write!(f, "offset {e}"),
             ClauseKind::Set(a, b) => write!(f, "set {a} = {b}"),
             ClauseKind::Lock(mode) => write!(f, "lock {mode}"),
+            ClauseKind::OnlyFetched => write!(f, "load what is not fetched later"),
             ClauseKind::Hole(why) => write!(f, "<unknown: {why}>"),
         }
     }

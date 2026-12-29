@@ -276,6 +276,9 @@ impl<'p> Repository<'_, 'p> {
         };
         let mut query = read;
         let start = query.clone();
+        if only_fetched(function) {
+            query.clauses.push(clause(ClauseKind::OnlyFetched, span));
+        }
         let entities = &self.model.entities;
         let mut find = |item: &Item| written_order(item, &start, &text_of, entities);
         let among = "by properties or names of the query";
@@ -313,12 +316,13 @@ impl<'p> Repository<'_, 'p> {
         };
         let among = "by columns of the query";
         let guard = paged.add(&mut more, First::HasNone, among, span, &mut find);
-        let mut send = |text: String, more: Vec<Clause>, guard: Guard| {
+        let mut send = |text: String, more: Vec<Clause>, guard: Guard, rows| {
             let written = Written {
                 model: self.model.clone(),
                 entities: Default::default(),
                 text: vec![(Guard::ALWAYS, Piece::Text(text))],
                 native: true,
+                rows,
                 more,
                 span,
             };
@@ -333,14 +337,23 @@ impl<'p> Repository<'_, 'p> {
             true => Err(parsed.into()),
             false => count,
         };
-        send(query.clone(), more.clauses, guard);
+        send(query.clone(), more.clauses, guard, self.rows(function));
         if returned(function).page {
             let hole = |why| vec![clause(ClauseKind::Hole(why), span)];
             match count {
-                Ok(count) => send(count, vec![], needed()),
-                Err(why) => send("select".into(), hole(why), needed()),
+                Ok(count) => send(count, vec![], needed(), None),
+                Err(why) => send("select".into(), hole(why), needed(), None),
             }
         }
+    }
+
+    /// The entity that a query in SQL gives, if the method says so.
+    fn rows(&self, function: &Function) -> Option<String> {
+        if annotation(function, "Modifying").is_some() {
+            return None;
+        }
+        let entity = self.model.find(self.ty.file, &returned(function).ty);
+        entity.cloned()
     }
 
     /// The query that Spring makes to count what a page is a part of.
@@ -563,8 +576,21 @@ impl<'p> Repository<'_, 'p> {
                 _ => joins.push(ClauseKind::Hole("an entity graph".into())),
             }
         }
+        if only_fetched(function) {
+            joins.push(ClauseKind::OnlyFetched);
+        }
         kinds.splice(at..at, joins);
     }
+}
+
+/// Whether an `@EntityGraph` puts off what it does not name. One of the type `LOAD` leaves
+/// that to the mapping.
+fn only_fetched(function: &Function) -> bool {
+    let asked = annotation(function, "EntityGraph").map(|graph| argument(graph, "type"));
+    asked.is_some_and(|ty| match ty.map(|e| &e.kind) {
+        Some(ExprKind::Member { name, .. } | ExprKind::Name(name)) => name != "LOAD",
+        _ => true,
+    })
 }
 
 fn clause(kind: ClauseKind, span: Span) -> Clause {

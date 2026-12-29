@@ -26,6 +26,8 @@ pub struct Program {
     pub files: Vec<File>,
     /// Files that say how the program is built, and which libraries it uses.
     pub builds: Vec<String>,
+    /// Files that configure it, such as `application.yml`.
+    pub settings: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -72,6 +74,8 @@ pub struct TypeDecl {
     /// What the constructor of the superclass gets.
     pub super_args: Vec<Arg>,
     pub type_params: Vec<String>,
+    /// Nothing can inherit from it.
+    pub is_final: bool,
     pub fields: Vec<Field>,
     pub functions: Vec<Function>,
     /// The primary one comes first.

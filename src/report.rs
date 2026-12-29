@@ -21,6 +21,14 @@ pub struct Statement {
     pub holes: Vec<(String, Span)>,
 }
 
+/// A statement that an ORM sends after another one, as often as the rows ask for it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Load {
+    /// For what it is sent, in words, since nobody can count that in the source.
+    pub when: String,
+    pub statement: Statement,
+}
+
 /// All queries of the ORMs that are known.
 pub fn find(program: &Program) -> Vec<Sent> {
     let mut sent = crate::hibernate::find(program);
@@ -37,12 +45,15 @@ pub struct Variant {
     /// When this statement is sent. Empty if there is only one.
     pub when: String,
     pub statement: Statement,
+    /// What follows it, in this order.
+    pub then: Vec<Load>,
 }
 
 /// The statements that a place in the code can send, and how many conditions they depend
 /// on. A place that is reached in several ways has a query for each.
 pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
     let mut found: Vec<(Guard, Statement)> = vec![];
+    let mut then: HashMap<String, Vec<Load>> = HashMap::new();
     let mut all = BTreeSet::new();
     let mut listed = true;
     for one in sent {
@@ -54,6 +65,8 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
                 return;
             }
             let statement = one.query.write(&yes, dialect);
+            then.entry(statement.sql.clone())
+                .or_insert_with(|| one.query.loads(&yes, dialect));
             let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
                 let guard = Guard::from(atom.clone());
                 all.and(if yes.contains(atom) {
@@ -87,6 +100,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
             (_, true) => simple(&guard, &all),
             (_, false) => guard.to_string(),
         },
+        then: then.remove(&statement.sql).unwrap_or_default(),
         statement,
     });
     (variants.collect(), all.len())
@@ -182,7 +196,11 @@ pub fn report(program: &Program, dialect: Dialect) -> String {
         let one = all[0];
         let (variants, conditions) = variants(all, dialect);
         queries += 1;
-        let holes: Vec<_> = variants.iter().flat_map(|v| &v.statement.holes).collect();
+        let statements = variants.iter().flat_map(|v| {
+            let loads = v.then.iter().map(|load| &load.statement);
+            std::iter::once(&v.statement).chain(loads)
+        });
+        let holes: Vec<_> = statements.flat_map(|s| &s.holes).collect();
         partly += !holes.is_empty() as usize;
         let _ = writeln!(out, "{} {}", place(one.span), one.function);
         let shown = if variants.len() > 1 << LIST {
@@ -190,11 +208,21 @@ pub fn report(program: &Program, dialect: Dialect) -> String {
         } else {
             variants.len()
         };
+        let mut before: &[Load] = &[];
         for variant in ends(&variants, shown) {
             if !variant.when.is_empty() {
                 let _ = writeln!(out, "  if {}", variant.when);
             }
             let _ = writeln!(out, "  {}", variant.statement.sql);
+            if !variant.then.is_empty() && variant.then == before {
+                let _ = writeln!(out, "  then the same as above");
+                continue;
+            }
+            for load in &variant.then {
+                let _ = writeln!(out, "  then {}", load.when);
+                let _ = writeln!(out, "  {}", load.statement.sql);
+            }
+            before = &variant.then;
         }
         if shown < variants.len() || conditions > TRY {
             let _ = writeln!(out, "  and more, depending on {conditions} conditions");
@@ -293,10 +321,10 @@ mod tests {
         out + rest
     }
 
-    fn compare(dialect: Dialect, hibernate: &str, unsupported: &[&str]) {
+    fn read(parts: &[&str]) -> Program {
         let mut program = Program::default();
         let mut files = vec![];
-        for part in ["model", "java", "kotlin"] {
+        for part in parts {
             let folder = format!("{}/tests/hibernate/{part}/src", env!("CARGO_MANIFEST_DIR"));
             crate::find(folder.as_ref(), &mut files).unwrap();
         }
@@ -308,6 +336,11 @@ mod tests {
                 .files
                 .extend(parse(&path.to_string_lossy(), &text, id));
         }
+        program
+    }
+
+    fn compare(dialect: Dialect, hibernate: &str, unsupported: &[&str]) {
+        let program = read(&["model", "java", "kotlin"]);
         let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for sent in find(&program) {
             for variant in variants(&[&sent], dialect).0 {
@@ -373,5 +406,67 @@ mod tests {
         let sql = include_str!("../tests/hibernate/expected.postgresql.sql");
         let unsupported = ["Shapes.updateWithJoin", "Shapes.deleteWithJoin"];
         compare(Dialect::PostgreSql, sql, &unsupported);
+    }
+
+    /// What follows a query, for which there are rows. What a function sends has to be the
+    /// same as a whole.
+    fn compare_loads(dialect: Dialect, hibernate: &str, batches: bool) {
+        // Each of them has an association that is not understood.
+        let unsupported = ["bookings", "albums", "playlists", "fairs"];
+        let mut program = read(&["loads"]);
+        program.builds = vec![include_str!("../tests/hibernate/loads/build.gradle.kts").into()];
+        if batches {
+            program.settings = vec!["default_batch_fetch_size: 10".into()];
+        }
+        let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for sent in find(&program) {
+            for variant in variants(&[&sent], dialect).0 {
+                let all = ours.entry(sent.function.clone()).or_default();
+                let loads = variant.then.into_iter().map(|load| load.statement);
+                for statement in std::iter::once(variant.statement).chain(loads) {
+                    // The runner asks for no order.
+                    if !statement.sql.contains("/* unknown: the order that") {
+                        all.insert(plain(&statement.sql));
+                    }
+                }
+            }
+        }
+        let theirs = expected(hibernate);
+        assert!(theirs.len() > 80);
+        let mut wrong = String::new();
+        for (name, theirs) in &theirs {
+            let ours = ours.remove(name).unwrap_or_default();
+            if unsupported.iter().any(|end| name.ends_with(end)) {
+                let is_hole = |sql: &String| sql.contains("/* unknown");
+                assert!(ours.iter().any(is_hole), "{name}");
+                continue;
+            }
+            if ours != *theirs {
+                let _ = writeln!(wrong, "{name}");
+                ours.difference(theirs)
+                    .for_each(|s| wrong += &format!("  ormc      {s}\n"));
+                theirs
+                    .difference(&ours)
+                    .for_each(|s| wrong += &format!("  hibernate {s}\n"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+        assert!(ours.is_empty(), "never sent: {ours:?}");
+    }
+
+    #[test]
+    fn same_loads_as_hibernate_for_mysql() {
+        let one = include_str!("../tests/hibernate/expected.loads.mysql.sql");
+        compare_loads(Dialect::MySql, one, false);
+        let several = include_str!("../tests/hibernate/expected.batches.mysql.sql");
+        compare_loads(Dialect::MySql, several, true);
+    }
+
+    #[test]
+    fn same_loads_as_hibernate_for_postgresql() {
+        let one = include_str!("../tests/hibernate/expected.loads.postgresql.sql");
+        compare_loads(Dialect::PostgreSql, one, false);
+        let several = include_str!("../tests/hibernate/expected.batches.postgresql.sql");
+        compare_loads(Dialect::PostgreSql, several, true);
     }
 }

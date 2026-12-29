@@ -58,6 +58,7 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
         annotations: annotations(s, node),
         supers,
         type_params,
+        is_final: modifier(node, "final"),
         ..empty(s, node, kind)
     };
     if let Some(list) = node.child_by_field_name("parameters") {
@@ -100,6 +101,7 @@ fn empty(s: &Source, node: Node, kind: TypeKind) -> TypeDecl {
         supers: vec![],
         super_args: vec![],
         type_params: vec![],
+        is_final: false,
         fields: vec![],
         functions: vec![],
         constructors: vec![],

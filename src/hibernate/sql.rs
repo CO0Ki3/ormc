@@ -182,6 +182,11 @@ pub enum Expr {
         not: bool,
         query: Box<Select>,
     },
+    /// One of several keys that Hibernate itself asks for.
+    AmongKeys {
+        value: Box<Expr>,
+        keys: Box<Expr>,
+    },
     /// `all`, `any` or `some` of a query.
     Of {
         word: &'static str,

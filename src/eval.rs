@@ -7,7 +7,7 @@
 use crate::guard::{Atom, Guard, Test, allow, exhausted, left};
 use crate::names::{Callee, Names, Type, last, parent};
 use crate::program::*;
-use crate::report::{Dialect, Statement};
+use crate::report::{Dialect, Load, Statement};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -46,6 +46,11 @@ pub trait Statements {
 
     /// The statement if exactly these questions are answered with yes.
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement;
+
+    /// What the ORM loads by itself right after that statement.
+    fn loads(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> Vec<Load> {
+        vec![]
+    }
 }
 
 /// Done to one alternative of a value.

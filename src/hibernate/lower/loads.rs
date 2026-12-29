@@ -1,0 +1,926 @@
+//! What Hibernate loads right after a query, because the mapping wants it at once and the
+//! query did not fetch it.
+//!
+//! A query never joins such an association by itself. A load does: it takes along what the
+//! loaded entity wants at once, as far as this module says. What is still missing then is
+//! loaded next, so one load can lead to others.
+
+use super::*;
+use crate::hibernate::mapping::{Batch, Fetch, Holds, Loading, Style};
+use std::collections::VecDeque;
+
+/// More joins than this make a statement that nobody reads.
+const MANY: usize = 60;
+
+/// A statement that follows a query.
+pub struct Load {
+    /// For what it is sent, in words. How often that is depends on the rows.
+    pub when: String,
+    pub select: Select,
+}
+
+/// Which association this is for the database: where its keys are. A circle in the mapping
+/// leads to the same keys again.
+#[derive(Clone, Debug, PartialEq)]
+struct Key {
+    table: String,
+    column: String,
+}
+
+/// How a load got to an entity.
+#[derive(Clone, Default)]
+struct Way {
+    /// How many associations it went along.
+    depth: usize,
+    keys: Vec<Key>,
+    /// The last association, and whether the entity before this one has its keys.
+    last: Option<(Key, bool)>,
+}
+
+/// What the rows of a load are, since a second list would multiply them.
+#[derive(Clone, Copy, PartialEq)]
+enum Rows {
+    One,
+    OfSet,
+    OfBag,
+}
+
+/// An association that has to be loaded, and is not yet.
+struct Open<'m> {
+    /// The entity with the property, by its key in the model.
+    owner: String,
+    property: &'m Property,
+    /// The alias of the owner in the query, if it comes from there.
+    alias: Option<String>,
+    /// The load that it is left from, by its place in the list, or the query.
+    from: Option<usize>,
+}
+
+/// What a load asks for.
+#[derive(Clone, Debug, PartialEq)]
+enum Start {
+    Entity(String),
+    /// The entity whose property has the key.
+    ByKey(String, String),
+    /// A collection of an entity.
+    Collection(String, String),
+}
+
+/// A load before it is known for whom else it is.
+struct Plan {
+    start: Start,
+    /// Columns with the keys to load by.
+    keys: Vec<String>,
+    /// What has to be so for a key, for one and for several.
+    test: (String, String),
+    one: Select,
+    /// The form for several keys, and whether it is for all of them.
+    several: Option<(Select, bool)>,
+    /// One key can give several rows.
+    is_list: bool,
+    /// The loads that lead to this one.
+    from: Vec<Option<usize>>,
+}
+
+/// What follows a query. Nothing does if it changes rows or gives plain values.
+pub fn after_query(query: &Query, model: &Model, dialect: &dyn sql::Dialect) -> Vec<Load> {
+    if query.verb != Verb::Select {
+        return vec![];
+    }
+    let span = query.clauses.first().map_or(Span::NOWHERE, |c| c.span);
+    let mut lowering = Lowering::new(model, span);
+    let select = lowering.select(query);
+    let only = |c: &Clause| matches!(c.kind, ClauseKind::OnlyFetched);
+    let only_fetched = query.clauses.iter().any(only);
+    let mut open = vec![];
+    let mut roots = std::mem::take(&mut lowering.selected);
+    roots.sort();
+    roots.dedup();
+    for root in roots {
+        lowering.not_fetched(root, None, only_fetched, &mut open);
+    }
+    all_loads(open, Some((&lowering, &select)), model, dialect, span)
+}
+
+/// What follows a query in SQL whose rows become an entity.
+pub fn after_rows(
+    entity: &str,
+    model: &Model,
+    dialect: &dyn sql::Dialect,
+    span: Span,
+) -> Vec<Load> {
+    let mut lowering = Lowering::new(model, span);
+    lowering.add(entity.into(), None, None, None, None, &mut vec![]);
+    let mut open = vec![];
+    lowering.not_fetched(0, None, false, &mut open);
+    all_loads(open, None, model, dialect, span)
+}
+
+fn all_loads(
+    open: Vec<Open>,
+    query: Option<(&Lowering, &Select)>,
+    model: &Model,
+    dialect: &dyn sql::Dialect,
+    span: Span,
+) -> Vec<Load> {
+    let mut plans: Vec<Plan> = vec![];
+    let mut waiting = VecDeque::from(open);
+    let mut unknown = vec![];
+    while let Some(open) = waiting.pop_front() {
+        let owner = &model.entities[&open.owner];
+        let (key, test) = open.key(owner);
+        let start = match open.start(model) {
+            Ok(start) => start,
+            Err(why) => {
+                let load = Load {
+                    when: format!("for each distinct {key}{}", test.0),
+                    select: Select {
+                        columns: vec![Sql::Hole(why, span)],
+                        ..Select::default()
+                    },
+                };
+                if unknown.iter().all(|l: &Load| l.when != load.when) {
+                    unknown.push(load);
+                }
+                continue;
+            }
+        };
+        let known = plans.iter_mut().find(|p| p.start == start);
+        if let Some(plan) = known {
+            plan.from.push(open.from);
+            if !plan.keys.contains(&key) {
+                plan.keys.push(key);
+            }
+            continue;
+        }
+        let mut loader = Loader {
+            lowering: Lowering::new(model, span),
+            depth: dialect.depth(),
+            rows: Rows::One,
+            open: vec![],
+            holes: vec![],
+            orders: vec![],
+        };
+        if let Some((outer, _)) = query {
+            // A query inside of this one must not have the same names.
+            if open.alias.is_some() && open.loading().style == Style::Subselect {
+                loader.lowering.aliases = outer.aliases.clone();
+            }
+        }
+        let (one, several) = loader.load(&start, &open, &key, query.map(|(_, select)| select));
+        let is_list = loader.rows != Rows::One || matches!(start, Start::Collection(..));
+        // Two entities can have the same collection from a third one.
+        if let Some(plan) = plans.iter_mut().find(|p| p.one == one) {
+            plan.from.push(open.from);
+            if !plan.keys.contains(&key) {
+                plan.keys.push(key);
+            }
+            continue;
+        }
+        let place = plans.len();
+        waiting.extend(loader.open.into_iter().map(|open| Open {
+            from: Some(place),
+            ..open
+        }));
+        plans.push(Plan {
+            start,
+            keys: vec![key],
+            test,
+            one,
+            several,
+            is_list,
+            from: vec![open.from],
+        });
+    }
+    one_at_a_time(&mut plans);
+    plans
+        .into_iter()
+        .flat_map(Plan::loads)
+        .chain(unknown)
+        .collect()
+}
+
+/// Hibernate only waits for as many keys as the rows before have. What is left from a load of
+/// one row cannot be several, unless two associations lead to the same entity.
+fn one_at_a_time(plans: &mut [Plan]) {
+    let mut several = vec![false; plans.len()];
+    loop {
+        let from = |plan: &Plan| {
+            let mut all = plan.from.iter().enumerate();
+            all.any(|(i, from)| match from {
+                None => true,
+                Some(at) => {
+                    let before: &Plan = &plans[*at];
+                    let is_batch = before.several.is_some() && several[*at];
+                    before.is_list || is_batch || plan.from[..i].contains(from)
+                }
+            })
+        };
+        let new: Vec<bool> = plans.iter().map(from).collect();
+        if new == several {
+            break;
+        }
+        several = new;
+    }
+    for (plan, several) in plans.iter_mut().zip(several) {
+        if !several {
+            plan.several = None;
+        }
+    }
+}
+
+impl Plan {
+    fn loads(self) -> Vec<Load> {
+        let keys = match &self.keys[..] {
+            [all @ .., last] if !all.is_empty() => format!("{} or {last}", all.join(", ")),
+            keys => keys.concat(),
+        };
+        let Some((several, is_all)) = self.several else {
+            return vec![Load {
+                when: format!("for each distinct {keys}{}", self.test.0),
+                select: self.one,
+            }];
+        };
+        let when = match is_all {
+            true => format!("once for all distinct {keys}{}", self.test.1),
+            false => format!("for several distinct {keys} at a time{}", self.test.1),
+        };
+        vec![
+            Load {
+                when,
+                select: several,
+            },
+            Load {
+                when: format!("for one {keys} if no other is left"),
+                select: self.one,
+            },
+        ]
+    }
+}
+
+impl<'m> Open<'m> {
+    fn loading(&self) -> &'m Loading {
+        let loading = self.property.loading.as_ref();
+        loading.expect("only what is loaded can be open")
+    }
+
+    /// The column with the keys to load by, and what has to be so for one and for several.
+    fn key(&self, owner: &Entity) -> (String, (String, String)) {
+        let name = &self.property.name;
+        if let PropertyKind::ToOne { column, .. } = &self.property.kind {
+            let test = |are| format!(" that {are} not null and not loaded yet");
+            let table = table_of(owner, self.property);
+            return (format!("{table}.{column}"), (test("is"), test("are")));
+        }
+        let id = match owner.id().map(|p| &p.kind) {
+            Some(PropertyKind::Column(column)) => column,
+            _ => "id",
+        };
+        let are = if self.loading().is_one { "is" } else { "are" };
+        let test = format!(" whose {name} {are} not loaded yet");
+        (format!("{}.{id}", owner.table), (test.clone(), test))
+    }
+
+    fn start(&self, model: &Model) -> Result<Start, String> {
+        let name = &self.property.name;
+        let loading = self.loading();
+        if let Fetch::Unknown(why) = &loading.fetch {
+            return Err(format!("{why} of {name}"));
+        }
+        match &self.property.kind {
+            PropertyKind::Hole(why) => Err(why.clone()),
+            PropertyKind::ToOne { column, .. } if column.is_empty() => {
+                Err(format!("the column of {name}"))
+            }
+            PropertyKind::ToOne { entity, .. } => match model.entities.get(entity) {
+                None => Err(format!("the entity {entity}")),
+                Some(e) if loading.fetch == Fetch::Later && e.is_final.is_none() => {
+                    let why = "is open, which no build file says";
+                    Err(format!("whether the class {} {why}", e.name))
+                }
+                Some(e) => match &loading.refers_to {
+                    None => Ok(Start::Entity(entity.clone())),
+                    Some(column) => {
+                        let is_it = |p: &&Property| matches!(&p.kind, PropertyKind::Column(c) if c == column);
+                        match e.properties.iter().find(is_it) {
+                            Some(found) => Ok(Start::ByKey(entity.clone(), found.name.clone())),
+                            None => Err(format!("the property with the column {column}")),
+                        }
+                    }
+                },
+            },
+            PropertyKind::Inverse { entity, mapped_by } if loading.is_one => {
+                Ok(Start::ByKey(entity.clone(), mapped_by.clone()))
+            }
+            _ => match &loading.holds {
+                Holds::Other(why) => Err(why.clone()),
+                _ => Ok(Start::Collection(self.owner.clone(), name.clone())),
+            },
+        }
+    }
+}
+
+/// The table of an entity that has the column of a property.
+fn table_of<'e>(entity: &'e Entity, property: &Property) -> &'e str {
+    let above = property.above.checked_sub(1);
+    let above = above.and_then(|n| entity.family.above.get(n));
+    above.unwrap_or(&entity.table)
+}
+
+impl<'m> Lowering<'m> {
+    fn key(&self, owner: &str, property: &Property) -> Option<Key> {
+        if let PropertyKind::ToOne { column, .. } = &property.kind {
+            return Some(Key {
+                table: table_of(self.entity(owner)?, property).into(),
+                column: column.clone(),
+            });
+        }
+        let (table, column) = match self.many(owner, property).ok()?? {
+            Many::Key { entity, column } => {
+                let other = self.entity(&entity)?;
+                let back = match &property.kind {
+                    PropertyKind::Inverse { mapped_by, .. } => other.property(mapped_by),
+                    _ => None,
+                };
+                let table = back.map_or(&*other.table, |back| table_of(other, back));
+                (table.into(), column)
+            }
+            Many::Link { table, owner, .. } | Many::Elements { table, owner, .. } => (table, owner),
+        };
+        Some(Key { table, column })
+    }
+
+    /// The other key of the table between two entities.
+    fn key_beyond(&self, owner: &str, property: &Property) -> Option<Key> {
+        match self.many(owner, property).ok()?? {
+            Many::Link { table, target, .. } => Some(Key {
+                table,
+                column: target,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether Hibernate gets an association together with its owner, whatever the way.
+    fn is_wanted(&self, property: &Property, loading: &Loading, only_fetched: bool) -> bool {
+        match &property.kind {
+            _ if loading.fetch != Fetch::Later && !only_fetched => true,
+            // Without a key in its own table, it cannot know whether there is one.
+            PropertyKind::Inverse { .. } => loading.is_one,
+            // A stand-in has the id, and here that is not known.
+            PropertyKind::ToOne { .. } if loading.refers_to.is_some() => true,
+            PropertyKind::ToOne { entity, .. } => {
+                let entity = self.entity(entity);
+                entity.is_some_and(|e| e.is_final != Some(false))
+            }
+            _ => false,
+        }
+    }
+
+    /// The properties of the rows of a source with the key of their entity and the alias of
+    /// their table, those of embedded values as well.
+    fn all_properties(&self, index: usize) -> Vec<(String, String, &'m Property)> {
+        fn add<'m>(
+            owner: &str,
+            alias: &str,
+            all: impl Iterator<Item = &'m Property>,
+            out: &mut Vec<(String, String, &'m Property)>,
+        ) {
+            for property in all {
+                match &property.kind {
+                    PropertyKind::Embedded(inner) => add(owner, alias, inner.iter(), out),
+                    _ => out.push((owner.into(), alias.into(), property)),
+                }
+            }
+        }
+        let source = &self.levels[0][index];
+        let mut out = vec![];
+        let Some(entity) = self.entity(&source.entity) else {
+            return out;
+        };
+        add(
+            &source.entity,
+            &source.alias,
+            entity.properties.iter(),
+            &mut out,
+        );
+        for (name, alias, child) in self.children(index, entity) {
+            let own = child.properties.iter();
+            let own = own.filter(|p| entity.property(&p.name).is_none());
+            add(&name, &alias, own, &mut out);
+        }
+        out
+    }
+
+    /// The entities that inherit from the one of a source, with the alias of their table.
+    fn children(&self, index: usize, entity: &Entity) -> Vec<(String, String, &'m Entity)> {
+        if !entity.family.only.is_empty() {
+            return vec![];
+        }
+        let source = &self.levels[0][index];
+        let first = source.link.is_some() as usize;
+        let children = entity.family.below.iter().enumerate();
+        let children = children.filter_map(|(n, name)| {
+            let alias = match entity.family.kind {
+                Some(_) => source.alias.clone(),
+                None => format!("{}_{}", source.base, first + n + 1),
+            };
+            Some((name.clone(), alias, self.entity(name)?))
+        });
+        children.collect()
+    }
+
+    /// What an entity in the result of a query still needs, and what is fetched with it.
+    fn not_fetched(
+        &self,
+        index: usize,
+        last: Option<(Key, bool)>,
+        only_fetched: bool,
+        open: &mut Vec<Open<'m>>,
+    ) {
+        let source = &self.levels[0][index];
+        for (owner, _, property) in self.all_properties(index) {
+            let Some(loading) = &property.loading else {
+                continue;
+            };
+            let has_key = matches!(property.kind, PropertyKind::ToOne { .. });
+            let key = self.key(&owner, property);
+            // The way back to the entity that this was fetched for.
+            if let (Some(key), Some((last, had_key))) = (&key, &last)
+                && loading.is_one
+                && key == last
+                && has_key != *had_key
+            {
+                continue;
+            }
+            let from = Some((source.alias.clone(), property.name.clone()));
+            let mut sources = self.levels[0].iter();
+            match sources.position(|s| s.fetched && s.from == from) {
+                Some(fetched) => {
+                    let last = key.map(|key| (key, has_key));
+                    self.not_fetched(fetched, last, only_fetched, open);
+                }
+                None if self.is_wanted(property, loading, only_fetched) => open.push(Open {
+                    owner,
+                    property,
+                    alias: Some(source.alias.clone()),
+                    from: None,
+                }),
+                None => {}
+            }
+        }
+    }
+}
+
+/// Builds the statement of one load.
+struct Loader<'m> {
+    lowering: Lowering<'m>,
+    /// How many associations in a row are joined.
+    depth: Option<usize>,
+    rows: Rows,
+    open: Vec<Open<'m>>,
+    holes: Vec<Sql>,
+    orders: Vec<sql::Order>,
+}
+
+impl<'m> Loader<'m> {
+    /// The forms for one key and for several, if there is one for that.
+    fn load(
+        &mut self,
+        start: &Start,
+        open: &Open,
+        key: &str,
+        query: Option<&Select>,
+    ) -> (Select, Option<(Select, bool)>) {
+        let mut columns = vec![];
+        let (index, column) = match start {
+            Start::Entity(entity) => self.entity_by(entity, None, &mut columns),
+            Start::ByKey(entity, property) => self.entity_by(entity, Some(property), &mut columns),
+            Start::Collection(..) => self.collection(open, &mut columns),
+        };
+        let mut unique: Vec<Sql> = vec![];
+        for column in columns {
+            if !unique.contains(&column) {
+                unique.push(column);
+            }
+        }
+        let from = self.lowering.tables();
+        let source = &self.lowering.levels[0][index];
+        let (kind, restriction) = (source.kind.clone(), source.restriction.clone());
+        let one = Select {
+            columns: unique,
+            from,
+            orders: std::mem::take(&mut self.orders),
+            holes: std::mem::take(&mut self.holes),
+            ..Select::default()
+        };
+        let by = |keys: Sql| Select {
+            filter: flat(
+                kind.iter()
+                    .cloned()
+                    .chain([keys])
+                    .chain(restriction.clone())
+                    .collect(),
+            ),
+            ..one.clone()
+        };
+        let param = || Sql::Param(key.into());
+        let among = || Sql::AmongKeys {
+            value: Box::new(column.clone()),
+            keys: Box::new(param()),
+        };
+        let loading = open.loading();
+        let batch = match start {
+            Start::Entity(entity) => self.lowering.entity(entity).map(|e| &e.batch),
+            Start::Collection(..) => Some(&loading.batch),
+            Start::ByKey(..) => Some(&Batch::Off),
+        };
+        let is_collection = matches!(start, Start::Collection(..));
+        let several = match batch.unwrap_or(&Batch::Off) {
+            _ if is_collection && loading.style == Style::Subselect => {
+                let owners = self.owners(open, query);
+                Some((by(self.within(column.clone(), owners)), true))
+            }
+            Batch::Unknown => {
+                let hole = self.lowering.hole("the size of a batch");
+                Some((by(hole), false))
+            }
+            Batch::Off => None,
+            Batch::Unsaid if !self.lowering.model.batches => None,
+            Batch::Unsaid | Batch::On => Some((by(among()), false)),
+        };
+        (by(Sql::compare(column.clone(), "=", param())), several)
+    }
+
+    fn within(&self, column: Sql, owners: Option<Select>) -> Sql {
+        match owners {
+            Some(query) => Sql::InQuery {
+                value: Box::new(column),
+                not: false,
+                query: Box::new(query),
+            },
+            None => self.lowering.hole("the query that a subselect repeats"),
+        }
+    }
+
+    /// The query once more, for the ids of the entities with a collection. It goes without
+    /// its order and its limit, so it can have more rows than the query had.
+    fn owners(&self, open: &Open, query: Option<&Select>) -> Option<Select> {
+        let query = query.filter(|q| q.holes.is_empty())?;
+        let id = match &self.lowering.entity(&open.owner)?.id()?.kind {
+            PropertyKind::Column(column) => column,
+            _ => return None,
+        };
+        Some(Select {
+            columns: vec![Sql::column(open.alias.as_ref()?, id)],
+            from: query.from.clone(),
+            filter: query.filter.clone(),
+            ..Select::default()
+        })
+    }
+
+    fn hole(&mut self, why: impl Into<String>) -> Sql {
+        let hole = self.lowering.hole(why);
+        self.holes.push(hole.clone());
+        hole
+    }
+
+    /// An entity by its id, or by the key in one of its properties. Gives its source and the
+    /// column to look for.
+    fn entity_by(&mut self, name: &str, by: Option<&str>, out: &mut Vec<Sql>) -> (usize, Sql) {
+        let mut holes = vec![];
+        let index = self
+            .lowering
+            .add(name.into(), None, None, None, None, &mut holes);
+        self.holes.extend(holes);
+        self.properties(index, &Way::default(), out);
+        let entity = self.lowering.entity(name);
+        let property = entity.and_then(|e| match by {
+            Some(by) => e.property(by),
+            None => e.id(),
+        });
+        let column = match property.map(|p| (&p.kind, p.above)) {
+            Some((PropertyKind::Column(column) | PropertyKind::ToOne { column, .. }, above)) => {
+                let alias = self.lowering.levels[0][index].alias.clone();
+                Sql::column(self.lowering.reach(&alias, above), column)
+            }
+            _ => self.lowering.hole(format!("the id of {name}")),
+        };
+        (index, column)
+    }
+
+    /// The elements of a collection by the id of its owner.
+    fn collection(&mut self, open: &Open, out: &mut Vec<Sql>) -> (usize, Sql) {
+        let property = open.property;
+        let base = self.lowering.alias(&property.name);
+        let column = |name: &str| Sql::column(format!("{base}_0"), name);
+        let many = self.lowering.many(&open.owner, property);
+        let mut source = Source {
+            base: base.clone(),
+            ..Source::default()
+        };
+        let mut why = match &many {
+            Err(why) => Some(why.clone()),
+            _ => None,
+        };
+        let key = match many.ok().flatten() {
+            Some(Many::Key { entity, column }) => {
+                source.entity = entity;
+                Some(column)
+            }
+            Some(Many::Link {
+                entity,
+                table,
+                owner,
+                target,
+            }) => {
+                source.entity = entity;
+                source.link = Some(Link { table, target });
+                Some(owner)
+            }
+            Some(Many::Elements {
+                table,
+                owner,
+                column,
+            }) => {
+                source.values = Some((table, column));
+                Some(owner)
+            }
+            None => None,
+        };
+        source.alias = format!("{base}_{}", source.link.is_some() as usize);
+        let entity = self.lowering.entity(&source.entity);
+        if source.values.is_none() && entity.is_none() {
+            why = why.or(Some(format!("the entity {}", source.entity)));
+        }
+        if let Some(entity) = entity {
+            for why in &entity.holes {
+                self.hole(why);
+            }
+            if only(entity).is_some() {
+                self.hole(format!("a collection of {}", entity.name));
+            }
+            if let Some(sql) = &entity.restriction {
+                match source.link {
+                    Some(_) => {
+                        self.hole("a restriction behind a join table");
+                    }
+                    None => {
+                        source.restriction = Some(self.lowering.restrict(sql, &source.alias));
+                    }
+                }
+            }
+        }
+        if let Some(why) = why {
+            self.hole(why);
+        }
+        let key = key.unwrap_or_else(|| "?".into());
+        out.push(column(&key));
+        let (alias, values) = (source.alias.clone(), source.values.clone());
+        self.lowering.levels[0].push(source);
+        if let Some((_, value)) = &values {
+            out.push(Sql::column(&alias, value));
+        } else {
+            let keys = self.lowering.key(&open.owner, property);
+            let way = Way {
+                depth: 0,
+                keys: keys
+                    .iter()
+                    .cloned()
+                    .chain(self.lowering.key_beyond(&open.owner, property))
+                    .collect(),
+                last: keys.map(|key| (key, false)),
+            };
+            // The elements of a list are rows already.
+            if open.loading().holds == Holds::Bag {
+                self.rows = Rows::OfBag;
+            }
+            self.properties(0, &way, out);
+        }
+        self.order(0, open.loading());
+        (0, column(&key))
+    }
+
+    /// All columns of an entity, with those of what is joined along with it.
+    fn properties(&mut self, index: usize, way: &Way, out: &mut Vec<Sql>) {
+        let source = &self.lowering.levels[0][index];
+        let (alias, name) = (source.alias.clone(), source.entity.clone());
+        let Some(entity) = self.lowering.entity(&name) else {
+            self.hole(format!("the entity {name}"));
+            return;
+        };
+        let mut bags = vec![];
+        for (n, property) in entity.properties.iter().enumerate() {
+            if n == 1 {
+                self.lowering.kind_column(0, index, entity, out);
+            }
+            self.property(index, (&name, &alias), property, way, out, &mut bags);
+        }
+        for (name, alias, child) in self.lowering.children(index, entity) {
+            for property in &child.properties {
+                if entity.property(&property.name).is_none() {
+                    self.property(index, (&name, &alias), property, way, out, &mut bags);
+                }
+            }
+        }
+        // Lists come last, since only one of them can be joined.
+        for (name, alias, property) in bags {
+            self.association(index, (&name, &alias), property, way, out);
+        }
+    }
+
+    /// `at` is the entity with the property, and the alias of its table.
+    fn property(
+        &mut self,
+        index: usize,
+        at: (&str, &str),
+        property: &'m Property,
+        way: &Way,
+        out: &mut Vec<Sql>,
+        bags: &mut Vec<(String, String, &'m Property)>,
+    ) {
+        let (name, alias) = at;
+        if let PropertyKind::Embedded(inner) = &property.kind {
+            let alias = self.lowering.reach(alias, property.above);
+            for property in inner {
+                self.property(index, (name, &alias), property, way, out, bags);
+            }
+            return;
+        }
+        match &property.loading {
+            Some(loading) if !loading.is_one && loading.holds == Holds::Bag => {
+                bags.push((name.into(), alias.into(), property));
+            }
+            Some(_) => self.association(index, at, property, way, out),
+            None => {
+                let alias = self.lowering.reach(alias, property.above);
+                self.lowering.property_columns(&alias, &property.kind, out);
+            }
+        }
+    }
+
+    fn association(
+        &mut self,
+        index: usize,
+        (name, alias): (&str, &str),
+        property: &'m Property,
+        way: &Way,
+        out: &mut Vec<Sql>,
+    ) {
+        let Some(loading) = &property.loading else {
+            return;
+        };
+        let has_key = matches!(property.kind, PropertyKind::ToOne { .. });
+        let key = self.lowering.key(name, property);
+        let is_known = key.as_ref().is_some_and(|key| way.keys.contains(key));
+        if let (true, Some((last, had_key))) = (loading.is_one && is_known, &way.last)
+            && key.as_ref() == Some(last)
+            && has_key != *had_key
+        {
+            // The way back to where this comes from.
+            return;
+        }
+        let depth = way.depth + 1;
+        let fits = loading.is_one
+            || match self.rows {
+                Rows::One => true,
+                Rows::OfSet => loading.holds != Holds::Bag,
+                Rows::OfBag => false,
+            };
+        let is_joined = loading.fetch == Fetch::AtOnce
+            && loading.style == Style::Join
+            && self.depth.is_none_or(|most| depth <= most)
+            && fits
+            && !is_known;
+        if let (true, Some(key)) = (is_joined, key) {
+            let mut keys = way.keys.clone();
+            keys.extend([key.clone()]);
+            keys.extend(self.lowering.key_beyond(name, property));
+            let way = Way {
+                depth,
+                keys,
+                last: Some((key, has_key)),
+            };
+            return self.joined(index, alias, property, loading, &way, out);
+        }
+        if has_key || matches!(property.kind, PropertyKind::Hole(_)) {
+            let alias = self.lowering.reach(alias, property.above);
+            self.lowering.property_columns(&alias, &property.kind, out);
+        }
+        if self.lowering.is_wanted(property, loading, false) {
+            self.open.push(Open {
+                owner: name.into(),
+                property,
+                alias: None,
+                from: None,
+            });
+        }
+    }
+
+    /// Joins what an association leads to, `way` being the way to there.
+    fn joined(
+        &mut self,
+        index: usize,
+        alias: &str,
+        property: &'m Property,
+        loading: &Loading,
+        way: &Way,
+        out: &mut Vec<Sql>,
+    ) {
+        if let (false, Holds::Other(why)) = (loading.is_one, &loading.holds) {
+            self.hole(why);
+            return;
+        }
+        if self.lowering.levels[0].len() >= MANY {
+            if self.holes.is_empty() {
+                self.hole(format!("more than {MANY} joins"));
+            }
+            return;
+        }
+        let has_key = matches!(property.kind, PropertyKind::ToOne { .. });
+        // Hibernate looks at the key as well where a missing row would be a mistake.
+        if matches!(&property.kind, PropertyKind::ToOne { column, .. } if column.is_empty()) {
+            self.hole(format!("the column of {}", property.name));
+        }
+        if has_key && (loading.required || loading.not_found) {
+            let alias = self.lowering.reach(alias, property.above);
+            self.lowering.property_columns(&alias, &property.kind, out);
+        }
+        let is_there = self.lowering.levels[0][index].join != Some(JoinKind::Left);
+        let kind = match has_key && loading.required && is_there {
+            true => JoinKind::Inner,
+            false => JoinKind::Left,
+        };
+        let mut holes = vec![];
+        let new = self
+            .lowering
+            .follow_property(0, index, property, alias, None, kind, &mut holes);
+        self.holes.extend(holes);
+        let new = match new {
+            Ok(new) => new,
+            Err(why) => {
+                self.hole(why);
+                return;
+            }
+        };
+        let source = &mut self.lowering.levels[0][new];
+        source.fetched = true;
+        if let (Some(column), Some(Sql::Compare { left, .. })) =
+            (&loading.refers_to, source.on.first_mut())
+        {
+            **left = Sql::column(&source.alias, column);
+        }
+        let (base, alias) = (source.base.clone(), source.alias.clone());
+        let values = source.values.clone();
+        if !loading.is_one {
+            self.rows = match loading.holds {
+                Holds::Bag => Rows::OfBag,
+                _ => Rows::OfSet,
+            };
+            if let Some((key, _)) = &way.last {
+                out.push(Sql::column(format!("{base}_0"), &key.column));
+            }
+            self.order(new, loading);
+        }
+        match values {
+            Some((_, value)) => out.push(Sql::column(alias, value)),
+            None => self.properties(new, way, out),
+        }
+    }
+
+    /// What `@OrderBy` asks for: names of properties, or the id if there are none.
+    fn order(&mut self, index: usize, loading: &Loading) {
+        let Some(text) = &loading.order else {
+            return;
+        };
+        let source = &self.lowering.levels[0][index];
+        let alias = source.alias.clone();
+        let entity = self.lowering.entity(&source.entity);
+        let id = entity.and_then(Entity::id).map_or("", |id| &id.name);
+        let text = if text.trim().is_empty() { id } else { text };
+        for item in text.split(',') {
+            let words: Vec<&str> = item.split_whitespace().collect();
+            let (name, descending) = match words[..] {
+                [name] => (name, false),
+                [name, way] if way.eq_ignore_ascii_case("asc") => (name, false),
+                [name, way] if way.eq_ignore_ascii_case("desc") => (name, true),
+                _ => ("", false),
+            };
+            let property = entity.and_then(|e| e.property(name));
+            match property.map(|p| (&p.kind, p.above)) {
+                Some((PropertyKind::Column(column), above)) => {
+                    let alias = self.lowering.reach(&alias, above);
+                    self.orders.push(sql::Order {
+                        value: Sql::column(alias, column),
+                        descending,
+                        nulls_first: None,
+                    });
+                }
+                _ => {
+                    self.hole(format!("the order {text:?} of a collection"));
+                    return;
+                }
+            }
+        }
+    }
+}

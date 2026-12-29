@@ -9,7 +9,7 @@ use super::spring::Native;
 use crate::eval::Statements;
 use crate::guard::{Atom, Guard};
 use crate::program::{Literal, Span};
-use crate::report::{Dialect, Statement};
+use crate::report::{Dialect, Load, Statement};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -32,6 +32,8 @@ pub struct Written {
     pub entities: Entities,
     pub text: Rope,
     pub native: bool,
+    /// The entity that the rows of SQL become.
+    pub rows: Option<String>,
     /// What the code adds to it, such as a limit.
     pub more: Vec<Clause>,
     pub span: Span,
@@ -147,6 +149,19 @@ fn added<'c>(
     }
 }
 
+impl Written {
+    /// The statements for a query in JPQL.
+    fn read(&self, yes: &BTreeSet<Atom>) -> Vec<Box<dyn Statements>> {
+        let find = |name: &str| self.entities.get(name).cloned();
+        let read = self.chosen(yes);
+        let read = read.and_then(|text| jpql::parse(&text, &self.model, &find, self.span));
+        let mut query = read.unwrap_or_else(|why| self.hole(why));
+        let more = self.more.iter().filter(|c| c.guard.holds(yes));
+        query.clauses.extend(more.cloned());
+        statements(&self.model, query)
+    }
+}
+
 impl Statements for Written {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         self.text.iter().for_each(|(guard, _)| guard.atoms(out));
@@ -154,10 +169,9 @@ impl Statements for Written {
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
-        let more = self.more.iter().filter(|c| c.guard.holds(yes));
-        let text = self.chosen(yes);
         if self.native {
-            let text = text.unwrap_or_default();
+            let more = self.more.iter().filter(|c| c.guard.holds(yes));
+            let text = self.chosen(yes).unwrap_or_default();
             let sql = text.split_whitespace().collect::<Vec<_>>().join(" ");
             let open = |(guard, piece): &(Guard, Piece)| {
                 matches!(piece, Piece::Open(_)) && guard.holds(yes)
@@ -180,12 +194,8 @@ impl Statements for Written {
             }
             return statement;
         }
-        let find = |name: &str| self.entities.get(name).cloned();
-        let read = text.and_then(|text| jpql::parse(&text, &self.model, &find, self.span));
-        let mut query = read.unwrap_or_else(|why| self.hole(why));
-        query.clauses.extend(more.cloned());
         // A delete with join tables leads to several, of which the last is the one itself.
-        let mut all = statements(&self.model, query);
+        let mut all = self.read(yes);
         let last = all.pop().expect("a query leads to a statement");
         let mut statement = last.write(yes, dialect);
         if !all.is_empty() {
@@ -194,5 +204,18 @@ impl Statements for Written {
             statement.holes.push((why.into(), self.span));
         }
         statement
+    }
+
+    fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
+        if !self.native {
+            let last = self.read(yes).pop();
+            return last.map_or(vec![], |query| query.loads(yes, dialect));
+        }
+        let Some(entity) = &self.rows else {
+            return vec![];
+        };
+        let words = super::words(dialect);
+        let loads = super::lower::after_rows(entity, &self.model, words, self.span);
+        super::print_loads(loads, dialect)
     }
 }

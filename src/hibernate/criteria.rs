@@ -22,7 +22,12 @@ pub struct Typed {
 #[derive(Clone)]
 pub enum Of {
     Query(Query),
-    Text { text: Rope, native: bool },
+    Text {
+        text: Rope,
+        native: bool,
+        /// The entity that the rows of SQL become.
+        rows: Option<String>,
+    },
     Hole(String),
 }
 
@@ -164,7 +169,11 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 }
             }
             ("createNativeQuery" | "createNativeMutationQuery" | "createSQLQuery", Some(text)) => {
-                self.typed_text(text, true)
+                let rows = self.entity_in(args.get(1).map(|(_, v)| v), span);
+                match self.typed_text(text, true) {
+                    Of::Text { text, native, .. } => Of::Text { text, native, rows },
+                    other => other,
+                }
             }
             ("createNamedQuery" | "createNamedSelectionQuery", Some(name)) => {
                 let named = match name {
@@ -175,6 +184,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     Some((text, native)) => Of::Text {
                         text: vec![(Guard::ALWAYS, Piece::Text(text))],
                         native,
+                        rows: None,
                     },
                     None => Of::Hole(format!("the named query {}", self.text(name))),
                 }
@@ -188,7 +198,11 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
 
     fn typed_text(&self, text: &V<'p>, native: bool) -> Of {
         match self.rope(text) {
-            Some(text) => Of::Text { text, native },
+            Some(text) => Of::Text {
+                text,
+                native,
+                rows: None,
+            },
             None => Of::Hole("a query text that is not constant".into()),
         }
     }
@@ -246,7 +260,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let mut query = match of {
             Of::Query(query) => positions(query),
             Of::Hole(why) => hole(why),
-            Of::Text { text, native } => {
+            Of::Text { text, native, rows } => {
                 let entities = self.entities_in(span);
                 let fixed: Option<String> = text
                     .iter()
@@ -272,6 +286,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                         entities,
                         text,
                         native,
+                        rows,
                         more,
                         span,
                     };
