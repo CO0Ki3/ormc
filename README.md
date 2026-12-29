@@ -58,14 +58,18 @@ Hibernate:
 
 SQLAlchemy:
 
-- [tests/sqlalchemy](tests/sqlalchemy) calls 150 functions of a small shop and 287 single
-  queries on a real SQLAlchemy 2.0.59. ormc predicts the same statements for 423 of the
-  437 on MySQL and for 421 on PostgreSQL. It reports the others as not understood.
-- In 288 public repositories it finds about 46,800 queries and understands 86% of them in
-  full, or 80% if every repository counts the same. Three large repositories have 43% of
+- [tests/sqlalchemy](tests/sqlalchemy) calls 172 functions of a small shop and 287 single
+  queries on a real SQLAlchemy 2.0.59. ormc predicts the same statements for 445 of the
+  459 on MySQL and for 442 on PostgreSQL. It reports the others as not understood. For 66
+  more functions, which change objects, it also predicts when each statement is sent.
+- In 288 public repositories it finds about 47,500 queries and understands 86% of them in
+  full, or 80% if every repository counts the same. Three large repositories have 44% of
   the queries. The work was based on these repositories, so expect less from others.
 - Of 20 understood queries drawn at random and compared with their source, 3 were wrong:
-  two statements and one condition. Those are fixed, others will be there.
+  two statements and one condition. A separate check of 24 others found 22 right. That
+  sample had no `UPDATE`, no joins and no eager loading, and next to it an `UPDATE` was
+  missing without a word. These are fixed, except for code that fails before it sends the
+  statement, which ormc does not notice. Others will be there.
 
 Please open an issue for a statement that differs from what your application sends.
 
@@ -80,9 +84,20 @@ that is computed in the database is written without the casts that Hibernate put
 around some parameters.
 
 For SQLAlchemy it also reports what a session sends when it stores, changes or deletes
-an object, and what it loads for a relationship. It does not follow `merge()`, cascades
-to other objects, `subqueryload()`, and models that are only read from the database when
-the code runs. They give a hole.
+an object, and what it loads for a relationship or reads again after a commit. A change
+stands where it is written, which is the next query or the commit and can be in a function
+that calls the one with the change. It does not follow `merge()`, what a delete does to
+other objects, a list that replaces what is stored, `subqueryload()`, and models that are
+only read from the database when the code runs. They give a hole.
+
+It does not report, and gives no hole for:
+
+- what a context manager writes at its end if its source is not among the files,
+- what a template or a serializer loads when it reads an object,
+- what event listeners and triggers do, and the statements of a transaction.
+
+It assumes that a new value differs from the old one, and that an object is not in the
+session yet when `get()` asks for it. If neither is so, SQLAlchemy sends less.
 
 ## How it works
 

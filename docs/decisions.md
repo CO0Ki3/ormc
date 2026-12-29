@@ -229,15 +229,18 @@ of an operator, and finds tables on its own that nobody joined.
 - **Python has no types to rely on.** A name that leads to nothing in the program may be
   a value or a column. If it looks like a column of a class, as `models.Order.total` does,
   it is a hole and not a `?`.
+- **What waits keeps its condition.** A session writes a change with the next query or the
+  commit. If only one branch has that query, the change is written there and still waits
+  in the other one. So a flush takes away only what it has written, under its condition.
 - **There are bounds.** Some functions have so many conditions that working them out would
   take minutes. They are reported as having too many conditions to follow.
 
 The first measurement of 288 repositories gave 26,747 of 32,641 queries (82%), without the
 largest one, in which ormc did not finish. Now it does, and 40,307 of 46,805 queries (86%)
 are understood, or 80% if every repository counts the same. Without the largest one it is
-30,517 of 35,467, which is 86% as well. Of the 11,800 functions that a script had found to have a query, ormc reports one for 95%. The
-repositories were collected with the same searches as for the Python frontend, but later,
-so they are not all the same ones.
+30,517 of 35,467, which is 86% as well. Of the 11,800 functions that a script had found to
+have a query, ormc reports one for 95%. The repositories were collected with the same
+searches as for the Python frontend, but later, so they are not all the same ones.
 
 What is left is mostly code that decides when it runs: a class or a table that is given as
 a value, values that are set in a loop over the fields of a request, SQL that is put
@@ -249,3 +252,17 @@ wrong half of an `and`, one took the columns of a model from the database for va
 one had a condition that left out the test of the loop it came from. The number is from
 before these were fixed. The check also showed that two runs could print the arguments of
 a call in another order, which they no longer do.
+
+Another reader took 24 queries that nobody had looked at, and 22 were right. More came to
+light next to the sample: a flush in one branch took the change of another one with it, so
+an `UPDATE` was missing without a word. The recording had not shown it, since it only had
+the statements of each function and not when they are sent. Now 66 functions are recorded
+for each answer to their questions.
+
+With what a session does behind the scenes, 1,206 queries in 77 of the 288 repositories
+got a new or another `INSERT`, `UPDATE` or `DELETE`. Of all queries, 40,628 of 47,462 are
+understood. That is 85.6% after 86.1%, since some of the new ones are holes that nobody saw
+before. Ten of the changed statements, drawn at random, were compared with their source. All
+ten were right, but two of them left out conditions: `continue` did not end the round of a
+loop whose values are known. That is fixed. The condition of a third one was too long to
+check by hand.
