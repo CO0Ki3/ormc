@@ -118,8 +118,10 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
 /// Answers that do not contradict each other or the condition of the query. What is null
 /// is mostly not asked for, so `much` says no to that and yes to everything else.
 fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
-    if atoms.len() > KNOT {
-        return quick(guard, atoms, much);
+    if atoms.len() > KNOT
+        && let Some(yes) = quick(guard, atoms, much)
+    {
+        return yes;
     }
     let mut rest = guard.clone();
     let mut yes = BTreeSet::new();
@@ -147,23 +149,40 @@ fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> 
     yes
 }
 
-/// The same for so many questions that it takes too long to find every contradiction.
-fn quick(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
+/// The same for so many questions that it takes too long to find every contradiction. A
+/// yes answers all questions that contradict it at once, or the condition could ask for
+/// one of them later. Nothing if there is a contradiction in spite of that.
+fn quick(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> Option<BTreeSet<Atom>> {
     let mut rest = guard.clone();
     let mut yes: BTreeSet<Atom> = BTreeSet::new();
+    let mut no: BTreeSet<&Atom> = BTreeSet::new();
     for atom in atoms {
-        let clash = || yes.iter().any(|other| clash(atom, other));
-        let wanted = (atom.test == Test::Null) != much && !clash();
-        let answer = match rest.answered(atom, wanted) {
-            Guard::NEVER => !wanted,
-            _ => wanted,
+        if no.contains(atom) {
+            continue;
+        }
+        let others = || atoms.iter().filter(|o| *o != atom && clash(atom, o));
+        let with = |answer: bool| {
+            let next = rest.answered(atom, answer);
+            match answer {
+                true => others().fold(next, |next, other| next.answered(other, false)),
+                false => next,
+            }
         };
-        rest = rest.answered(atom, answer);
+        let wanted = (atom.test == Test::Null) != much;
+        let (answer, next) = match with(wanted) {
+            Guard::NEVER => (!wanted, with(!wanted)),
+            next => (wanted, next),
+        };
+        if next == Guard::NEVER {
+            return None;
+        }
+        rest = next;
         if answer {
+            no.extend(others());
             yes.insert(atom.clone());
         }
     }
-    yes
+    Some(yes)
 }
 
 /// As few conditions as tell the ways to a statement from all other ways.
@@ -295,6 +314,33 @@ mod tests {
     use crate::frontend::parse;
     use crate::program::FileId;
     use std::collections::BTreeMap;
+
+    /// With more questions than `KNOT`, of which the first looks free until a later one is
+    /// asked.
+    #[test]
+    fn many_questions_do_not_contradict() {
+        let atom = |name: &str, test| Atom {
+            subject: name.into(),
+            test,
+        };
+        let holds = |name: &str| atom(name, Test::Holds(name.into()));
+        let mut guard = Guard::from(holds("a")).or(Guard::from(holds("b")));
+        guard = guard.and(Guard::from(atom("b", Test::Null)));
+        guard = guard.and(Guard::from(atom("c", Test::Null)).or(Guard::from(holds("c"))));
+        guard = guard.and(Guard::from(holds("d")));
+        let mut atoms: BTreeSet<Atom> = (0..KNOT).map(|n| holds(&format!("x{n}"))).collect();
+        atoms.insert(atom("d", Test::Null));
+        guard.atoms(&mut atoms);
+        assert!(atoms.len() > KNOT);
+        for much in [false, true] {
+            let yes = extreme(&guard, &atoms, much);
+            assert!(guard.holds(&yes));
+            let both = yes
+                .iter()
+                .any(|a| yes.iter().any(|b| a != b && clash(a, b)));
+            assert!(!both, "{yes:?}");
+        }
+    }
 
     /// What Hibernate sent for the queries in `tests/hibernate`, by function.
     fn expected(text: &str) -> BTreeMap<String, BTreeSet<String>> {
