@@ -389,3 +389,32 @@ fn a_list_in_a_field_is_not_empty_if_others_fill_it() {
     let never = java(&format!("List<Long> queue = new ArrayList<>(); {flush}"));
     assert_eq!(never, [""; 0]);
 }
+
+#[test]
+fn a_try_in_one_branch_says_nothing_about_the_other() {
+    let found = java(
+        "void f(Long id, boolean a) { Long one = id; if (a) { try { one = next(); work(); } catch (Exception e) { log(e); } }
+            else { query.selectFrom(item).where(item.id.eq(one)).fetch(); } }",
+    );
+    assert_eq!(found, ["!a: ITEM where i1_0.id=?"]);
+}
+
+#[test]
+fn a_field_with_code_in_it_keeps_it() {
+    let found = kotlin(
+        "val cache = Cache(100) { query.selectFrom(item).where(item.id.eq(it)).fetch() }
+        fun get(id: Long) = cache.get(id)
+        fun drop(id: Long) = cache.remove(id)",
+    );
+    assert!(!found.is_empty());
+}
+
+#[test]
+fn a_field_is_what_the_method_puts_there_when_it_is_first_needed() {
+    let found = java(
+        "BooleanBuilder known = null;
+        BooleanBuilder known() { if (known == null) { known = new BooleanBuilder(item.price.gt(1)); } return known; }
+        void f() { query.selectFrom(item).where(known()).fetch(); }",
+    );
+    assert_eq!(found, ["ITEM where i1_0.price>?"]);
+}

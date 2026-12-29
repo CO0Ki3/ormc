@@ -727,7 +727,7 @@ pub struct Interpreter<'p, L: Library<'p>> {
     limit: usize,
     pub muted: usize,
     /// The fields that each file changes, by its address.
-    changed: HashMap<*const File, HashSet<&'p str>>,
+    changed: HashMap<*const File, HashMap<&'p str, Change>>,
     /// Failures after which nothing goes on, since the handler throws again.
     rethrown: Vec<Atom>,
     /// When the function that is followed has ended with an error, if loops are `CAREFUL`.
@@ -1491,7 +1491,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 match inside {
                     Some(inside) => inside.vars.borrow_mut().insert(name.into(), any),
                     None => {
-                        let value = choice(Guard::from(throws(span)), any, now);
+                        // Only where the code gets here at all.
+                        let here = self.path.clone().and(Guard::from(throws(span)));
+                        let value = choice(here, any, now);
                         s.vars.borrow_mut().insert(name.into(), value)
                     }
                 };
@@ -2600,20 +2602,34 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         text: &str,
     ) -> Value<'p, L::Part> {
         // Go has variables of its own for that.
-        let changes = field.init.is_some()
-            && field.getter.is_none()
-            && !file.path.ends_with(".go")
-            && self.is_changed(field, file);
-        match changes {
-            true => self.typed(file, field.ty.as_ref(), text),
-            false => self.field_value(field, file, ty, text),
-        }
+        let can_change = field.init.is_some() && !file.path.ends_with(".go");
+        let changed = match can_change && field.getter.is_none() {
+            true => self.changes(file).get(field.name.as_str()).copied(),
+            false => None,
+        };
+        // `if _db is None: _db = connect()` makes it where it is first needed. What it is
+        // then says more than that it is there.
+        let makes_it = |me: &Self| {
+            let body = me.running.last().and_then(|f| f.body.as_deref());
+            let mut names = BTreeSet::new();
+            assigned(body.unwrap_or(&[]), &mut names);
+            names.contains(field.name.as_str())
+        };
+        let value = match changed {
+            Some(Change::Assigned) if !makes_it(self) => None,
+            // What is no list can have code in it that sends something.
+            Some(Change::Filled) => match self.field_value(field, file, ty, text) {
+                Value::List(_) => None,
+                value => Some(value),
+            },
+            _ => Some(self.field_value(field, file, ty, text)),
+        };
+        value.unwrap_or_else(|| self.typed(file, field.ty.as_ref(), text))
     }
 
-    /// Whether code in the file gives a field another value, or changes a list in it.
-    fn is_changed(&mut self, field: &Field, file: &'p File) -> bool {
-        let known = self.changed.entry(file).or_insert_with(|| changed(file));
-        known.contains(field.name.as_str())
+    /// The fields to which the code of a file does something.
+    fn changes(&mut self, file: &'p File) -> &HashMap<&'p str, Change> {
+        self.changed.entry(file).or_insert_with(|| changed(file))
     }
 
     /// What a field with a value or a getter gives if `this` is something else than an
@@ -3095,9 +3111,17 @@ fn throws(span: Span) -> Atom {
     }
 }
 
-/// The names of fields that the code of a file changes: with another value, or by adding
-/// to a list or taking from it.
-fn changed(file: &File) -> HashSet<&str> {
+/// What code does to a field.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    /// Adds to a list, or takes from it.
+    Filled,
+    /// Gives it another value.
+    Assigned,
+}
+
+/// The names of fields that the code of a file changes.
+fn changed(file: &File) -> HashMap<&str, Change> {
     const CHANGES: [&str; 26] = [
         "add",
         "addAll",
@@ -3136,11 +3160,21 @@ fn changed(file: &File) -> HashSet<&str> {
             _ => None,
         }
     }
-    let mut names = HashSet::new();
+    let mut names = HashMap::new();
+    let mut add = |name, change: Change| {
+        let known = names.entry(name).or_insert(change);
+        *known = change.max(*known);
+    };
     file.each(&mut |node| match node {
         Node::Stmt(s) => {
-            if let StmtKind::Assign { target, .. } = &s.kind {
-                names.extend(own(target));
+            if let StmtKind::Assign { target, .. } = &s.kind
+                && let Some(name) = own(target)
+            {
+                let change = match target.kind {
+                    ExprKind::Index { .. } => Change::Filled,
+                    _ => Change::Assigned,
+                };
+                add(name, change);
             }
         }
         Node::Expr(e) => {
@@ -3150,8 +3184,9 @@ fn changed(file: &File) -> HashSet<&str> {
                 ..
             } = &e.kind
                 && CHANGES.contains(&name.as_str())
+                && let Some(name) = own(object)
             {
-                names.extend(own(object));
+                add(name, Change::Filled);
             }
         }
     });
