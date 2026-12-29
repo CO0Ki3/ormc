@@ -112,7 +112,18 @@ impl Display for ClauseKind {
             ClauseKind::Offset(e) => write!(f, "offset {e}"),
             ClauseKind::Set(a, b) => write!(f, "set {a} = {b}"),
             ClauseKind::Lock(mode) => write!(f, "lock {mode}"),
-            ClauseKind::OnlyFetched => write!(f, "load what is not fetched later"),
+            ClauseKind::Graph {
+                entity,
+                paths,
+                only,
+            } => {
+                let rest = if *only {
+                    ", and nothing else at once"
+                } else {
+                    ""
+                };
+                write!(f, "fetch {} with {entity}{rest}", paths.join(", "))
+            }
             ClauseKind::Hole(why) => write!(f, "<unknown: {why}>"),
         }
     }

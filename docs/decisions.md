@@ -217,7 +217,7 @@ orders open again.
 About one in five to-one associations of the 522 repositories is `EAGER`, mostly because
 that is the default. A query does not join it, so Hibernate loads it right after the query.
 What that looks like was not taken from a manual, but asked: `tests/hibernate/loads` has
-rows for 86 queries, and a recording of its own.
+rows for 125 queries, and a recording of its own.
 
 - **A load is no query.** It joins what the loaded entity wants at once, and what that
   wants, until an association comes again or, for MySQL, until two in a row. One list is
@@ -248,14 +248,7 @@ silent before.
 
 Twelve of them, drawn at random with at most one per repository, were compared with their
 source, and all were right. One of them has a hole. The one who wrote the code did it, so it
-says less than the check of another reader. The comparison with Hibernate showed mistakes in
-queries that were there before. They are not fixed yet:
-
-- `join fetch` leaves out the column of the key if the association is required, has one too
-  many for a one-to-one with `mappedBy`, and leaves out the order of `@OrderBy`,
-- `@EntityGraph` is ignored next to `@Query`,
-- a `@ManyToOne` in an embedded value has no name for its key unless `@JoinColumn` gives it,
-  and one to an entity with `@MapsId` has a wrong one.
+says less than the check of another reader.
 
 ## SQLAlchemy
 

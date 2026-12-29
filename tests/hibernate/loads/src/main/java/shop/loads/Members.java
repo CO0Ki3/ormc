@@ -69,7 +69,27 @@ class Badge {
 @Entity
 class BadgeScan {
     @Id Long id;
-    @ManyToOne @JoinColumn(name = "badge_id") Badge badge;
+    @ManyToOne Badge badge;
+}
+
+/** Has the id of something that has the id of something else. */
+@Entity
+class Pin {
+    @Id Long id;
+    @OneToOne @MapsId Badge badge;
+    @ElementCollection(fetch = FetchType.EAGER) java.util.Set<String> colors = new java.util.HashSet<>();
+}
+
+@Entity
+class PinUse {
+    @Id Long id;
+    @ManyToOne Pin pin;
+}
+
+@Entity
+class Lanyard {
+    @Id Long id;
+    @ManyToMany(fetch = FetchType.EAGER) java.util.Set<Pin> pins = new java.util.HashSet<>();
 }
 
 @Entity

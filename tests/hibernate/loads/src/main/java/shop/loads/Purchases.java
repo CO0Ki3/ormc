@@ -48,6 +48,13 @@ class Refund {
     @ManyToOne(fetch = FetchType.LAZY) Purchase replacement;
 }
 
+/** Has a list of what always has something else. */
+@Entity
+class Audit {
+    @Id Long id;
+    @OneToMany(fetch = FetchType.EAGER) @JoinColumn(name = "audit_id") java.util.List<Refund> refunds = new java.util.ArrayList<>();
+}
+
 @Entity
 class Complaint {
     @Id Long id;

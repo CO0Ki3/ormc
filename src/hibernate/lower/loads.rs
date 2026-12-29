@@ -88,9 +88,9 @@ pub fn after_query(query: &Query, model: &Model, dialect: &dyn sql::Dialect) -> 
         return vec![];
     }
     let span = query.clauses.first().map_or(Span::NOWHERE, |c| c.span);
-    let mut lowering = Lowering::new(model, span);
+    let mut lowering = Lowering::new(model, dialect.depth(), span);
     let select = lowering.select(query);
-    let only = |c: &Clause| matches!(c.kind, ClauseKind::OnlyFetched);
+    let only = |c: &Clause| matches!(c.kind, ClauseKind::Graph { only: true, .. });
     let only_fetched = query.clauses.iter().any(only);
     let mut open = vec![];
     let mut roots = std::mem::take(&mut lowering.selected);
@@ -109,7 +109,7 @@ pub fn after_rows(
     dialect: &dyn sql::Dialect,
     span: Span,
 ) -> Vec<Load> {
-    let mut lowering = Lowering::new(model, span);
+    let mut lowering = Lowering::new(model, dialect.depth(), span);
     lowering.add(entity.into(), None, None, None, None, &mut vec![]);
     let mut open = vec![];
     lowering.not_fetched(0, None, false, &mut open);
@@ -154,12 +154,11 @@ fn all_loads(
             continue;
         }
         let mut loader = Loader {
-            lowering: Lowering::new(model, span),
-            depth: dialect.depth(),
+            lowering: Lowering::new(model, dialect.depth(), span),
             rows: Rows::One,
+            is_collection: matches!(start, Start::Collection(..)),
             open: vec![],
             holes: vec![],
-            orders: vec![],
         };
         if let Some((outer, _)) = query {
             // A query inside of this one must not have the same names.
@@ -460,12 +459,16 @@ impl<'m> Lowering<'m> {
                     let last = key.map(|key| (key, has_key));
                     self.not_fetched(fetched, last, only_fetched, open);
                 }
-                None if self.is_wanted(property, loading, only_fetched) => open.push(Open {
-                    owner,
-                    property,
-                    alias: Some(source.alias.clone()),
-                    from: None,
-                }),
+                None if source.wanted.contains(&property.name)
+                    || self.is_wanted(property, loading, only_fetched) =>
+                {
+                    open.push(Open {
+                        owner,
+                        property,
+                        alias: Some(source.alias.clone()),
+                        from: None,
+                    });
+                }
                 None => {}
             }
         }
@@ -475,12 +478,10 @@ impl<'m> Lowering<'m> {
 /// Builds the statement of one load.
 struct Loader<'m> {
     lowering: Lowering<'m>,
-    /// How many associations in a row are joined.
-    depth: Option<usize>,
     rows: Rows,
+    is_collection: bool,
     open: Vec<Open<'m>>,
     holes: Vec<Sql>,
-    orders: Vec<sql::Order>,
 }
 
 impl<'m> Loader<'m> {
@@ -504,13 +505,22 @@ impl<'m> Loader<'m> {
                 unique.push(column);
             }
         }
+        let mut orders = vec![];
+        for index in 0..self.lowering.levels[0].len() {
+            match self.lowering.order_of(index) {
+                Ok(more) => orders.extend(more),
+                Err(why) => {
+                    self.hole(why);
+                }
+            }
+        }
         let from = self.lowering.tables();
         let source = &self.lowering.levels[0][index];
         let (kind, restriction) = (source.kind.clone(), source.restriction.clone());
         let one = Select {
             columns: unique,
             from,
-            orders: std::mem::take(&mut self.orders),
+            orders,
             holes: std::mem::take(&mut self.holes),
             ..Select::default()
         };
@@ -617,6 +627,7 @@ impl<'m> Loader<'m> {
         let many = self.lowering.many(&open.owner, property);
         let mut source = Source {
             base: base.clone(),
+            order: open.loading().order.clone(),
             ..Source::default()
         };
         let mut why = match &many {
@@ -697,7 +708,6 @@ impl<'m> Loader<'m> {
             }
             self.properties(0, &way, out);
         }
-        self.order(0, open.loading());
         (0, column(&key))
     }
 
@@ -791,7 +801,7 @@ impl<'m> Loader<'m> {
             };
         let is_joined = loading.fetch == Fetch::AtOnce
             && loading.style == Style::Join
-            && self.depth.is_none_or(|most| depth <= most)
+            && self.lowering.depth.is_none_or(|most| depth <= most)
             && fits
             && !is_known;
         if let (true, Some(key)) = (is_joined, key) {
@@ -848,7 +858,9 @@ impl<'m> Loader<'m> {
             let alias = self.lowering.reach(alias, property.above);
             self.lowering.property_columns(&alias, &property.kind, out);
         }
-        let is_there = self.lowering.levels[0][index].join != Some(JoinKind::Left);
+        // A collection can be empty, so nothing in it is there for sure.
+        let is_there =
+            !self.is_collection && self.lowering.levels[0][index].join != Some(JoinKind::Left);
         let kind = match has_key && loading.required && is_there {
             true => JoinKind::Inner,
             false => JoinKind::Left,
@@ -882,47 +894,10 @@ impl<'m> Loader<'m> {
             if let Some((key, _)) = &way.last {
                 out.push(Sql::column(format!("{base}_0"), &key.column));
             }
-            self.order(new, loading);
         }
         match values {
             Some((_, value)) => out.push(Sql::column(alias, value)),
             None => self.properties(new, way, out),
-        }
-    }
-
-    /// What `@OrderBy` asks for: names of properties, or the id if there are none.
-    fn order(&mut self, index: usize, loading: &Loading) {
-        let Some(text) = &loading.order else {
-            return;
-        };
-        let source = &self.lowering.levels[0][index];
-        let alias = source.alias.clone();
-        let entity = self.lowering.entity(&source.entity);
-        let id = entity.and_then(Entity::id).map_or("", |id| &id.name);
-        let text = if text.trim().is_empty() { id } else { text };
-        for item in text.split(',') {
-            let words: Vec<&str> = item.split_whitespace().collect();
-            let (name, descending) = match words[..] {
-                [name] => (name, false),
-                [name, way] if way.eq_ignore_ascii_case("asc") => (name, false),
-                [name, way] if way.eq_ignore_ascii_case("desc") => (name, true),
-                _ => ("", false),
-            };
-            let property = entity.and_then(|e| e.property(name));
-            match property.map(|p| (&p.kind, p.above)) {
-                Some((PropertyKind::Column(column), above)) => {
-                    let alias = self.lowering.reach(&alias, above);
-                    self.orders.push(sql::Order {
-                        value: Sql::column(alias, column),
-                        descending,
-                        nulls_first: None,
-                    });
-                }
-                _ => {
-                    self.hole(format!("the order {text:?} of a collection"));
-                    return;
-                }
-            }
         }
     }
 }

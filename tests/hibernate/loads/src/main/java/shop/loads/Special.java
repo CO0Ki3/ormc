@@ -145,7 +145,7 @@ class Route {
 @Embeddable
 class Contact {
     String phone;
-    @ManyToOne @JoinColumn(name = "via_id") Maker via;
+    @ManyToOne Maker via;
 }
 
 @Entity

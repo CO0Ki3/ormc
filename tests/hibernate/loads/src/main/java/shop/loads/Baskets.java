@@ -96,6 +96,28 @@ class PenCase {
     List<Pen> pens = new ArrayList<>();
 }
 
+/** Not loaded at once, so only a query brings the labels in order. */
+@Entity
+class Display {
+    @Id Long id;
+    String name;
+    @ManyToMany @OrderBy("text desc") List<Label> labels = new ArrayList<>();
+    @ManyToMany @JoinTable(name = "display_back") @OrderBy Set<Label> back = new HashSet<>();
+}
+
+@Entity
+class Poster {
+    @Id Long id;
+    @ManyToMany(fetch = FetchType.EAGER) @OrderBy("id desc") List<Label> labels = new ArrayList<>();
+    @ElementCollection(fetch = FetchType.EAGER) @OrderBy Set<String> notes = new HashSet<>();
+}
+
+@Entity
+class PosterOrder {
+    @Id Long id;
+    @ManyToOne Poster poster;
+}
+
 @Entity
 class Pen {
     @Id Long id;

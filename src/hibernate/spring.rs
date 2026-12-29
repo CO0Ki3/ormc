@@ -276,9 +276,8 @@ impl<'p> Repository<'_, 'p> {
         };
         let mut query = read;
         let start = query.clone();
-        if only_fetched(function) {
-            query.clauses.push(clause(ClauseKind::OnlyFetched, span));
-        }
+        let graph = self.graph(function).into_iter();
+        query.clauses.extend(graph.map(|kind| clause(kind, span)));
         let entities = &self.model.entities;
         let mut find = |item: &Item| written_order(item, &start, &text_of, entities);
         let among = "by properties or names of the query";
@@ -421,7 +420,6 @@ impl<'p> Repository<'_, 'p> {
                 alias: Some(var.clone()),
             });
         }
-        let filter = kinds.len();
         if !wheres.is_empty() {
             kinds.push(ClauseKind::Where(Expr::Call(Op::Or, wheres)));
         }
@@ -471,7 +469,7 @@ impl<'p> Repository<'_, 'p> {
         if !orders.is_empty() {
             kinds.push(ClauseKind::OrderBy(orders));
         }
-        self.graph(function, &build.root, filter, &mut kinds);
+        kinds.extend(self.graph(function));
         let mut query = query(kinds);
         // Another join of the same table would get in the way.
         let is_plain = annotation(function, "EntityGraph").is_none()
@@ -545,52 +543,33 @@ impl<'p> Repository<'_, 'p> {
         ClauseKind::Select(items)
     }
 
-    /// `@EntityGraph` joins what it names once more, whatever is joined already.
-    fn graph(&self, function: &Function, root: &Expr, at: usize, kinds: &mut Vec<ClauseKind>) {
+    /// `@EntityGraph`, which is about the entity of the repository, whatever is selected.
+    fn graph(&self, function: &Function) -> Vec<ClauseKind> {
         let Some(graph) = annotation(function, "EntityGraph") else {
-            return;
+            return vec![];
         };
-        let paths = match argument(graph, "attributePaths").map(|e| &e.kind) {
-            Some(ExprKind::Array(items)) => items
-                .iter()
-                .map(|e| self.names.constant(self.ty, e))
-                .collect(),
-            Some(_) => {
-                let one =
-                    argument(graph, "attributePaths").and_then(|e| self.names.constant(self.ty, e));
-                vec![one]
-            }
+        let read = |e: &Expr_| self.names.constant(self.ty, e);
+        let paths: Vec<Option<String>> = match argument(graph, "attributePaths") {
+            Some(e) => match &e.kind {
+                ExprKind::Array(items) => items.iter().map(read).collect(),
+                _ => vec![read(e)],
+            },
             None => vec![None],
         };
-        let mut joins = vec![];
-        for path in paths {
-            match path {
-                Some(path) if !path.contains('.') => {
-                    joins.push(ClauseKind::Join {
-                        kind: JoinKind::Left,
-                        target: Expr::Path(Box::new(root.clone()), path),
-                        alias: None,
-                    });
-                    joins.push(ClauseKind::Fetch);
-                }
-                _ => joins.push(ClauseKind::Hole("an entity graph".into())),
-            }
-        }
-        if only_fetched(function) {
-            joins.push(ClauseKind::OnlyFetched);
-        }
-        kinds.splice(at..at, joins);
+        // One of the type `LOAD` leaves what it does not name to the mapping.
+        let only = match argument(graph, "type").map(|e| &e.kind) {
+            Some(ExprKind::Member { name, .. } | ExprKind::Name(name)) => name != "LOAD",
+            _ => true,
+        };
+        let hole = paths.iter().any(Option::is_none);
+        let hole = hole.then(|| ClauseKind::Hole("an entity graph".into()));
+        let graph = ClauseKind::Graph {
+            entity: self.entity.clone(),
+            paths: paths.into_iter().flatten().collect(),
+            only,
+        };
+        std::iter::once(graph).chain(hole).collect()
     }
-}
-
-/// Whether an `@EntityGraph` puts off what it does not name. One of the type `LOAD` leaves
-/// that to the mapping.
-fn only_fetched(function: &Function) -> bool {
-    let asked = annotation(function, "EntityGraph").map(|graph| argument(graph, "type"));
-    asked.is_some_and(|ty| match ty.map(|e| &e.kind) {
-        Some(ExprKind::Member { name, .. } | ExprKind::Name(name)) => name != "LOAD",
-        _ => true,
-    })
 }
 
 fn clause(kind: ClauseKind, span: Span) -> Clause {

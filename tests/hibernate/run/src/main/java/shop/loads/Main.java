@@ -27,11 +27,11 @@ import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 public class Main {
     private static final Class<?>[] ENTITIES = {
         Region.class, Country.class, City.class, Buyer.class, Purchase.class, Refund.class,
-        Complaint.class, Escalation.class, Maker.class, Label.class, Product.class, Basket.class,
+        Complaint.class, Escalation.class, Audit.class, Maker.class, Label.class, Product.class, Basket.class,
         BasketItem.class, Stock.class, Catalog.class, Page.class, Section.class,
         CatalogOrder.class, PenCase.class, Pen.class, Topic.class, Article.class, Member.class,
         Card.class, Locker.class, Visit.class, Receipt.class, ReceiptCopy.class, Clerk.class,
-        Desk.class, Badge.class, BadgeScan.class, Category.class, Folder.class, FolderLink.class,
+        Desk.class, Badge.class, BadgeScan.class, Pin.class, PinUse.class, Lanyard.class, Display.class, Poster.class, PosterOrder.class, Category.class, Folder.class, FolderLink.class,
         Depot.class, Transfer.class, Shelf.class, Box.class, Crate.class, Bottle.class,
         Rack.class, Coat.class, Ticket.class, TicketUse.class, Pay.class, CashPay.class,
         CardPay.class, Bill.class, CashBill.class, Delivery.class, CourierDelivery.class,
@@ -72,7 +72,9 @@ public class Main {
                 manager.getTransaction().commit();
             }
             calls(factory, Queries.class, Queries::new);
-            for (Class<?> type : List.of(PurchaseRepository.class, VisitRepository.class)) {
+            for (Class<?> type : List.of(
+                PurchaseRepository.class, VisitRepository.class, CatalogRepository.class,
+                MemberRepository.class, RefundRepository.class)) {
                 calls(factory, type, manager -> new JpaRepositoryFactory(manager).getRepository(type));
             }
         }
@@ -89,7 +91,7 @@ public class Main {
             method.setAccessible(true);
             var all = new TreeSet<String>();
             // For one row, and for several.
-            for (long most : new long[] {1, 2, 3, 4, 5}) {
+            for (long most : new long[] {0, 1, 2, 3, 4, 5}) {
                 for (int choice = 0; choice < 3; choice++) {
                     // A new session has nothing yet.
                     try (var manager = factory.createEntityManager()) {
@@ -187,7 +189,10 @@ public class Main {
         }
 
         void store() {
+            // Only a gift, so nothing else has a city.
+            if (number == 1) row(new Purchase(), 0, p -> p.giftFor = buyer(++last));
             refund(number);
+            row(new Audit(), number, a -> a.refunds.add(refund(++last)));
             var complaint = row(new Complaint(), number, c -> c.refund = refund(++last));
             row(new Escalation(), number, e -> e.complaint = row(new Complaint(), ++last, c -> c.refund = refund(++last)));
             baskets();
@@ -218,10 +223,17 @@ public class Main {
             });
             row(new Page(), ++last, p -> {
                 p.catalog = catalog;
-                p.printer = maker();
+                p.printer = number == 1 ? null : maker();
                 p.labels.add(label());
             });
             return catalog;
+        }
+
+        private Poster poster(long id) {
+            return row(new Poster(), id, p -> {
+                p.labels.add(label());
+                p.notes.add("new");
+            });
         }
 
         private void baskets() {
@@ -241,6 +253,12 @@ public class Main {
                 });
             }
             catalog(number);
+            row(new Display(), number, d -> {
+                d.labels.add(label());
+                d.back.add(label());
+            });
+            poster(number);
+            row(new PosterOrder(), number, o -> o.poster = poster(++last));
             row(new CatalogOrder(), number, o -> o.catalog = catalog(++last));
             row(new PenCase(), number, c -> c.pens.add(row(new Pen(), number, p -> {})));
             var topic = row(new Topic(), number, t -> {});
@@ -276,10 +294,34 @@ public class Main {
                 b.region = row(new Region(), number, r -> {});
                 b.id = null;
             });
+            // Regions have the numbers from 1 on, and the badges above have those of the first.
+            row(new Pin(), 0, p -> {
+                p.badge = manager.find(Badge.class, number);
+                p.id = null;
+                p.colors.add("red");
+            });
+            row(new PinUse(), number, u -> u.pin = pin(region()));
+            row(new Lanyard(), number, l -> {
+                l.pins.add(pin(region()));
+                if (number > 1) l.pins.add(pin(region()));
+            });
             row(new BadgeScan(), number, s -> s.badge = row(new Badge(), 0, b -> {
                 b.region = region();
                 b.id = null;
             }));
+        }
+
+        /** The id comes from the region of the badge. */
+        private Pin pin(Region region) {
+            var badge = row(new Badge(), 0, b -> {
+                b.region = region;
+                b.id = null;
+            });
+            return row(new Pin(), 0, p -> {
+                p.badge = badge;
+                p.id = null;
+                p.colors.add("red");
+            });
         }
 
         private void circles() {

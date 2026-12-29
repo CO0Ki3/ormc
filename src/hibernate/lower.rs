@@ -11,8 +11,8 @@ use super::sql::{self, Clock, Escape, Expr as Sql, Lock, Part, Select, Table, Ta
 use crate::program::{Literal, Span};
 use std::collections::{BTreeSet, HashMap};
 
-pub fn lower(query: &Query, model: &Model) -> sql::Query {
-    let mut lowering = Lowering::new(model, Span::NOWHERE);
+pub fn lower(query: &Query, model: &Model, dialect: &dyn sql::Dialect) -> sql::Query {
+    let mut lowering = Lowering::new(model, dialect.depth(), Span::NOWHERE);
     match query.verb {
         Verb::Select => sql::Query::Select(Box::new(lowering.select(query))),
         verb => lowering.change(query, verb),
@@ -74,6 +74,12 @@ struct Source {
     used: bool,
     /// Leads to one row at most.
     single: bool,
+    /// What `@OrderBy` asks for, if this is a collection.
+    order: Option<String>,
+    /// An entity graph asked for it, and not the query itself.
+    by_graph: bool,
+    /// Associations that an entity graph names, too far away for a join.
+    wanted: Vec<String>,
     /// A table of plain values, and its column.
     values: Option<(String, String)>,
     /// What `@SQLRestriction` asks for.
@@ -103,6 +109,8 @@ struct Lowering<'m> {
     optional: bool,
     /// The sources of the entities that are selected.
     selected: Vec<usize>,
+    /// How many associations in a row Hibernate joins by itself.
+    depth: Option<usize>,
 }
 
 fn upper_letters(name: &str) -> String {
@@ -118,7 +126,7 @@ fn upper_letters(name: &str) -> String {
 }
 
 impl<'m> Lowering<'m> {
-    fn new(model: &'m Model, span: Span) -> Self {
+    fn new(model: &'m Model, depth: Option<usize>, span: Span) -> Self {
         Lowering {
             model,
             aliases: HashMap::new(),
@@ -126,6 +134,7 @@ impl<'m> Lowering<'m> {
             span,
             optional: false,
             selected: vec![],
+            depth,
         }
     }
 
@@ -209,10 +218,165 @@ impl<'m> Lowering<'m> {
                 _ => {}
             }
         }
+        self.graphs(query, &mut select);
+        for index in 0..self.sources().len() {
+            if self.sources()[index].fetched {
+                match self.order_of(index) {
+                    Ok(orders) => {
+                        // Of rows that are not the same twice, it has to be selected.
+                        for order in &orders {
+                            if select.distinct && !select.columns.contains(&order.value) {
+                                select.columns.push(order.value.clone());
+                            }
+                        }
+                        select.orders.extend(orders);
+                    }
+                    Err(why) => select.holes.push(self.hole(why)),
+                }
+            }
+        }
         // Everything above can need another table.
         select.from = self.tables();
         select.filter = self.with_restrictions(filter, false);
         select
+    }
+
+    /// Fetches what an entity graph names. It uses the join of a path in the query, but no
+    /// other one, and comes after all of them.
+    fn graphs(&mut self, query: &Query, select: &mut Select) {
+        if self.levels.len() > 1 {
+            return;
+        }
+        let mut is_there = false;
+        for clause in &query.clauses {
+            if let ClauseKind::Graph { entity, paths, .. } = &clause.kind {
+                self.span = clause.span;
+                let paths: Vec<Vec<&str>> = paths.iter().map(|p| p.split('.').collect()).collect();
+                for index in self.selected.clone() {
+                    if self.levels[0][index].entity == *entity {
+                        is_there = true;
+                        self.fetch(index, &paths, self.depth, &mut select.holes);
+                    }
+                }
+            }
+        }
+        if is_there {
+            self.selected.clear();
+            select.columns = self.selected(query);
+        }
+    }
+
+    fn fetch(
+        &mut self,
+        index: usize,
+        paths: &[Vec<&str>],
+        depth: Option<usize>,
+        holes: &mut Vec<Sql>,
+    ) {
+        let source = &self.levels[0][index];
+        let (alias, is_left) = (source.alias.clone(), source.join == Some(JoinKind::Left));
+        let entity = self.entity(&source.entity);
+        let properties = entity.map_or(&[][..], |e| &e.properties);
+        let is_known = |path: &&Vec<&str>| {
+            let first = properties.iter().find(|p| p.name == path[0]);
+            first.is_some_and(|p| p.loading.is_some() || path.len() == 1)
+        };
+        if !paths.iter().all(|path| is_known(&path)) {
+            holes.push(self.hole("an entity graph"));
+        }
+        // In the order of the properties, not of the graph.
+        for property in properties {
+            let named = paths.iter().filter(|path| path[0] == property.name);
+            let named: Vec<_> = named.map(|path| path[1..].to_vec()).collect();
+            let (false, Some(loading)) = (named.is_empty(), &property.loading) else {
+                continue;
+            };
+            let from = Some((alias.clone(), property.name.clone()));
+            let there = self.levels[0].iter();
+            let there = there
+                .enumerate()
+                .find(|(_, s)| s.from == from && (s.fetched || s.implicit));
+            let found = match there {
+                // The query says all about what it fetches itself.
+                Some((_, source)) if source.fetched => continue,
+                Some((found, _)) => found,
+                // This one is loaded after the query.
+                None if depth.is_some_and(|depth| depth == 0) => {
+                    self.levels[0][index].wanted.push(property.name.clone());
+                    continue;
+                }
+                None => {
+                    let is_one = matches!(property.kind, PropertyKind::ToOne { .. });
+                    let kind = match is_one && loading.required && !is_left {
+                        true => JoinKind::Inner,
+                        false => JoinKind::Left,
+                    };
+                    match self.follow(0, index, &property.name, None, kind, holes) {
+                        Ok(new) => new,
+                        Err(why) => {
+                            holes.push(self.hole(why));
+                            continue;
+                        }
+                    }
+                }
+            };
+            self.levels[0][found].fetched = true;
+            self.levels[0][found].by_graph = true;
+            if self.levels[0][found].values.is_some() {
+                holes.push(self.hole("plain values in an entity graph"));
+            }
+            let rest: Vec<_> = named.into_iter().filter(|path| !path.is_empty()).collect();
+            if !rest.is_empty() {
+                self.fetch(found, &rest, depth.map(|depth| depth - 1), holes);
+            }
+        }
+    }
+
+    /// The order of a collection: the properties that `@OrderBy` names, or the id if it
+    /// names none.
+    fn order_of(&mut self, index: usize) -> Result<Vec<sql::Order>, String> {
+        let source = &self.levels[self.levels.len() - 1][index];
+        let Some(text) = source.order.clone() else {
+            return Ok(vec![]);
+        };
+        let (alias, base) = (source.alias.clone(), source.base.clone());
+        let target = source.link.as_ref().map(|link| link.target.clone());
+        let order = |value, descending| sql::Order {
+            value,
+            descending,
+            nulls_first: None,
+        };
+        let why = || format!("the order {text:?} of a collection");
+        if let Some((_, value)) = &source.values {
+            return match text.trim() {
+                "" => Ok(vec![order(Sql::column(alias, value), false)]),
+                _ => Err(why()),
+            };
+        }
+        let entity = self.entity(&source.entity).ok_or_else(why)?;
+        let id = entity.id().map_or("", |id| &id.name);
+        let names = if text.trim().is_empty() { id } else { &text };
+        let mut out = vec![];
+        for item in names.split(',') {
+            let words: Vec<&str> = item.split_whitespace().collect();
+            let (name, descending) = match words[..] {
+                [name] => (name, false),
+                [name, way] if way.eq_ignore_ascii_case("asc") => (name, false),
+                [name, way] if way.eq_ignore_ascii_case("desc") => (name, true),
+                _ => return Err(why()),
+            };
+            let property = entity.property(name).ok_or_else(why)?;
+            let PropertyKind::Column(column) = &property.kind else {
+                return Err(why());
+            };
+            // The table between two entities has the id as well.
+            let value = match &target {
+                Some(target) if property.id => Sql::column(format!("{base}_0"), target),
+                _ => Sql::column(self.reach(&alias, property.above), column),
+            };
+            out.push(order(value, descending));
+        }
+        Ok(out)
     }
 
     fn there(&mut self, e: &Expr) -> Option<Sql> {
@@ -717,6 +881,7 @@ impl<'m> Lowering<'m> {
             extra,
         );
         self.levels[level][new].values = values;
+        self.levels[level][new].order = property.loading.as_ref().and_then(|l| l.order.clone());
         self.levels[level][new].single = matches!(property.kind, PropertyKind::ToOne { .. });
         let source = &mut self.levels[level][new];
         let on = match theirs {
@@ -986,15 +1151,25 @@ impl<'m> Lowering<'m> {
             match (&property.kind, joined) {
                 // The way back to the entity that this was fetched for.
                 (PropertyKind::ToOne { .. }, _) if parent == Some(&*property.name) => {}
-                (PropertyKind::ToOne { .. }, Some(joined)) => {
+                (PropertyKind::ToOne { column, .. }, Some(joined)) => {
+                    // Hibernate looks at the key as well where a missing row is a mistake.
+                    let loading = property.loading.as_ref();
+                    if loading.is_some_and(|l| l.required || l.not_found) {
+                        let alias = self.reach(&alias, property.above);
+                        out.push(Sql::column(alias, column));
+                    }
                     self.columns(level, joined, None, out);
                 }
                 (kind, Some(joined)) => {
-                    if let Ok(Some(many)) = self.many(&name, property) {
+                    let is_one = property.loading.as_ref().is_some_and(|l| l.is_one);
+                    let by_graph = self.levels[level][joined].by_graph;
+                    if !is_one && let Ok(Some(many)) = self.many(&name, property) {
                         let base = &self.levels[level][joined].base;
                         out.push(Sql::column(format!("{base}_0"), many.owner()));
                     }
                     let back = match kind {
+                        // With a limit for joins, Hibernate does not look for the way back.
+                        _ if is_one && self.depth.is_some() && by_graph => None,
                         PropertyKind::Inverse { mapped_by, .. } => Some(&**mapped_by),
                         _ => None,
                     };

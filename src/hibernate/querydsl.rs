@@ -89,12 +89,13 @@ impl Statements for Hibernate {
     }
 
     fn tree(&self, yes: &BTreeSet<Atom>) -> String {
-        let query = super::lower::lower(&self.query.choose(yes), &self.model);
+        let query = super::lower::lower(&self.query.choose(yes), &self.model, &sql::MySql);
         format!("{query:#?}")
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
-        let query = super::lower::lower(&self.query.choose(yes), &self.model);
+        let query =
+            super::lower::lower(&self.query.choose(yes), &self.model, super::words(dialect));
         super::print(&query, dialect)
     }
 
@@ -126,7 +127,9 @@ impl Statements for Cleanup {
             kind: ClauseKind::Select(vec![self.id.clone()]),
             span: Span::NOWHERE,
         });
-        let sql::Query::Select(rows) = super::lower::lower(&rows, &self.of.model) else {
+        let sql::Query::Select(rows) =
+            super::lower::lower(&rows, &self.of.model, super::words(dialect))
+        else {
             unreachable!("a select stays one");
         };
         let alias = "to_delete_";

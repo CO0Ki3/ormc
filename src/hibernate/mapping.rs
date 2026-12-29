@@ -259,15 +259,19 @@ fn shared_ids(decl: &TypeDecl) -> Vec<(String, String)> {
 }
 
 impl Entity {
-    /// The id has the column of the foreign key.
-    fn share_id(&mut self, property: &str, part: &str) {
+    /// The id has the column of the foreign key. Gives whether that is done, which it is not
+    /// as long as the key has no name.
+    fn share_id(&mut self, property: &str, part: &str) -> bool {
         let Some(PropertyKind::ToOne { column, .. }) = self.property(property).map(|p| &p.kind)
         else {
-            return;
+            return true;
         };
+        if column.is_empty() {
+            return false;
+        }
         let column = column.clone();
         let Some(id) = self.properties.iter_mut().find(|p| p.id) else {
-            return;
+            return true;
         };
         match &mut id.kind {
             PropertyKind::Embedded(parts) => {
@@ -277,6 +281,7 @@ impl Entity {
             }
             kind => *kind = PropertyKind::Column(column),
         }
+        true
     }
 
     pub fn property(&self, name: &str) -> Option<&Property> {
@@ -546,13 +551,8 @@ impl Model {
             index,
         };
         model.inherit();
-        model.name_foreign_keys();
+        model.name_foreign_keys(shares);
         model.name_links();
-        for (entity, property, part) in shares {
-            if let Some(entity) = model.entities.get_mut(&entity) {
-                entity.share_id(&property, &part);
-            }
-        }
         model
     }
 
@@ -730,43 +730,80 @@ impl Model {
         }
     }
 
-    /// The default name of a foreign key has the id column of the other side in it.
-    fn name_foreign_keys(&mut self) {
-        let ids: BTreeMap<String, String> = self
-            .entities
-            .iter()
-            .filter_map(|(name, entity)| match &entity.id()?.kind {
-                PropertyKind::Column(column) => Some((name.clone(), column.clone())),
-                _ => None,
-            })
-            .collect();
+    /// The default name of a foreign key has the id column of the other side in it. An id
+    /// that is a foreign key itself has to get its own name first, so this goes in rounds.
+    fn name_foreign_keys(&mut self, mut shares: Vec<(String, String, String)>) {
+        loop {
+            let ids = self.known_ids(&shares);
+            for entity in self.entities.values_mut() {
+                name_keys(&mut entity.properties, &ids);
+            }
+            let before = shares.len();
+            shares.retain(|(entity, property, part)| {
+                let entity = self.entities.get_mut(entity);
+                !entity.is_none_or(|entity| entity.share_id(property, part))
+            });
+            if shares.len() == before {
+                break;
+            }
+        }
+        let ids = self.known_ids(&shares);
         for entity in self.entities.values_mut() {
-            for property in &mut entity.properties {
-                if let (PropertyKind::ToOne { entity, .. }, Some(loading)) =
-                    (&property.kind, &mut property.loading)
+            end_names(&mut entity.properties, &ids);
+        }
+    }
+
+    /// The columns of ids whose names are certain.
+    fn known_ids(&self, open: &[(String, String, String)]) -> BTreeMap<String, String> {
+        let known = self.entities.iter().filter(|(name, _)| {
+            let mut open = open.iter();
+            !open.any(|(entity, ..)| entity == *name)
+        });
+        let ids = known.filter_map(|(name, entity)| match &entity.id()?.kind {
+            PropertyKind::Column(column) => Some((name.clone(), column.clone())),
+            _ => None,
+        });
+        ids.collect()
+    }
+}
+
+/// Gives the keys without a name one, those in embedded values as well.
+fn name_keys(properties: &mut [Property], ids: &BTreeMap<String, String>) {
+    for property in properties {
+        match &mut property.kind {
+            PropertyKind::Embedded(inner) => name_keys(inner, ids),
+            PropertyKind::ToOne { entity, column } if column.is_empty() => {
+                if let Some(id) = ids.get(entity) {
+                    *column = format!("{}_{id}", snake_case(&property.name));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What has no name by now gets none.
+fn end_names(properties: &mut [Property], ids: &BTreeMap<String, String>) {
+    for property in properties {
+        let why = match &mut property.kind {
+            PropertyKind::Embedded(inner) => {
+                end_names(inner, ids);
+                continue;
+            }
+            PropertyKind::ToOne { entity, column } => {
+                if let Some(loading) = &mut property.loading
                     && loading.refers_to.as_ref() == ids.get(entity)
                 {
                     loading.refers_to = None;
                 }
-                let PropertyKind::ToOne {
-                    entity: target,
-                    column,
-                    ..
-                } = &mut property.kind
-                else {
+                if !column.is_empty() {
                     continue;
-                };
-                if column.is_empty() {
-                    match ids.get(target) {
-                        Some(id) => *column = format!("{}_{id}", snake_case(&property.name)),
-                        None => {
-                            let why = format!("the id of {target} is not a single known column");
-                            property.kind = PropertyKind::Hole(why);
-                        }
-                    }
                 }
+                format!("the id of {entity} is not a single known column")
             }
-        }
+            _ => continue,
+        };
+        property.kind = PropertyKind::Hole(why);
     }
 }
 

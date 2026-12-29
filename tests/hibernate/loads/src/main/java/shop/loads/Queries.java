@@ -2,6 +2,7 @@ package shop.loads;
 
 import static shop.loads.QBuyer.buyer;
 import static shop.loads.QPurchase.purchase;
+import static shop.loads.QRefund.refund;
 
 import com.querydsl.core.Tuple;
 import com.querydsl.jpa.impl.JPAQuery;
@@ -292,6 +293,99 @@ public class Queries {
 
     public List<Fair> fairs(long most) {
         return find("select f from Fair f where f.id <= :most", Fair.class, most);
+    }
+
+    public List<Refund> refundsFetched(long most) {
+        return find("select r from Refund r join fetch r.purchase left join fetch r.region where r.id <= :most", Refund.class, most);
+    }
+
+    public List<Complaint> complaintsFetched(long most) {
+        return find("select c from Complaint c left join fetch c.refund r left join fetch r.purchase where c.id <= :most", Complaint.class, most);
+    }
+
+    public List<Ad> adsFetched(long most) {
+        return find("select a from Ad a join fetch a.offer where a.id <= :most", Ad.class, most);
+    }
+
+    public List<Badge> badgesFetched(long most) {
+        return find("select b from Badge b join fetch b.region where b.id <= :most", Badge.class, most);
+    }
+
+    public List<Ticket> ticketsFetched(long most) {
+        return find("select t from Ticket t left join fetch t.label left join fetch t.shelf left join fetch t.by where t.id <= :most", Ticket.class, most);
+    }
+
+    public List<Member> membersFetched(long most) {
+        return find("select m from Member m left join fetch m.card left join fetch m.locker where m.id <= :most", Member.class, most);
+    }
+
+    public List<Visit> visitsFetched(long most) {
+        return find("select v from Visit v join fetch v.member m left join fetch m.card where v.id <= :most", Visit.class, most);
+    }
+
+    public List<PenCase> penCasesFetched(long most) {
+        return find("select c from PenCase c join fetch c.pens where c.id <= :most", PenCase.class, most);
+    }
+
+    public List<Catalog> pagesFetched(long most) {
+        return find("select c from Catalog c left join fetch c.pages where c.id <= :most order by c.name", Catalog.class, most);
+    }
+
+    public List<Catalog> pagesJoined(long most) {
+        return find("select distinct c from Catalog c join c.pages p where p.title is null and c.id <= :most", Catalog.class, most);
+    }
+
+    public List<Display> displaysFetched(long most) {
+        return find("select d from Display d left join fetch d.labels left join fetch d.back where d.id <= :most", Display.class, most);
+    }
+
+    public List<Display> displaysOrdered(long most) {
+        return find("select d from Display d left join fetch d.labels l where d.id <= :most order by l.text", Display.class, most);
+    }
+
+    public List<Display> displaysDistinct(long most) {
+        return find("select distinct d from Display d left join fetch d.back where d.id <= :most", Display.class, most);
+    }
+
+    public List<Poster> posters(long most) {
+        return find("select p from Poster p where p.id <= :most", Poster.class, most);
+    }
+
+    public List<PosterOrder> posterOrders(long most) {
+        return find("select o from PosterOrder o where o.id <= :most", PosterOrder.class, most);
+    }
+
+    public List<Audit> audits(long most) {
+        return find("select a from Audit a where a.id <= :most", Audit.class, most);
+    }
+
+    public List<Pin> pins(long most) {
+        return find("select p from Pin p where p.id <= :most", Pin.class, most);
+    }
+
+    public List<PinUse> pinUses(long most) {
+        return find("select p from PinUse p where p.id <= :most", PinUse.class, most);
+    }
+
+    public List<Lanyard> lanyards(long most) {
+        return find("select l from Lanyard l where l.id <= :most", Lanyard.class, most);
+    }
+
+    public List<Lanyard> lanyardsFetched(long most) {
+        return find("select l from Lanyard l join fetch l.pins where l.id <= :most", Lanyard.class, most);
+    }
+
+    public List<Refund> refundsOfQueryDsl(long most) {
+        return queries.selectFrom(refund).leftJoin(refund.purchase).fetchJoin().where(refund.id.loe(most)).fetch();
+    }
+
+    public List<Refund> refundsOfCriteria(long most) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Refund> query = cb.createQuery(Refund.class);
+        Root<Refund> root = query.from(Refund.class);
+        root.fetch("region");
+        query.select(root).where(cb.le(root.get("id"), most));
+        return em.createQuery(query).getResultList();
     }
 
     /** The first condition has a join to fetch, the other one does not. */
