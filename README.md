@@ -6,9 +6,55 @@ Most ORMs leave no SQL in the source. It shows up in a log once the code runs,
 so a review or a CI job without a database never sees it. ormc is a compiler
 from ORM code to SQL: it needs the source files, and no build, database or test.
 
-**Status:** just started. It reads Java and Kotlin, but writes no SQL yet:
-`ormc ir src/` prints what it read. The first ORM is QueryDSL (JPA). Go, Python
-and JavaScript ORMs are meant to follow.
+```
+ormc src/main
+```
+
+```
+src/main/java/shop/Search.java:50 Search.builder
+  if email != null && status != null
+  select o1_0.id,... from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.email=? and o1_0.status=?
+  if email == null && status != null
+  select o1_0.id,... from orders o1_0 where o1_0.status=?
+  if email != null && status == null
+  select o1_0.id,... from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.email=?
+  if email == null && status == null
+  select o1_0.id,... from orders o1_0
+```
+
+That is every statement this method can send:
+
+```java
+BooleanBuilder where = new BooleanBuilder();
+if (email != null) {
+    where.and(order.customer.email.eq(email));
+}
+if (status != null) {
+    where.and(order.status.eq(status));
+}
+return queryFactory.selectFrom(order).where(where).fetch();
+```
+
+**Status:** early. It reads QueryDSL (JPA) in Java and Kotlin and writes what
+Hibernate 6 sends to MySQL, or to PostgreSQL with `--database postgresql`. Go,
+Python and JavaScript ORMs are meant to follow. There is no release yet: build it
+with `cargo build --release`.
+
+## How far to trust it
+
+- [tests/hibernate](tests/hibernate) calls 112 queries with all combinations of
+  arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
+  of them, and for PostgreSQL for all but two, which it reports as not understood.
+- In 522 public repositories it finds 10,463 queries and understands 71% of them
+  in full. The rest have a part marked `/* unknown: ... */` in the statement, with
+  the reason below it.
+- Understood does not have to mean right. Please open an issue for a statement that
+  differs from what your application sends.
+
+It assumes the naming strategy of Spring Boot. Queries of Spring Data by method name
+or `@Query`, and statements that Hibernate sends on its own, are not covered. A value
+that is computed in the database is written without the casts that Hibernate puts
+around some parameters.
 
 ## How it works
 

@@ -32,7 +32,6 @@ pub enum PropertyKind {
     ToOne {
         entity: String,
         column: String,
-        optional: bool,
     },
     /// The other side has the foreign key, in the property of this name.
     Inverse {
@@ -223,16 +222,9 @@ fn property(field: &Field, types: &Types) -> Property {
         {
             PropertyKind::Hole(format!("how {} is joined", field.name))
         } else {
-            let falsy = ExprKind::Literal(Literal::Bool(false));
-            let required = |a: Option<&Annotation>, name: &str| {
-                a.and_then(|a| value(a, name))
-                    .is_some_and(|v| format!("{v:?}") == format!("{falsy:?}"))
-            };
             PropertyKind::ToOne {
                 entity: target(false),
                 column: text(has("JoinColumn"), "name").map_or(String::new(), |n| snake_case(&n)),
-                optional: !required(Some(one), "optional")
-                    && !required(has("JoinColumn"), "nullable"),
             }
         }
     } else if let Some(many) = has("OneToMany") {
@@ -343,13 +335,5 @@ mod tests {
                 "<the collection tags>"
             ]
         );
-        let sold_by = order.property("soldBy").unwrap();
-        assert!(matches!(
-            sold_by.kind,
-            PropertyKind::ToOne {
-                optional: false,
-                ..
-            }
-        ));
     }
 }

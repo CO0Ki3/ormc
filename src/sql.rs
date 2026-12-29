@@ -54,6 +54,9 @@ pub fn write(query: &Query, model: &Model, dialect: Dialect) -> Statement {
     }
 }
 
+/// Writes the condition of a join for the alias of the new table.
+type On = Box<dyn Fn(&str) -> String>;
+
 struct Source {
     alias: String,
     entity: String,
@@ -448,7 +451,7 @@ impl<'m> Writer<'m> {
             PropertyKind::Column(column) => Some(column.clone()),
             _ => None,
         };
-        let (target, on): (String, Box<dyn Fn(&str) -> String>) = match &property.kind {
+        let (target, on): (String, On) = match &property.kind {
             PropertyKind::ToOne { entity, column, .. } => {
                 let id = id(entity).ok_or(format!("the id of {entity}"))?;
                 let on = format!("{owner}.{column}");

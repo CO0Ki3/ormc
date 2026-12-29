@@ -15,3 +15,16 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+
+  # The files that the tests compare with are what Hibernate really sends.
+  hibernate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: tests/hibernate/record.sh
+      - run: git diff --exit-code tests/hibernate

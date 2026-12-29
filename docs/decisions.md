@@ -76,3 +76,16 @@ takes from them:
 
 Hibernate is the reference for what the SQL has to mean. It runs on the examples of
 this repository in CI, never on the code ormc reads.
+
+## The first gate
+
+Before going further, one number had to be good enough: how many queries of public
+projects ormc understands. If it had been low, the plan was to run repository methods
+on a fake connection instead.
+
+The first measurement gave 7,387 of 10,463 queries (71%) in 477 repositories without
+an unknown part, or 66% if every repository counts the same. Most of what is missing
+are calls of the library that nobody has described yet, such as `CaseBuilder` and
+`Projections.bean`, and not limits of the approach. So it goes on.
+
+The same 522 repositories led to the design, so the number is no proof for others.

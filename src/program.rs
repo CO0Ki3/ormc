@@ -116,6 +116,8 @@ pub struct Field {
     pub span: Span,
 }
 
+/// The IR keeps what the source says, needed or not.
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
