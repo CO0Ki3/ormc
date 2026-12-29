@@ -277,3 +277,35 @@ func Setup() { Debug = true }
         assert!(all.contains(text), "{text} is not in {all:?}");
     }
 }
+
+/// The order of a map in Rust is another one each time.
+#[test]
+fn the_order_is_always_the_same() {
+    let shop = format!(
+        "{START}{}",
+        r#"
+type steps struct { a, b, c, d, e func() }
+func Main() {
+    common.Run(&steps{
+        a: func() { db.Exec("a") }, b: func() { db.Exec("b") }, c: func() { db.Exec("c") },
+        d: func() { db.Exec("d") }, e: func() { db.Exec("e") },
+    })
+}
+"#
+    );
+    let files = [("app/shop/a.go", &*shop)];
+    let program = program(&files);
+    let order = || -> Vec<u32> { find(&program).iter().map(|s| s.span.line).collect() };
+    let sql = || -> Vec<String> {
+        let sent = find(&program);
+        let all = sent
+            .iter()
+            .flat_map(|one| variants(&[one], Dialect::MySql).0);
+        all.map(|v| v.statement.sql).collect()
+    };
+    let first = (order(), sql());
+    assert_eq!(first.1, ["a", "b", "c", "d", "e"]);
+    for _ in 0..20 {
+        assert_eq!((order(), sql()), first);
+    }
+}

@@ -3301,7 +3301,12 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             }
             Value::Object(o) => {
                 let made = o.fields.borrow().contains_key(MADE);
-                let fields: Vec<_> = o.fields.borrow().values().cloned().collect();
+                // In the same order each time, or the limits are reached somewhere else.
+                let known = o.fields.borrow();
+                let mut names: Vec<_> = known.keys().collect();
+                names.sort();
+                let fields: Vec<_> = names.iter().map(|name| known[*name].clone()).collect();
+                drop(known);
                 let functions = |v: &V<'p, L>| matches!(v, Value::Function(Closure::Lambda(..)));
                 for value in fields.into_iter().filter(|v| made && functions(v)) {
                     self.go_unused(value);
