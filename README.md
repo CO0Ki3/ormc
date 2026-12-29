@@ -62,7 +62,7 @@ Hibernate:
   each of 31 calls, with the object in up to 14 states. Together with some flows these are
   1,489 functions. ormc predicts 1,382 of them, and reports the other 107 as not understood.
   A service with 47 more functions is recorded too. An independent reader wrote 44 of them.
-- In 522 public repositories it finds about 26,900 such calls outside of tests, and understands
+- In 522 public repositories it finds about 26,800 such calls outside of tests, and understands
   93% of them in full. Of the calls in the source that go to a repository of entities, it
   finds about 95%.
 - Of 30 such calls drawn at random, that reader found 24 right, before the mistakes were fixed.
