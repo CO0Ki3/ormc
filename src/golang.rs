@@ -1799,6 +1799,11 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             Value::Object(o) => {
                 let mut fields = o.fields.borrow_mut();
                 let before = std::mem::take(&mut *fields);
+                // Nobody writes another function into it.
+                let functions = before
+                    .iter()
+                    .filter(|(_, v)| matches!(v, Value::Function(_)));
+                fields.extend(functions.map(|(name, v)| (name.clone(), v.clone())));
                 if let Some(error) = error {
                     fields.insert(LOADED.into(), error.clone());
                     // The same call can run again under another condition.
@@ -2789,6 +2794,10 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     };
                     matches!(self.go_kind(&ty), Kind::Struct(_))
                 });
+                if changed.contains(name) && matches!(value, Value::Object(_)) {
+                    // It can call the functions in it.
+                    self.go_unused(value.clone());
+                }
                 if !copy && changed.contains(name) && !matches!(value, Value::List(_)) {
                     self.go_fill(value, None);
                 }
@@ -3295,6 +3304,10 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         for (name, arg) in args {
             let arg = self.settle(arg);
             let Value::Function(Closure::Lambda(lambda, _)) = &arg else {
+                if let Value::Object(_) = &arg {
+                    // `queue <- &job{run: func() { ... }}`
+                    self.go_unused(arg.clone());
+                }
                 rest.push((name, arg));
                 continue;
             };

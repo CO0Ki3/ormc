@@ -228,6 +228,10 @@ func Connected() { connect().Exec("connected") }
 func unused() { db.Exec("unused") }
 func Published() { common.Current.Load().Exec("published") }
 
+type job struct { run func() }
+var queue = make(chan *job, 9)
+func Queued() { queue <- &job{run: func() { db.Exec("queued") }} }
+
 type Orders struct{}
 
 func (Orders) Get(id uint, into *Order) error {
@@ -267,6 +271,7 @@ func Setup() { Debug = true }
         "connected",
         "unused",
         "published",
+        "queued",
         "filled",
     ] {
         assert!(all.contains(text), "{text} is not in {all:?}");
