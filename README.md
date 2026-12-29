@@ -58,7 +58,13 @@ Hibernate:
   on or off. It reports the other four as not understood.
 - A table of 1,205 queries has 15 kinds of associations in every clause, with JPQL,
   QueryDSL, criteria and names of methods. ormc predicts all of them.
-- In 522 public repositories it finds about 26,000 queries and understands 84% of
+- For `save`, `findById`, `delete` and the others without a query, 40 kinds of entities get
+  each of 28 calls, with the object in up to 13 states. Together with some flows these are
+  1,151 functions. ormc predicts 1,081 of them, and reports the other 70 as not understood.
+- In 522 public repositories it finds about 48,000 such calls, half of them in tests, and
+  understands 94% of them in full. Of the calls in the source that go to a repository of
+  entities, it finds about 95%.
+- In the same repositories it finds about 26,000 queries and understands 84% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it. Of a method such as `deleteByOwner` it only knows the select,
   and says that a delete for each row follows.
@@ -133,9 +139,37 @@ look above the root of the project. If no such file is found, it takes the setti
 there. Settings that are made in code, `hibernate.max_fetch_depth` and entities
 that are enhanced when the project is built are not noticed.
 
-Other statements that Hibernate sends on its own are not covered, and there is no hole for
-them: those of `save` and `findById`, and an association that is loaded later, when the
-code reads it.
+Calls such as `save`, `findById` and `delete` have no query, so ormc reports what they send
+where they are called:
+
+```
+src/main/java/shop/Carts.java:31 Carts.store
+  if cart is not new
+  select c1_0.id,... from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
+  then for each new one of cart.items
+  insert into cart_item (amount,cart_id) values (?,?)
+  then if something in cart changed
+  update cart set name=? where id=?
+  ...
+  if cart is new
+  insert into cart (name) values (?)
+  then for each new one of cart.items
+  insert into cart_item (amount,cart_id) values (?,?)
+```
+
+If the code says that the object is new, or that it comes from the same transaction, there is
+no such condition. What gets one object by its id is not sent if the session has that object
+already, which the report says once at the top.
+
+For Hibernate, ormc does not report, and gives no hole for:
+
+- changes of a loaded object that nobody saves, and an association that is loaded later, when
+  the code reads it,
+- in which order one flush writes what several calls have changed,
+- new objects in one that is deleted, which are stored for a moment,
+- what `@PrePersist` and listeners change, and that nothing is written in a transaction that
+  only reads,
+- calls of a repository whose entity is a type parameter, as in a base class for services.
 
 For SQLAlchemy it also reports what a session sends when it stores, changes or deletes
 an object, and what it loads for a relationship or reads again after a commit. A change

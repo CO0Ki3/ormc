@@ -300,6 +300,41 @@ reader also wrote about 110 entities to look for more, and found an element that
 owner along, numbers of aliases, and queries that were not reported at all because the file
 imports `jakarta.persistence.*`. All of that is fixed or gives a hole.
 
+## Calls without a query
+
+`save`, `findById` and `delete` are as common as queries, and nothing in the source says what
+they send. It follows from the mapping and from the object.
+
+- **They are reported where they are called.** There is no declaration, and what they send
+  depends on the code around them. A repository that declares `findById` again without a query
+  is no exception.
+- **The object is followed, not the call.** `new Cart()` is new, what a query gave has a row,
+  and in one transaction it is in the session. The code also says what the object holds: a cart
+  without items needs no insert for them. This is only believed if all code that had the
+  object was followed. In the first version a list that something unknown fills looked empty.
+- **One condition is enough.** Whether the object is new changes everything, so it is a
+  condition. Whether something changed, or how many items there are, stands in the words
+  before a statement, like the loads. Whether the session has the object only takes statements
+  away, and it would be a condition at every `findById`. So the report says that once.
+- **New is what Spring takes for new.** An id that the code gives means that there may be a
+  row, so `save` looks for it first. A version that is null says no, and `Persistable` answers
+  for itself.
+- **A merge is a load, and a delete can be one too.** `save` of a detached object joins
+  what it cascades to. `delete` of one finds it, merges each of its items and then deletes them
+  one by one.
+- **Annotations of a class above do not always count.** `@SQLRestriction`, `@SQLDelete` and
+  `@DynamicUpdate` on a `@MappedSuperclass` do nothing in 6.6. ormc had put such a restriction
+  into every query.
+- **A table again.** Every kind of entity, call and state is compared in both directions: what
+  Hibernate sends has to be printed, and what is printed has to be sent in one of the states, or
+  in all of them if there is no condition. 885 of 1,120 calls were right at once. Most of the
+  others had a few common reasons that no single example had shown.
+
+In the 522 repositories it takes 45% more time, since the services are followed as well, and
+the slowest repository took 11 seconds. 27,063 of 27,208 queries are the same as before. Fifteen
+calls were compared with their source, and all were right, but nine of them were only a
+`findById`.
+
 ## SQLAlchemy
 
 SQLAlchemy has its own query values, expression tree and SQL tree, and shares only the

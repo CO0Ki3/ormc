@@ -938,6 +938,17 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 Some(self.several(&entity, text))
             }
             ("flush", ..) => Some(Value::Unit),
+            // With a predicate of QueryDSL or an example.
+            ("findAll" | "findOne" | "count" | "exists" | "findBy", Some(value), _) => {
+                let what = self.text(&value);
+                let why = match is_short(&what) {
+                    true => format!("what {name}() asks for with {what}"),
+                    false => format!("what {name}() asks for with this argument"),
+                };
+                let query = super::querydsl::hole(&self.library.model, &why, span);
+                self.send(Box::new(Own { query, note: None }), span);
+                Some(symbol(text))
+            }
             _ => None,
         }
     }

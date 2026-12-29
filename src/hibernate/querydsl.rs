@@ -410,7 +410,9 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn may_send(me: &Interpreter<'p, Self>, callee: Callee<'p>, owner: Option<Type<'p>>) -> bool {
-        me.makes_queries(callee.file) || super::calls::may_call(callee.function, owner)
+        let lineage = owner.map_or(vec![], |ty| me.names.lineage(ty));
+        let mut files = lineage.iter().map(|ty| ty.file).chain([callee.file]);
+        files.any(|file| me.makes_queries(file)) || super::calls::may_call(callee.function, owner)
     }
 
     fn reset(&mut self) {
