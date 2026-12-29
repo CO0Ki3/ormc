@@ -20,9 +20,10 @@ from sqlalchemy.dialects import registry
 from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
 from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy import orm
 from sqlalchemy.orm import Session
 
-from shop import changes, queries, repositories, selects, web
+from shop import changes, models, queries, repositories, selects, web
 
 SENT = []
 ANSWER_WITH_ROWS = True
@@ -147,7 +148,7 @@ class Recorder:
             return cursor.execute(statement)
         SENT.append(plain(statement))
         compiled = context and context.compiled
-        columns = [(c[0], c[3]) for c in compiled._result_columns] if compiled else []
+        columns = [(c[0] or "", c[3]) for c in compiled._result_columns] if compiled else []
         if not columns and statement.lower().startswith("select id "):
             columns = [("id", sa.Integer())]
         if columns:
@@ -228,6 +229,12 @@ def call(name, function, engine, owner=None):
         print(statement)
 
 
+def snippet(line):
+    names = {**vars(sa), **vars(orm), **vars(models), "sa": sa, "datetime": datetime, "date": date}
+    exec(f"def function(session: orm.Session):\n    {line}", names | {"orm": orm}, found := {})
+    return found["function"]
+
+
 def has_any(function):
     kinds = [p.kind for p in inspect.signature(function).parameters.values()]
     return inspect.Parameter.VAR_POSITIONAL in kinds or inspect.Parameter.VAR_KEYWORD in kinds
@@ -254,6 +261,10 @@ def main(database):
     warnings.simplefilter("ignore")
     engine = sa.create_engine(f"{database}+recorder://")
     engine.connect().close()
+    # Many small queries, a line of code for each.
+    for number, line in enumerate(open("snippets.txt"), 1):
+        if not line.startswith("#"):
+            call(f"snippet_{number}", snippet(line), engine)
     # The same driver answers both kinds of sessions.
     engine.dialect.is_async = True
     web.app.app_context().push()
