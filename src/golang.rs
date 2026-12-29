@@ -66,6 +66,9 @@ pub enum Piece {
 /// What a map has under each key, and when.
 type Entries<'p, P> = Vec<(Guard, Value<'p, P>, Value<'p, P>)>;
 
+/// How many expressions a function has, and the names of what it can change.
+type Size = (usize, Rc<HashSet<String>>);
+
 pub enum Part<'p, P> {
     /// By its import path, with the folder that has its source.
     Package(String, Option<&'p str>),
@@ -134,10 +137,6 @@ pub struct Map<'p, P> {
 pub const MADE: &str = "(made)";
 /// The error that tells whether a row was read into the structure.
 pub const LOADED: &str = "(loaded)";
-/// Names of functions that put what a query finds into what they get.
-const FILLS: [&str; 8] = [
-    "First", "Take", "Last", "Find", "Create", "Save", "Get", "Select",
-];
 /// Words in the names of functions that write into what they get.
 const READS: [&str; 9] = [
     "Bind",
@@ -171,7 +170,7 @@ pub struct Go<'p> {
     /// The functions that send something for their callers.
     reaching: OnceCell<HashSet<String>>,
     /// How large functions are, and whether they change what they get, by their address.
-    sizes: RefCell<HashMap<*const Function, (usize, bool)>>,
+    sizes: RefCell<HashMap<*const Function, Size>>,
     program: &'p Program,
     /// Where an import path leads, if its source is there.
     imports: HashMap<&'p str, Vec<(usize, &'p str)>>,
@@ -419,16 +418,16 @@ impl<'p> Go<'p> {
         found
     }
 
-    /// How many expressions a function has, and whether it writes to its parameters.
-    fn size(&self, function: &Function) -> (usize, bool) {
+    /// How many expressions a function has, and the names of what it can change.
+    fn size(&self, function: &Function) -> Size {
         if let Some(known) = self.sizes.borrow().get(&(function as *const Function)) {
-            return *known;
+            return known.clone();
         }
         let body = function.body.as_deref().unwrap_or_default();
         let mut count = 0;
         walk(body, &mut |_| count += 1);
-        let known = (count, writes(body));
-        self.sizes.borrow_mut().insert(function, known);
+        let known = (count, Rc::new(changed_in(body)));
+        self.sizes.borrow_mut().insert(function, known.clone());
         known
     }
 
@@ -746,17 +745,88 @@ pub fn calls(file: &File) -> HashSet<&str> {
     out
 }
 
-/// Whether code changes something that is no variable of its own.
-fn writes(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Assign { target, .. } => !matches!(target.kind, ExprKind::Name(_)),
-        StmtKind::If {
-            then, otherwise, ..
-        } => writes(then) || writes(otherwise),
-        StmtKind::Each { body, .. } | StmtKind::While { body, .. } => writes(body),
-        StmtKind::Try { body, finally, .. } => writes(body) || writes(finally),
-        _ => false,
-    })
+/// The names of what a function can change for others: it writes to a part of it, or gives
+/// it to something else that could. Reading a field or an element is no change.
+fn changed_in(body: &[Stmt]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    walk_stmts(body, &mut |stmt| match &stmt.kind {
+        StmtKind::Assign { target, value } => {
+            if !matches!(target.kind, ExprKind::Name(_)) {
+                out.extend(root(target).map(String::from));
+            }
+            out.extend(bare(value).map(String::from));
+        }
+        StmtKind::Let {
+            init: Some(value), ..
+        } => out.extend(bare(value).map(String::from)),
+        // `for _, item := range items { item.Seen = true }`
+        StmtKind::Each { values, body, .. } => {
+            let mut writes = false;
+            walk_stmts(body, &mut |inner| {
+                writes |= matches!(&inner.kind, StmtKind::Assign { target, .. }
+                    if !matches!(target.kind, ExprKind::Name(_)));
+            });
+            let of = match &values.kind {
+                ExprKind::Call {
+                    object: Some(of), ..
+                } => of,
+                _ => values,
+            };
+            out.extend(root(of).filter(|_| writes).map(String::from));
+        }
+        _ => {}
+    });
+    walk(body, &mut |e| match &e.kind {
+        ExprKind::Call {
+            object, name, args, ..
+        } => {
+            let package = object.as_deref().and_then(bare).unwrap_or_default();
+            let reads = matches!(
+                package,
+                "fmt" | "log" | "slog" | "logger" | "errors" | "strings"
+            ) || object.is_none()
+                && matches!(&**name, "len" | "cap" | "*" | "string" | "print");
+            if !reads {
+                out.extend(object.as_deref().and_then(bare).map(String::from));
+                out.extend(args.iter().filter_map(|a| bare(&a.value)).map(String::from));
+            }
+        }
+        ExprKind::New { args, .. } => {
+            out.extend(args.iter().filter_map(|a| bare(&a.value)).map(String::from));
+        }
+        ExprKind::Array(items) => out.extend(items.iter().filter_map(bare).map(String::from)),
+        _ => {}
+    });
+    out
+}
+
+/// `x` or `&x`
+fn bare(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Name(name) => Some(name),
+        ExprKind::Call {
+            object: None,
+            name,
+            args,
+            ..
+        } if name == "&" => root(&args.first()?.value),
+        _ => None,
+    }
+}
+
+/// The variable that `x.a[1].b` or `*x` is a part of.
+fn root(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Name(name) => Some(name),
+        ExprKind::Member { object, .. } | ExprKind::Index { object, .. } => root(object),
+        ExprKind::Call {
+            object: None,
+            name,
+            args,
+            ..
+        } if name == "*" || name == "&" => root(&args.first()?.value),
+        _ => None,
+    }
 }
 
 /// The names of all functions that code calls or names.
@@ -785,17 +855,16 @@ fn mentions(file: &File) -> HashSet<String> {
     out
 }
 
-/// Whether a function passes one of its parameters on to a call that can fill it.
-fn gives_away(function: &Function, param: &str) -> bool {
-    let mut found = false;
-    walk(function.body.as_deref().unwrap_or_default(), &mut |e| {
-        if let ExprKind::Call { name, args, .. } = &e.kind {
-            let fills = FILLS.contains(&&**name) || READS.iter().any(|word| name.contains(word));
-            let is_param = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if n == param);
-            found |= fills && args.iter().any(|a| is_param(&a.value));
-        }
-    });
-    found
+/// The name that a method gives to its receiver.
+fn receiver_name(body: &[Stmt]) -> Option<&str> {
+    match &body.first()?.kind {
+        StmtKind::Let {
+            name,
+            init: Some(init),
+            ..
+        } if matches!(init.kind, ExprKind::This(_)) => Some(name),
+        _ => None,
+    }
 }
 
 /// Whether a function works for a type that only its caller knows.
@@ -2523,18 +2592,24 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             for (_, value) in functions.cloned().collect::<Vec<_>>() {
                 self.go_unused(value);
             }
-            if self.library.go().size(function).1 {
-                for value in this.iter().chain(args.iter().map(|(_, v)| v)) {
-                    self.go_fill(&value.clone(), None);
-                }
-            } else {
-                // `func (r *Repo) Load(id int, into *User) error { return r.db.First(into, id).Error }`
-                for (param, (_, value)) in function.params.iter().zip(&args) {
-                    let is_new = matches!(value, Value::Object(o)
-                        if o.fields.borrow().contains_key(MADE));
-                    if is_new && gives_away(function, &param.name) {
-                        self.go_fill(&value.clone(), None);
-                    }
+            let changed = self.library.go().size(function).1;
+            let receiver = function.receiver.as_ref().zip(this.as_ref());
+            let params = function.params.iter().zip(&args);
+            let params = params.map(|(p, (_, v))| (&*p.name, p.ty.as_ref(), v));
+            let own = function.body.as_deref().and_then(receiver_name);
+            let own = own.zip(receiver).map(|(name, (ty, v))| (name, Some(ty), v));
+            let given: Vec<_> = own.into_iter().chain(params).collect();
+            for (name, ty, value) in given {
+                // The function has a copy of a structure.
+                let copy = ty.is_some_and(|ty| {
+                    let ty = GoType {
+                        ty: ty.clone(),
+                        file: callee.file,
+                    };
+                    matches!(self.go_kind(&ty), Kind::Struct(_))
+                });
+                if !copy && changed.contains(name) && !matches!(value, Value::List(_)) {
+                    self.go_fill(value, None);
                 }
             }
             let text = text(self);
