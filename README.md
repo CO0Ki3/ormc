@@ -58,12 +58,14 @@ Hibernate:
   on or off. It reports the other four as not understood.
 - A table of 1,205 queries has 15 kinds of associations in every clause, with JPQL,
   QueryDSL, criteria and names of methods. ormc predicts all of them.
-- For `save`, `findById`, `delete` and the others without a query, 40 kinds of entities get
-  each of 28 calls, with the object in up to 13 states. Together with some flows these are
-  1,151 functions. ormc predicts 1,081 of them, and reports the other 70 as not understood.
-- In 522 public repositories it finds about 48,000 such calls, half of them in tests, and
-  understands 94% of them in full. Of the calls in the source that go to a repository of
-  entities, it finds about 95%.
+- For `save`, `findById`, `delete` and the others without a query, 45 kinds of entities get
+  each of 31 calls, with the object in up to 13 states. Together with some flows these are
+  1,426 functions. ormc predicts 1,319 of them, and reports the other 107 as not understood.
+  A service with 44 more functions was written by an independent reader.
+- In 522 public repositories it finds about CALLS such calls outside of tests, and understands
+  CSHARE% of them in full. Of the calls in the source that go to a repository of entities, it
+  finds about 95%.
+- Of 30 such calls drawn at random, that reader found 24 right, before the mistakes were fixed.
 - In the same repositories it finds about 26,000 queries and understands 84% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it. Of a method such as `deleteByOwner` it only knows the select,
@@ -139,32 +141,46 @@ look above the root of the project. If no such file is found, it takes the setti
 there. Settings that are made in code, `hibernate.max_fetch_depth` and entities
 that are enhanced when the project is built are not noticed.
 
-Calls such as `save`, `findById` and `delete` have no query, so ormc reports what they send
-where they are called:
+Calls such as `save`, `findById` and `delete` have no query. ormc shows what they send after the
+queries, and equal ones only once, with the places of the calls below:
 
 ```
-src/main/java/shop/Carts.java:31 Carts.store
+Carts.findById
+  select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
+  called in src/main/java/shop/CartService.java:30, 45
+
+Carts.save
   if cart is not new
   select c1_0.id,... from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
   then for each new one of cart.items
   insert into cart_item (amount,cart_id) values (?,?)
   then if something in cart changed
-  update cart set name=? where id=?
+  update cart set owner=? where id=?
   ...
   if cart is new
-  insert into cart (name) values (?)
+  insert into cart (owner) values (?)
   then for each new one of cart.items
   insert into cart_item (amount,cart_id) values (?,?)
+  called in src/main/java/shop/CartService.java:37
 ```
 
 If the code says that the object is new, or that it comes from the same transaction, there is
-no such condition. What gets one object by its id is not sent if the session has that object
-already, which the report says once at the top.
+no such condition. [examples/calls](examples/calls) has one of each. A call that depends on a
+condition in the code stands on its own. Calls in tests are left out, unless the tests are all
+that ormc was asked for. What gets one object by its id is not sent if the session has that
+object already, which the report says once at the top.
+
+If a function changes an object of the session and nobody saves it, the end of the transaction
+writes that. ormc does not print these statements yet, but says so in a note:
+
+```
+src/main/java/shop/CartService.java:49 CartService.rename
+  note: it changes owner of cart, which the session has, and that is written at the end of the transaction
+```
 
 For Hibernate, ormc does not report, and gives no hole for:
 
-- changes of a loaded object that nobody saves, and an association that is loaded later, when
-  the code reads it,
+- an association that is loaded later, when the code reads it,
 - in which order one flush writes what several calls have changed,
 - new objects in one that is deleted, which are stored for a moment,
 - what `@PrePersist` and listeners change, and that nothing is written in a transaction that

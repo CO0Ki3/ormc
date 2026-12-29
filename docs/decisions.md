@@ -305,9 +305,10 @@ imports `jakarta.persistence.*`. All of that is fixed or gives a hole.
 `save`, `findById` and `delete` are as common as queries, and nothing in the source says what
 they send. It follows from the mapping and from the object.
 
-- **They are reported where they are called.** There is no declaration, and what they send
-  depends on the code around them. A repository that declares `findById` again without a query
-  is no exception.
+- **Equal ones are shown once.** There is no declaration, and what a call sends depends on the
+  code around it. But most calls of a method send the same, and hundreds of `findById` would
+  hide the queries. So they stand together behind the queries, with their places. In one project
+  this is half of the lines.
 - **The object is followed, not the call.** `new Cart()` is new, what a query gave has a row,
   and in one transaction it is in the session. The code also says what the object holds: a cart
   without items needs no insert for them. This is only believed if all code that had the
@@ -325,15 +326,22 @@ they send. It follows from the mapping and from the object.
 - **Annotations of a class above do not always count.** `@SQLRestriction`, `@SQLDelete` and
   `@DynamicUpdate` on a `@MappedSuperclass` do nothing in 6.6. ormc had put such a restriction
   into every query.
+- **A look at the text comes first.** Most functions have no such call, so they are not
+  followed for it, and what was followed before is followed as before. If a function gets too
+  large with the calls, it is followed again without them, so no query is lost.
+- **A delete by name is no bulk delete.** `deleteByOwner(owner)` loads the rows and deletes them
+  one by one. ormc had only printed the select, since the recording took everything back.
+- **What nobody saves gets a note.** The end of the transaction writes it, and that is not
+  followed yet. A report that says nothing there would look complete.
 - **A table again.** Every kind of entity, call and state is compared in both directions: what
   Hibernate sends has to be printed, and what is printed has to be sent in one of the states, or
   in all of them if there is no condition. 885 of 1,120 calls were right at once. Most of the
   others had a few common reasons that no single example had shown.
 
-In the 522 repositories it takes 45% more time, since the services are followed as well, and
-the slowest repository took 11 seconds. 27,063 of 27,208 queries are the same as before. Fifteen
-calls were compared with their source, and all were right, but nine of them were only a
-`findById`.
+In the 522 repositories it takes TIME% more time than without the calls. No place in main code has
+lost its query. An independent reader compared 30 random calls and found 24 right. The six others
+were an id of two columns, a missing insert, a subclass, an alias, a condition in a helper and a
+primitive id. The reader also wrote a service with 44 functions, and it is in the recording now.
 
 ## SQLAlchemy
 

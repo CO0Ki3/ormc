@@ -100,6 +100,11 @@ pub trait Library<'p>: Sized {
         !me.is_relevant(file)
     }
 
+    /// Steps to work out the conditions of the function that is followed next.
+    fn budget(_me: &Interpreter<'p, Self>) -> usize {
+        Self::TANGLE
+    }
+
     /// A function is about to be followed on its own.
     fn begin(_me: &mut Interpreter<'p, Self>, _callee: Callee<'p>, _owner: Option<Type<'p>>) {}
 
@@ -311,7 +316,9 @@ pub trait Library<'p>: Sized {
 
     /// Whether nothing goes on after a call of a function that throws, unless somebody catches
     /// it.
-    const FAILS: bool = false;
+    fn fails(_me: &Interpreter<'p, Self>) -> bool {
+        false
+    }
 
     /// Whether what a constructor sends is reported.
     const CONSTRUCTORS: bool = false;
@@ -1012,7 +1019,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             None => this,
         };
         let (sent, conditions) = (self.sent.len(), mark());
-        allow(L::TANGLE);
+        allow(L::budget(self));
         let value = self.run(callee, owner, this, vars);
         L::finish(self, Some(callee), value);
         self.end(sent, conditions, function.span)
@@ -1215,9 +1222,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.muted += own as usize;
         let thrown = self.thrown.clone();
         let value = self.run(callee, None, this, vars);
-        if L::FAILS && self.catching == 0 && self.thrown != thrown {
-            let goes_on = self.thrown.clone().negate();
-            self.given = self.given.clone().and(goes_on);
+        if self.catching == 0 && L::fails(self) && self.thrown != thrown {
+            let given = self.given.clone().and(self.thrown.clone().negate());
+            // If nothing goes on, something was not understood on the way.
+            if given.clone().and(self.path.clone()).possible() {
+                self.given = given;
+            }
         }
         self.muted -= own as usize;
         let mut gave_up = (aside || beside) && self.steps > self.limit;
@@ -3253,7 +3263,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     let element = element.unwrap_or_else(|| symbol(format!("a value of {text}")));
                     let result = self.apply(arg, vec![element.clone(), element]);
                     let result = self.settle(result);
-                    if matches!(result, Value::Object(_)) {
+                    let is_object = |v: &Value<'p, L::Part>| matches!(v, Value::Object(_));
+                    let is_made = match &result {
+                        Value::Choice(items) => items.iter().all(|(_, v)| is_object(v)),
+                        one => is_object(one),
+                    };
+                    if is_made {
                         made = Some(result.clone());
                     }
                     if self.is_part(&result) {

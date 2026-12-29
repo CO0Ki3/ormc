@@ -511,7 +511,6 @@ impl<'p> Library<'p> for QueryDsl<'p> {
 
     const CAREFUL: bool = true;
     const CONSTRUCTORS: bool = true;
-    const FAILS: bool = true;
     const TANGLE: usize = 60_000;
 
     fn varies(me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
@@ -535,6 +534,18 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         // What only has calls is of interest for what it gives back, if it is reported on
         // its own.
         !me.is_relevant(file) || (own || me.library.is_quiet) && !me.library.has_queries(file)
+    }
+
+    fn budget(me: &Interpreter<'p, Self>) -> usize {
+        // It is followed again without the calls if this is not enough.
+        match me.library.is_quiet {
+            true => Self::TANGLE,
+            false => Self::TANGLE / 3,
+        }
+    }
+
+    fn fails(me: &Interpreter<'p, Self>) -> bool {
+        !me.library.is_quiet
     }
 
     fn begin(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, _owner: Option<Type<'p>>) {
@@ -1742,7 +1753,18 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         {
             return Value::Bool(test);
         }
-        self.opaque(&format!("{ty}.{name}"), None, args, span)
+        let value = self.opaque(&format!("{ty}.{name}"), None, args, span);
+        // `UUID.randomUUID()` and `LocalDate.now()` always give something.
+        let gives = ["randomUUID", "now", "valueOf", "of"].contains(&name);
+        match value {
+            Value::Symbol(symbol) if gives && !self.library.is_quiet => {
+                Value::Symbol(eval::Symbol {
+                    nullable: false,
+                    ..symbol
+                })
+            }
+            value => value,
+        }
     }
 
     // ---- other values

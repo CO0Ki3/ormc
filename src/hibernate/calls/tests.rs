@@ -517,7 +517,12 @@ fn an_id_from_elsewhere_can_be_none() {
         @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) long id;
             Cart(long id) { this.id = id; } }
         interface Carts extends JpaRepository<Cart, Long> {}";
-    for (id, new, old) in [("0", true, false), ("7", false, true), ("id", true, true)] {
+    for (id, new, old) in [
+        ("0", true, false),
+        ("7", false, true),
+        ("id", true, true),
+        ("1000 + clock.millis()", false, true),
+    ] {
         let code = format!(
             "package shop; class Shop {{ Carts carts;
                  void a(long id) {{ carts.save(new Cart({id})); }} }}"
@@ -667,6 +672,7 @@ fn what_is_made_for_each_element_is_new() {
     for code in [
         "carts.saveAll(names.stream().map(n -> new Cart()).toList());",
         "carts.saveAll(names.stream().map(Cart::new).collect(Collectors.toList()));",
+        "carts.saveAll(names.stream().map(n -> n == null ? new Cart() : new Cart()).toList());",
         "List<Cart> all = new ArrayList<>(); for (String n : names) all.add(new Cart()); carts.saveAll(all);",
         "for (String n : names) { Cart cart = new Cart(); carts.save(cart); }",
     ] {
@@ -730,4 +736,29 @@ fn a_loaded_list_can_undo_a_delete() {
     let text = report(&[("Cart.java", model), ("Shop.java", shop)]);
     let note = "note: nothing is deleted if cart.items is loaded and still has it";
     assert_eq!(text.matches(note).count(), 1, "{text}");
+}
+
+#[test]
+fn a_cleared_session_has_nothing() {
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; String name; }
+        interface Carts extends JpaRepository<Cart, Long> {
+            @Modifying(clearAutomatically = true) @Query(\"delete from Cart c\") void drop();
+            @Modifying @Query(\"delete from Cart c\") void empty(); }";
+    for (between, loads) in [
+        ("carts.drop();", 2),
+        ("em.clear();", 2),
+        ("carts.empty();", 1),
+        ("", 1),
+    ] {
+        let shop = format!(
+            "package shop; import jakarta.persistence.EntityManager;
+             @Transactional class Shop {{ Carts carts; EntityManager em;
+                 void a(Long id) {{ Cart cart = carts.findById(id).orElseThrow(); {between}
+                     carts.save(cart); }} }}"
+        );
+        let text = report(&[("Cart.java", model), ("Shop.java", &shop)]);
+        let by_id = "from cart c1_0 where c1_0.id=?";
+        assert_eq!(text.matches(by_id).count(), loads, "{between} {text}");
+    }
 }

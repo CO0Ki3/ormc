@@ -989,8 +989,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     "0" => Guard::ALWAYS,
                     _ => Guard::NEVER,
                 },
-                // Nobody knows whether a number from elsewhere is 0.
-                Some(Value::Symbol(s)) if !s.nullable || is_number(&id.ty) => {
+                // Nobody knows whether a number from elsewhere is 0. One that is computed is not.
+                Some(Value::Symbol(s))
+                    if is_short(&s.text)
+                        && (is_number(&id.ty)
+                            || !s.nullable && matches!(&*id.ty, "Long" | "Int" | "Short")) =>
+                {
                     Guard::atom(&s.text, Test::Is("0".into()))
                 }
                 Some(value) => self.is_null(&value),
@@ -1042,6 +1046,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             }
             _ => None,
         };
+        // One of several objects, which are treated like the elements of a list.
+        let made = made.map(|made| match made {
+            Value::Choice(items) => {
+                let items = items.into_iter().map(|(_, v)| (Guard::ALWAYS, v)).collect();
+                self.guarded_list(items)
+            }
+            made => made,
+        });
         let value = made.as_ref().or(value);
         let own = match value {
             Some(Value::Object(o)) => self.entity_of_object(o),
