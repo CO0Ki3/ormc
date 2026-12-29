@@ -969,7 +969,7 @@ impl<'m> Lowering<'m> {
         let start = match &from {
             // The last name of `contact.via`.
             Some((_, path)) => path.rsplit('.').next().unwrap_or(path).into(),
-            None => known.map_or(entity.clone(), |e| e.name.clone()),
+            None => known.map_or(entity.clone(), |e| e.class.clone()),
         };
         let base = self.alias(&start);
         let alias = format!("{base}_{}", link.is_some() as usize);
@@ -1428,6 +1428,16 @@ impl<'m> Lowering<'m> {
         }
     }
 
+    /// Whether something is an entity with an id of several columns.
+    fn has_many_ids(&self, e: &Expr) -> bool {
+        let is_whole = self.is_entity(e);
+        let entity = self.entity_of(e).filter(|_| is_whole);
+        entity.is_some_and(|e| {
+            e.ids().count() > 1
+                || matches!(e.id().map(|p| &p.kind), Some(PropertyKind::Embedded(_)))
+        })
+    }
+
     fn entity_of(&self, e: &Expr) -> Option<&'m Entity> {
         match e {
             Expr::Var(var) => self.entity(&var.entity),
@@ -1558,6 +1568,10 @@ impl<'m> Lowering<'m> {
         let (alias, base) = (source.alias.clone(), source.base.clone());
         let first = source.link.is_some() as usize;
         if let Some(kind) = &family.kind {
+            return out.push(Sql::column(alias, kind));
+        }
+        if let Some(kind) = &family.joined_kind {
+            self.levels[level][index].below = true;
             return out.push(Sql::column(alias, kind));
         }
         let Some(PropertyKind::Column(id)) = entity.id().map(|p| &p.kind) else {
@@ -1842,7 +1856,7 @@ impl<'m> Lowering<'m> {
             name: format!("(any {})", self.levels.len()),
         };
         let inner = e.replace(&is_any, &Expr::Var(var.clone()));
-        let first = format!("{}_0", self.alias(&entity.name));
+        let first = format!("{}_0", self.alias(&entity.class));
         let base = self.alias(name);
         let second = format!("{base}_0");
         self.levels.push(vec![Source {
@@ -2136,6 +2150,10 @@ impl<'m> Lowering<'m> {
         }
         let name = match op {
             Op::CountAll => return Sql::word("count(*)"),
+            // No single column stands for the entity then.
+            Op::Count if items.first().is_some_and(|e| self.has_many_ids(e)) => {
+                return Sql::word("count(*)");
+            }
             // QueryDSL changes a constant before it gets here.
             Op::Lower | Op::Upper if items.iter().all(is_fixed) => {
                 return Sql::Param(describe(e));

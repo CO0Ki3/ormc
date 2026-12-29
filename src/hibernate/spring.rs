@@ -12,7 +12,7 @@ use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
 use crate::names::{Names, Type, last};
 use crate::program::*;
-use crate::report::{Dialect, Load, Statement};
+use crate::report::{Dialect, Statement};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -118,57 +118,6 @@ fn entity_of<'p>(names: &Names<'p>, ty: Type<'p>, depth: usize) -> Option<(Strin
 
 pub fn repository_entity<'p>(names: &Names<'p>, ty: Type<'p>) -> Option<(String, &'p File)> {
     entity_of(names, ty, 0)
-}
-
-/// `deleteByOwner(owner)` loads the rows and deletes them one by one, with all that belongs
-/// to them.
-struct ThenDeleted {
-    rows: Box<dyn Statements>,
-    span: Span,
-}
-
-impl Statements for ThenDeleted {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.rows.atoms(out);
-    }
-
-    fn lock(&mut self, mode: &str) {
-        self.rows.lock(mode);
-    }
-
-    fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {
-        self.rows.exists(yes, dialect)
-    }
-
-    fn ir(&self) -> String {
-        self.rows.ir()
-    }
-
-    fn tree(&self, yes: &BTreeSet<Atom>) -> String {
-        self.rows.tree(yes)
-    }
-
-    fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
-        self.rows.write(yes, dialect)
-    }
-
-    fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
-        self.rows.notes(yes, dialect)
-    }
-
-    fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
-        let why = "the deletes of the row and of what belongs to it";
-        let mut loads = self.rows.loads(yes, dialect);
-        loads.push(Load {
-            when: "for each row".into(),
-            statement: Statement {
-                sql: format!("/* unknown: {why} */"),
-                params: vec![],
-                holes: vec![(why.into(), self.span)],
-            },
-        });
-        loads
-    }
 }
 
 /// Whether a declared method is reported where it is declared. The others are those that
@@ -549,7 +498,7 @@ impl<'p> Repository<'_, 'p> {
         if matches!(name.action, Action::Delete) {
             for one in sent.drain(start..).collect::<Vec<_>>() {
                 let rows = one.query;
-                let query = Box::new(ThenDeleted { rows, span });
+                let query = super::calls::then_removed(self.model, self.entity, rows, span);
                 sent.push(Sent { query, ..one });
             }
         }

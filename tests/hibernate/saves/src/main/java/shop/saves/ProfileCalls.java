@@ -6,9 +6,19 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-interface ProfileRepository extends JpaRepository<Profile, Long> {}
+interface ProfileRepository extends JpaRepository<Profile, Long> {
+    List<Profile> deleteByText(String text);
+
+    long removeByText(String text);
+
+    @Modifying @Query("delete from Profile x where x.text = :text")
+    int dropByText(@Param("text") String text);
+}
 
 /** Every call that a repository has without saying so, and those of an entity manager. */
 @Transactional
@@ -79,6 +89,12 @@ class ProfileCalls {
         Profile profile = repository.findById(id).orElseThrow();
         repository.delete(profile);
     }
+
+    void deleteByName(String name) { repository.deleteByText(name); }
+
+    void removeByName(String name) { repository.removeByText(name); }
+
+    void dropByName(String name) { repository.dropByText(name); }
 
     void findTwice(Long id) {
         repository.findById(id);

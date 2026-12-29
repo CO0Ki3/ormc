@@ -484,7 +484,9 @@ impl<'m> Writer<'m> {
             } else {
                 self.written(entity, above, &ids, |p| p.write.in_insert, &mut values);
             }
-            if let (Some(column), Some(kind)) = (&entity.family.kind, &entity.family.own) {
+            let kind = entity.family.kind.as_ref();
+            let kind = kind.or(entity.family.joined_kind.as_ref().filter(|_| n == 0));
+            if let (Some(column), Some(kind)) = (kind, &entity.family.own) {
                 values.push((Sql::word(column), Sql::Text(kind.clone())));
             }
             if n > 0 || !is_given {
@@ -508,14 +510,11 @@ impl<'m> Writer<'m> {
     /// The columns of the id with their values.
     fn ids(&self, entity: &Entity) -> Pairs {
         let mut out = vec![];
-        if entity.properties.iter().filter(|p| p.id).count() > 1 {
-            return vec![(
-                self.hole(format!("the ids of {}", entity.name)),
-                Sql::word("?"),
-            )];
-        }
         match entity.id() {
-            Some(id) => self.columns_of(id, &|_| true, &mut out),
+            Some(_) => {
+                let ids = entity.ids();
+                ids.for_each(|id| self.columns_of(id, &|_| true, &mut out));
+            }
             None => out.push((
                 self.hole(format!("the id of {}", entity.name)),
                 Sql::word("?"),

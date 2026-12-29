@@ -3,6 +3,7 @@ package shop.saves;
 import jakarta.persistence.*;
 import java.io.Serializable;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.DynamicInsert;
@@ -205,6 +206,86 @@ abstract class Kept {
 }
 
 @Entity @Immutable class Rule {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+    String name;
+}
+
+/** An id of two columns, without a class of its own in the entity. */
+class PriceId implements Serializable {
+    Long shop;
+    String code;
+
+    PriceId() {}
+
+    PriceId(Long shop, String code) {
+        this.shop = shop;
+        this.code = code;
+    }
+
+    @Override public boolean equals(Object o) {
+        return o instanceof PriceId p && p.shop.equals(shop) && p.code.equals(code);
+    }
+
+    @Override public int hashCode() {
+        return code.hashCode();
+    }
+}
+
+@Entity @IdClass(PriceId.class) class Price {
+    @Id Long shop;
+    @Id String code;
+    String name;
+}
+
+@Entity class Plan {
+    @Id String id;
+}
+
+@Entity class Guest {
+    @Id String id;
+}
+
+@Embeddable class SeatId implements Serializable {
+    String planId;
+    String guestId;
+
+    @Override public boolean equals(Object o) {
+        return o instanceof SeatId s && Objects.equals(s.planId, planId)
+            && Objects.equals(s.guestId, guestId);
+    }
+
+    @Override public int hashCode() {
+        return Objects.hash(planId, guestId);
+    }
+}
+
+/** An id whose parts come from two others. */
+@Entity class Seat {
+    @EmbeddedId SeatId id;
+    @MapsId("planId") @ManyToOne(fetch = FetchType.LAZY) Plan plan;
+    @MapsId("guestId") @ManyToOne(fetch = FetchType.LAZY) Guest guest;
+    String name;
+}
+
+/** Tables of their own, and a column that says which it is all the same. */
+@Entity
+@Inheritance(strategy = InheritanceType.JOINED)
+@DiscriminatorColumn(name = "kind")
+abstract class Bill {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+    String name;
+}
+
+@Entity @DiscriminatorValue("ONCE") class OnceBill extends Bill {
+    int paid;
+}
+
+@Entity class MonthlyBill extends Bill {
+    int due;
+}
+
+/** Its name in queries is not that of the class. */
+@Entity(name = "shop_info") class ShopInfo {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
     String name;
 }

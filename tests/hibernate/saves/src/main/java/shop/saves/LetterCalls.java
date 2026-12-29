@@ -6,9 +6,19 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-interface LetterRepository extends JpaRepository<Letter, Long> {}
+interface LetterRepository extends JpaRepository<Letter, Long> {
+    List<Letter> deleteByName(String name);
+
+    long removeByName(String name);
+
+    @Modifying @Query("delete from Letter x where x.name = :name")
+    int dropByName(@Param("name") String name);
+}
 
 /** Every call that a repository has without saying so, and those of an entity manager. */
 @Transactional
@@ -79,6 +89,12 @@ class LetterCalls {
         Letter letter = repository.findById(id).orElseThrow();
         repository.delete(letter);
     }
+
+    void deleteByName(String name) { repository.deleteByName(name); }
+
+    void removeByName(String name) { repository.removeByName(name); }
+
+    void dropByName(String name) { repository.dropByName(name); }
 
     void findTwice(Long id) {
         repository.findById(id);

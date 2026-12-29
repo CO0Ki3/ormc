@@ -66,6 +66,28 @@ struct Call {
 type Steps = (Vec<Load>, Vec<String>);
 
 impl Call {
+    /// Deletes each of the rows that a query gave.
+    fn for_rows(model: &Rc<Model>, entity: &str, name: String, span: Span) -> Call {
+        let class = model
+            .entities
+            .get(entity)
+            .map_or(entity, |e| last(&e.class));
+        Call {
+            name,
+            model: model.clone(),
+            verb: Verb::DeleteFound,
+            entity: entity.into(),
+            known: Known::default(),
+            is_new: Guard::NEVER,
+            is_loaded: Guard::NEVER,
+            is_reference: Guard::NEVER,
+            path: several(&lower_first(class)),
+            each: true,
+            span,
+            known_steps: RefCell::default(),
+        }
+    }
+
     /// What happens for these answers, or nothing.
     fn what(&self, yes: &BTreeSet<Atom>) -> Option<What> {
         let (new, loaded) = (self.is_new.holds(yes), self.is_loaded.holds(yes));
@@ -232,26 +254,66 @@ impl Statements for Nothing {
     }
 }
 
-/// `findAll()` and what deletes everything that it gives.
-struct AllThenRemove {
-    name: String,
-    all: Hibernate,
+/// Rows that are loaded, and what deletes each of them.
+struct ThenRemoved {
+    /// `Carts.deleteAll`, or nothing if the repository declares it.
+    name: Option<String>,
+    rows: Box<dyn Statements>,
     call: Call,
 }
 
-impl Statements for AllThenRemove {
-    fn atoms(&self, _out: &mut BTreeSet<Atom>) {}
+/// `deleteByOwner(owner)` loads the rows and deletes them one by one.
+pub fn then_removed(
+    model: &Rc<Model>,
+    entity: &str,
+    rows: Box<dyn Statements>,
+    span: Span,
+) -> Box<dyn Statements> {
+    let call = Call::for_rows(model, entity, String::new(), span);
+    Box::new(ThenRemoved {
+        name: None,
+        rows,
+        call,
+    })
+}
+
+impl Statements for ThenRemoved {
+    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+        self.rows.atoms(out);
+    }
+
+    fn lock(&mut self, mode: &str) {
+        self.rows.lock(mode);
+    }
+
+    fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {
+        self.rows.exists(yes, dialect)
+    }
+
+    fn ir(&self) -> String {
+        self.rows.ir()
+    }
+
+    fn tree(&self, yes: &BTreeSet<Atom>) -> String {
+        self.rows.tree(yes)
+    }
 
     fn call(&self) -> Option<&str> {
-        Some(&self.name)
+        self.name.as_deref()
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
-        self.all.write(yes, dialect)
+        self.rows.write(yes, dialect)
+    }
+
+    fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
+        let mut notes = self.rows.notes(yes, dialect);
+        notes.extend(self.call.steps(yes, dialect).1.iter().cloned());
+        notes
     }
 
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
-        let mut all = self.all.loads(yes, dialect);
+        let mut all = self.rows.loads(yes, dialect);
         all.extend(self.call.steps(yes, dialect).0.iter().cloned());
         all
     }
@@ -531,6 +593,11 @@ fn returned(function: &Function, entity: &str) -> Option<Returned> {
     }
 }
 
+/// A type of Java that cannot be null.
+fn is_number(ty: &str) -> bool {
+    matches!(ty, "long" | "int" | "short")
+}
+
 /// A text that reads well as the name of an object.
 fn is_short(text: &str) -> bool {
     let fits = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
@@ -691,16 +758,22 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         if version.is_some_and(|p| is_boxed(&p.ty)) {
             return made.or(open.and(unknown));
         }
-        let id = entity.id().map(|p| p.name.clone());
-        let given = id.and_then(|id| object.fields.borrow().get(&id).cloned());
-        let has_none = match given.map(|v| self.settle(v)) {
-            None => Guard::ALWAYS,
-            Some(Value::Literal(Literal::Number(n))) => match n.trim_end_matches(['L', 'l']) {
-                "0" => Guard::ALWAYS,
-                _ => Guard::NEVER,
-            },
-            Some(value) => self.is_null(&value),
-        };
+        let mut has_none = Guard::ALWAYS;
+        for id in entity.ids() {
+            let given = object.fields.borrow().get(&id.name).cloned();
+            has_none = has_none.and(match given.map(|v| self.settle(v)) {
+                None => Guard::ALWAYS,
+                Some(Value::Literal(Literal::Number(n))) => match n.trim_end_matches(['L', 'l']) {
+                    "0" => Guard::ALWAYS,
+                    _ => Guard::NEVER,
+                },
+                // Nobody knows whether a number from elsewhere is 0.
+                Some(Value::Symbol(s)) if !s.nullable || is_number(&id.ty) => {
+                    Guard::atom(&s.text, Test::Is("0".into()))
+                }
+                Some(value) => self.is_null(&value),
+            });
+        }
         let open = match entity.has_free_id() {
             true => Guard::NEVER,
             false => open.and(unknown),
@@ -726,7 +799,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let Some(found) = model.entities.get(&entity) else {
             return;
         };
-        let class = last(&found.name).to_string();
+        let class = last(&found.class).to_string();
         // The same for all callers, since equal calls are shown once.
         let path = match each {
             true => several(&lower_first(&class)),
@@ -1087,45 +1160,33 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 Some(Value::Unit)
             }
             ("deleteAll", None, _) => {
-                let all = self.text_query("select x from {} x", &entity, span)?;
-                let class = last(&self.library.model.entities[&entity].name).to_string();
-                let call = Call {
-                    name: self.library.called.clone(),
-                    model: self.library.model.clone(),
-                    verb: Verb::DeleteFound,
-                    known: Known::default(),
-                    is_new: Guard::NEVER,
-                    is_loaded: Guard::NEVER,
-                    is_reference: Guard::NEVER,
-                    path: several(&lower_first(&class)),
-                    entity,
-                    each: true,
-                    span,
-                    known_steps: RefCell::default(),
+                let query = self.text_query("select x from {} x", &entity, span)?;
+                let model = self.library.model.clone();
+                let name = self.library.called.clone();
+                let call = Call::for_rows(&model, &entity, name.clone(), span);
+                let rows = Box::new(Hibernate { model, query });
+                let all = ThenRemoved {
+                    name: Some(name),
+                    rows,
+                    call,
                 };
-                let all = Hibernate {
-                    model: self.library.model.clone(),
-                    query: all,
-                };
-                self.send(
-                    Box::new(AllThenRemove {
-                        name: self.library.called.clone(),
-                        all,
-                        call,
-                    }),
-                    span,
-                );
+                self.send(Box::new(all), span);
                 Some(Value::Unit)
             }
             ("existsById", Some(_), 1) => {
-                let id = self.id_name(&entity);
-                let query = format!("select count(*) from {{}} x where x.{id} = :id");
+                let ids = self.id_names(&entity).into_iter();
+                let tests: Vec<_> = ids.map(|id| format!("x.{id} = :{id}")).collect();
+                let query = format!("select count(*) from {{}} x where {}", tests.join(" and "));
                 self.send_text(&query, &entity, None, span)?;
                 Some(symbol(text))
             }
             ("count", None, _) => {
                 self.send_text("select count(*) from {} x", &entity, None, span)?;
                 Some(symbol(text))
+            }
+            ("findAllById", Some(_), 1) if self.id_names(&entity).len() > 1 => {
+                self.send_call(Verb::Find, &entity, None, true, span);
+                Some(self.several(&entity, text))
             }
             ("findAllById", Some(_), 1) => {
                 let id = self.id_name(&entity);
@@ -1135,6 +1196,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             }
             ("deleteAllInBatch", None, _) => {
                 self.send_text("delete from {} x", &entity, None, span)?;
+                Some(Value::Unit)
+            }
+            ("deleteAllInBatch" | "deleteInBatch" | "deleteAllByIdInBatch", Some(_), 1)
+                if self.id_names(&entity).len() > 1 =>
+            {
+                let why = "a delete by ids, each with the columns of id as one value";
+                let query = super::querydsl::hole(&self.library.model, why, span);
+                self.send(Box::new(self.own(query, None)), span);
                 Some(Value::Unit)
             }
             ("deleteAllInBatch" | "deleteInBatch", Some(_), 1) => {
@@ -1278,6 +1347,21 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     fn id_name(&self, entity: &str) -> String {
         let id = self.library.model.entities[entity].id();
         id.map_or("id".into(), |id| id.name.clone())
+    }
+
+    /// Those of an `@IdClass` in the order of the source.
+    fn id_names(&self, entity: &str) -> Vec<String> {
+        let entity = &self.library.model.entities[entity];
+        let mut names: Vec<String> = entity.ids().map(|p| p.name.clone()).collect();
+        if let (true, Some(id)) = (names.len() > 1, self.library.classes.get(&entity.class)) {
+            let fields = self.names.lineage(self.names.types[*id]).into_iter();
+            let fields: Vec<_> = fields
+                .flat_map(|t| &t.decl.fields)
+                .map(|f| &f.name)
+                .collect();
+            names.sort_by_key(|name| fields.iter().position(|f| *f == name));
+        }
+        names
     }
 
     fn text_query(&self, text: &str, entity: &str, span: Span) -> Option<Query> {

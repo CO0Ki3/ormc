@@ -145,13 +145,19 @@ pub(super) fn by_id(
     let mut columns = vec![];
     let (index, column) = loader.entity_by(entity, None, &mut columns);
     let param = |text: &str| Sql::Param(text.into());
-    let id = model.entities.get(entity).and_then(|e| e.id());
-    let test = match id.map(|p| &p.kind) {
+    let mut keys = vec![];
+    if let Some(entity) = model.entities.get(entity) {
+        let alias = loader.lowering.levels[0][index].alias.clone();
+        for id in entity.ids() {
+            let alias = loader.lowering.reach(&alias, id.above);
+            loader
+                .lowering
+                .property_columns(&alias, &id.kind, &mut keys);
+        }
+    }
+    let test = match keys.len() {
         // Several columns are one key.
-        Some(kind @ PropertyKind::Embedded(_)) => {
-            let mut keys = vec![];
-            let alias = loader.lowering.levels[0][index].alias.clone();
-            loader.lowering.property_columns(&alias, kind, &mut keys);
+        2.. => {
             let values = keys.iter().map(|_| param("id")).collect();
             loader.holes.clear();
             Sql::In {

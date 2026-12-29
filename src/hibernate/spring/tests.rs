@@ -369,12 +369,14 @@ fn a_delete_by_name_does_more_than_select() {
     }
     let report =
         crate::report::report(&program, &crate::report::find_all(&program), Dialect::MySql);
-    let rest =
-        "\n  then for each row\n  /* unknown: the deletes of the row and of what belongs to it */";
+    let rest = "
+  then for each of items
+  delete from item where id=?
+";
     assert_eq!(report.matches(rest).count(), 2, "{report}");
     assert!(
         report.contains("  delete i1_0 from item i1_0 where i1_0.price=?\n\n"),
         "{report}"
     );
-    assert!(report.contains("3 queries, 2 of them"), "{report}");
+    assert!(report.contains("3 queries, 0 of them"), "{report}");
 }

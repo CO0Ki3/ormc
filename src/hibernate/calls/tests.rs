@@ -41,7 +41,11 @@ fn blocks(text: &str) -> BTreeMap<String, Vec<Block>> {
 
 /// One condition for all of several keys.
 fn form(sql: &str) -> String {
-    let sql = plain(sql);
+    let mut sql = plain(sql);
+    // The order of the two is not the same each time.
+    if let Some(start) = sql.strip_suffix(" where p1_0.code=? and p1_0.shop=?") {
+        sql = format!("{start} where p1_0.shop=? and p1_0.code=?");
+    }
     let Some((start, rest)) = sql.split_once(" or ").filter(|_| sql.starts_with("delete")) else {
         return sql;
     };
@@ -87,10 +91,11 @@ fn printed(sent: &[&Sent], is_new: bool, dialect: Dialect) -> Vec<(String, Strin
 }
 
 /// How many calls have a part that is not translated.
-const HOLED: usize = 70;
+const HOLED: usize = 107;
 
 /// What is not translated. ormc says so in the statement.
-const HOLES: [&str; 6] = [
+const HOLES: [&str; 7] = [
+    "a join in an update",
     "the formula of title",
     "which kind of ",
     "@DynamicInsert",
@@ -104,11 +109,15 @@ fn is_outside(function: &str, state: &str, line: &str) -> bool {
     let name = function.split('.').next_back().unwrap_or("");
     let is_delete = name.starts_with("delete");
     // Changes that were there before are written first.
-    (name == "deleteTheseInBatch" || name == "persist") && state.contains("loaded")
+    name == "deleteTheseInBatch" && state.contains("loaded")
+        // Only a new object can be persisted.
+        || name == "persist" && !state.starts_with("new")
         // Only objects of the session can be removed.
         || name == "remove" && !state.contains("loaded")
         // New objects in one that is deleted are stored for a moment.
         || is_delete && line.starts_with("insert")
+        // Another set in an object of the session, which the code here does not show.
+        || state.starts_with("loaded replaced") && line == "delete from shirt_colors where shirt_id=?"
         // `cart.items.clear()` loads them.
         || function == "Flows.clearCart" && line.contains("where i1_0.cart_id=?")
 }
@@ -127,6 +136,14 @@ fn compare(dialect: Dialect, hibernate: &str) {
         // These are reported where they are declared.
         let upper = function.strip_suffix("UpperLamps");
         let upper = upper.map(|n| n.replacen("Flows.", "UpperLampQueries.", 1));
+        let declared = function
+            .split_once("Calls.")
+            .filter(|(_, name)| name.ends_with("ByName"));
+        let declared = declared.map(|(kind, name)| match kind {
+            "Profile" => format!("ProfileRepository.{}", name.replace("ByName", "ByText")),
+            _ => format!("{kind}Repository.{name}"),
+        });
+        let upper = upper.or(declared);
         let name = function.strip_suffix("Lamps");
         let name = upper.or(name.map(|n| n.replacen("Flows.", "LampQueries.", 1)));
         let ours = by_function.remove(name.as_ref().map_or(&*function, |n| &**n));
@@ -194,7 +211,9 @@ fn compare(dialect: Dialect, hibernate: &str) {
     all.remove("Flows");
     for (kind, [printed, used]) in all {
         for (when, sql) in printed {
-            if !used.iter().any(|(_, s)| *s == sql) {
+            // Nobody asks for null here.
+            let is_null = when == "sometimes" && sql.contains(" is null");
+            if !is_null && !used.iter().any(|(_, s)| *s == sql) {
                 count += 1;
                 let _ = writeln!(wrong, "{kind} never sends {when}: {sql}");
             }
@@ -472,4 +491,40 @@ fn no_query_gets_lost_because_of_the_calls() {
         "not understood: the calls such as save and findById, with which there is too much";
     assert!(text.contains(missing), "{text}");
     assert!(text.contains("2 queries, 0 of them"), "{text}");
+}
+
+#[test]
+fn two_calls_in_one_line_are_two() {
+    for code in [
+        "carts.findById(id).ifPresent(carts::delete);",
+        "carts.delete(carts.findById(id).get());",
+    ] {
+        let lines = lines(&format!("void m(Long id) {{ {code} }}"));
+        let has = |part: &str| lines.iter().any(|l| l == part);
+        assert!(
+            has(FIND) && has("delete from cart where id=?"),
+            "{code} {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn an_id_from_elsewhere_can_be_none() {
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) long id;
+            Cart(long id) { this.id = id; } }
+        interface Carts extends JpaRepository<Cart, Long> {}";
+    for (id, new, old) in [("0", true, false), ("7", false, true), ("id", true, true)] {
+        let code = format!(
+            "package shop; class Shop {{ Carts carts;
+                 void a(long id) {{ carts.save(new Cart({id})); }} }}"
+        );
+        let text = report(&[("Cart.java", model), ("Shop.java", &code)]);
+        assert_eq!(text.contains("insert into cart"), new, "{id} {text}");
+        assert_eq!(
+            text.contains("select c1_0.id from cart"),
+            old,
+            "{id} {text}"
+        );
+    }
 }

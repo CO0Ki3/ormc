@@ -169,6 +169,8 @@ pub struct Family {
     value: Option<String>,
     /// The column that says which entity a row is, if one table has several.
     pub kind: Option<String>,
+    /// The same column where every entity has a table of its own all the same.
+    pub joined_kind: Option<String>,
     /// The kind of exactly this entity.
     pub own: Option<String>,
     /// The kinds that belong to this entity, unless all do.
@@ -375,9 +377,18 @@ impl Entity {
 
     /// Whether the code gives the id, and nothing else tells whether there is a row.
     pub fn has_free_id(&self) -> bool {
-        let tells = |p: &Property| p.write.is_version || !p.id && p.write.shares_id;
+        // Parts of an embedded id say nothing, since the code makes that all the same.
+        let is_whole = self
+            .id()
+            .is_some_and(|id| !matches!(id.kind, PropertyKind::Embedded(_)));
+        let tells = |p: &Property| p.write.is_version || is_whole && !p.id && p.write.shares_id;
         self.id().is_some_and(|id| id.write.id_from == IdFrom::Code)
             && !self.properties.iter().any(tells)
+    }
+
+    /// With `@IdClass` there are several.
+    pub fn ids(&self) -> impl Iterator<Item = &Property> {
+        self.properties.iter().filter(|p| p.id)
     }
 
     pub fn id(&self) -> Option<&Property> {
@@ -723,6 +734,8 @@ impl Model {
                 "JOINED" => {
                     let tables = line[1..].iter().map(|n| self.entities[n].table.clone());
                     family.above = tables.collect();
+                    family.joined_kind = root.family.discriminator.clone();
+                    family.own = Some(me.family.value.clone().unwrap_or_else(|| me.name.clone()));
                     if line.len() > 1 && !children.is_empty() || line.len() > 2 {
                         holes.push(format!("{} inherits over several tables", line[0]));
                     }

@@ -46,7 +46,7 @@ public class Main {
 
     private static final List<Class<?>> OTHERS = List.of(
         shop.saves.Maker.class, CartItem.class, CartOption.class, OrderLine.class,
-        ShelfItem.class, BoxPart.class, ChestPart.class, Address.class, ChairPart.class);
+        ShelfItem.class, Plan.class, Guest.class, MonthlyBill.class, BoxPart.class, ChestPart.class, Address.class, ChairPart.class);
 
     static shop.saves.Maker maker(EntityManager manager) {
         var maker = new shop.saves.Maker();
@@ -112,17 +112,43 @@ public class Main {
         }, n -> n.name = "other"),
         new Kind<>(Toy.class, (m, full) -> new Toy(), t -> t.name = "other"),
         new Kind<>(Doll.class, (m, full) -> new Doll(), d -> d.name = "other"),
+        new Kind<>(Price.class, (m, full) -> {
+            var price = new Price();
+            price.shop = 1L;
+            price.code = "p" + ++last;
+            return price;
+        }, p -> p.name = "other"),
+        new Kind<>(Seat.class, (m, full) -> {
+            var seat = new Seat();
+            seat.plan = new Plan();
+            seat.plan.id = "p" + ++last;
+            m.persist(seat.plan);
+            seat.guest = new Guest();
+            seat.guest.id = "g" + last;
+            m.persist(seat.guest);
+            seat.id = new SeatId();
+            if (full) {
+                seat.id.planId = seat.plan.id;
+                seat.id.guestId = seat.guest.id;
+            }
+            return seat;
+        }, s -> s.name = "other"),
+        new Kind<>(Bill.class, (m, full) -> full ? new OnceBill() : new MonthlyBill(), b -> b.name = "other"),
+        new Kind<>(OnceBill.class, (m, full) -> new OnceBill(), b -> { b.name = "other"; b.paid++; }),
+        new Kind<>(ShopInfo.class, (m, full) -> new ShopInfo(), s -> s.name = "other"),
         new Kind<>(Rule.class, (m, full) -> new Rule(), r -> r.name = "other"),
         new Kind<>(Shirt.class, (m, full) -> {
             var shirt = new Shirt();
             if (full) shirt.colors.addAll(List.of("red", "blue"));
             return shirt;
-        }, s -> { s.name = "other"; s.colors.remove("red"); s.colors.add("new"); }),
+        }, s -> { s.name = "other"; s.colors.remove("red"); s.colors.add("new"); },
+            (s, m) -> s.colors = new java.util.HashSet<>(List.of("green"))),
         new Kind<>(Coat.class, (m, full) -> {
             var coat = new Coat();
             if (full) coat.sizes.addAll(List.of("S", "M"));
             return coat;
-        }, c -> { c.name = "other"; c.sizes.remove("S"); c.sizes.add("L"); }),
+        }, c -> { c.name = "other"; c.sizes.remove("S"); c.sizes.add("L"); },
+            (c, m) -> c.sizes = new ArrayList<>(List.of("XL"))),
         new Kind<>(Writer.class, (m, full) -> {
             var writer = new Writer();
             if (full) {
@@ -412,7 +438,7 @@ public class Main {
                 states.addAll(STORED);
                 if (kind.replace != null) states.addAll(REPLACED);
             } else if (type != null) {
-                states.addAll(IDS);
+                states.addAll(method.getName().endsWith("ByName") ? List.of("there", "there empty", "gone") : IDS);
             } else {
                 states.addAll(List.of("there", "there empty", "gone"));
             }
@@ -454,6 +480,18 @@ public class Main {
         }
     }
 
+    /** So that deletes by name find it. */
+    private static void name(Object one) throws IllegalAccessException {
+        for (Class<?> type = one.getClass(); type != Object.class; type = type.getSuperclass()) {
+            for (var field : type.getDeclaredFields()) {
+                if (field.getName().equals("name") || field.getName().equals("text")) {
+                    field.setAccessible(true);
+                    field.set(one, "x");
+                }
+            }
+        }
+    }
+
     private static <T> List<String> call(EntityManagerFactory factory, Kind<T> kind, Class<?> calls,
         Class<?> repository, Method method, String state, boolean isEntity, boolean several) throws Exception {
         boolean full = !state.contains("empty");
@@ -466,6 +504,7 @@ public class Main {
                 manager.getTransaction().begin();
                 for (int i = 0; i < count; i++) {
                     T one = kind.make.make(manager, full);
+                    name(one);
                     store(manager, one);
                     ids.add(util.getIdentifier(one));
                 }
@@ -511,7 +550,7 @@ public class Main {
             constructor.setAccessible(true);
             var target = constructor.newInstance(new JpaRepositoryFactory(manager).getRepository(repository), manager);
             Object[] arguments = method.getParameterCount() == 0 ? new Object[0]
-                : new Object[] {isEntity ? several ? objects : objects.get(0) : several ? ids : ids.get(0)};
+                : new Object[] {method.getName().endsWith("ByName") ? "x" : isEntity ? several ? objects : objects.get(0) : several ? ids : ids.get(0)};
             SENT.clear();
             var sent = new ArrayList<String>();
             try {
