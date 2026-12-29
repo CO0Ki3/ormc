@@ -160,6 +160,24 @@ impl Diagram {
         id
     }
 
+    fn answered(&mut self, id: u32, atom: u32, yes: bool, known: &mut HashMap<u32, u32>) -> u32 {
+        let node = self.nodes[id as usize];
+        if id <= ALWAYS || node.atom > atom {
+            return id;
+        }
+        if node.atom == atom {
+            return if yes { node.yes } else { node.no };
+        }
+        if let Some(new) = known.get(&id) {
+            return *new;
+        }
+        let no = self.answered(node.no, atom, yes, known);
+        let then = self.answered(node.yes, atom, yes, known);
+        let new = self.node(node.atom, no, then);
+        known.insert(id, new);
+        new
+    }
+
     fn support(&self, id: u32, seen: &mut HashSet<u32>, out: &mut BTreeSet<u32>) {
         if id > ALWAYS && seen.insert(id) {
             let node = self.nodes[id as usize];
@@ -213,7 +231,7 @@ impl Diagram {
 
 /// Whether two questions cannot both be answered with yes. What is null equals no
 /// constant and has no properties.
-fn clash(a: &Atom, b: &Atom) -> bool {
+pub fn clash(a: &Atom, b: &Atom) -> bool {
     a.subject == b.subject
         && (a.test == Test::Null
             || b.test == Test::Null
@@ -232,6 +250,22 @@ pub fn allow(steps: usize) {
 /// How many steps are left.
 pub fn left() -> usize {
     diagram(|d| d.left)
+}
+
+/// How many conditions there are, for `forget`.
+pub fn mark() -> usize {
+    diagram(|d| d.nodes.len())
+}
+
+/// Frees what is only there to be fast. With a mark the conditions made since then go as
+/// well, so nobody may have one of them any more. The questions keep their order.
+pub fn forget(since: Option<usize>) {
+    diagram(|d| {
+        (d.ands, d.nots, d.possible) = Default::default();
+        for node in d.nodes.split_off(since.unwrap_or(d.nodes.len())) {
+            d.known.remove(&node);
+        }
+    });
 }
 
 /// Whether the steps are used up, and conditions since then are wrong.
@@ -260,6 +294,14 @@ impl Guard {
 
     pub fn or(self, other: Guard) -> Guard {
         self.negate().and(other.negate()).negate()
+    }
+
+    /// What is left of it once one question has an answer.
+    pub fn answered(&self, atom: &Atom, yes: bool) -> Guard {
+        Guard(diagram(|d| match d.numbers.get(atom).copied() {
+            Some(number) => d.answered(self.0, number, yes, &mut HashMap::new()),
+            None => self.0,
+        }))
     }
 
     pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
@@ -410,6 +452,19 @@ mod tests {
             "a == null || b == null"
         );
         assert_eq!(null("a").negate().to_string(), "a != null");
+    }
+
+    #[test]
+    fn an_answer_removes_the_question() {
+        let atom = |name: &str| Atom {
+            subject: name.into(),
+            test: Test::Null,
+        };
+        let both = null("a").and(null("b"));
+        assert_eq!(both.answered(&atom("a"), true), null("b"));
+        assert_eq!(both.answered(&atom("b"), true), null("a"));
+        assert_eq!(both.answered(&atom("a"), false), Guard::NEVER);
+        assert_eq!(both.answered(&atom("c"), true), both);
     }
 
     #[test]

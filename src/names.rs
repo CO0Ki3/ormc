@@ -317,7 +317,8 @@ impl<'p> Names<'p> {
         extends: bool,
     ) -> Option<Callee<'p>> {
         // Java has no functions outside of types, and reaches those of Kotlin by a class.
-        if file.path.ends_with(".java") {
+        // In Go they belong to a folder, and `golang.rs` knows which one.
+        if matches!(last(&file.path), "java" | "go") {
             return None;
         }
         if let Some((from, name)) = self.origin(file, name, 0) {
@@ -432,8 +433,12 @@ pub fn rank(file: &File, package: &str, path: &str, name: &str) -> (u8, usize) {
         !i.wildcard && rest.is_some_and(|r| r == name || r.starts_with(&format!("{name}.")))
     };
     let wildcard = |i: &Import| i.wildcard && i.path == package;
+    let folder = |path: &'_ str| path.rsplit_once('/').map_or(0, |(folder, _)| folder.len());
     let rank = if file.path == path {
         4
+    } else if file.path.ends_with(".go") {
+        // A package is a folder, and its name says little.
+        2 * (file.path[..folder(&file.path)] == path[..folder(path)]) as u8
     } else if file.imports.iter().any(explicit) {
         3
     } else if file.package == package {

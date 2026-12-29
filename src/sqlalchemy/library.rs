@@ -832,8 +832,10 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
         }
     }
 
-    fn finish(me: &mut Me<'p>, callee: Callee<'p>) {
-        if me.session_commits(callee) {
+    fn finish(me: &mut Me<'p>, callee: Option<Callee<'p>>, _value: V<'p>) {
+        if let Some(callee) = callee
+            && me.session_commits(callee)
+        {
             me.commit_for_caller(callee.function.span);
         }
     }
@@ -858,7 +860,7 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
         }
     }
 
-    fn varies(me: &Me<'p>, name: &str, old: &V<'p>, span: Span) -> V<'p> {
+    fn varies(me: &mut Me<'p>, name: &str, old: &V<'p>, span: Span) -> V<'p> {
         match old {
             Value::Part(Part::Query(q)) => {
                 let kind = Kind::Hole("what a loop adds".into());

@@ -1,7 +1,7 @@
 //! Prints the statements of every query, with the conditions that lead to them.
 
 use crate::eval::Sent;
-use crate::guard::{Atom, Guard, Test, answers, describe};
+use crate::guard::{Atom, Guard, Test, answers, clash, describe};
 use crate::program::{Program, Span};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -38,6 +38,8 @@ pub fn find(program: &Program) -> Vec<Sent> {
 
 /// More conditions than this give too many statements to list.
 const LIST: usize = 4;
+/// More than this take too long to look at together.
+const KNOT: usize = 60;
 /// More than this are too many to try.
 const TRY: usize = 8;
 
@@ -115,6 +117,9 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
 /// Answers that do not contradict each other or the condition of the query. What is null
 /// is mostly not asked for, so `much` says no to that and yes to everything else.
 fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
+    if atoms.len() > KNOT {
+        return quick(guard, atoms, much);
+    }
     let mut rest = guard.clone();
     let mut yes = BTreeSet::new();
     for atom in atoms {
@@ -134,6 +139,25 @@ fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> 
             !wanted
         };
         rest = with(answer);
+        if answer {
+            yes.insert(atom.clone());
+        }
+    }
+    yes
+}
+
+/// The same for so many questions that it takes too long to find every contradiction.
+fn quick(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
+    let mut rest = guard.clone();
+    let mut yes: BTreeSet<Atom> = BTreeSet::new();
+    for atom in atoms {
+        let clash = || yes.iter().any(|other| clash(atom, other));
+        let wanted = (atom.test == Test::Null) != much && !clash();
+        let answer = match rest.answered(atom, wanted) {
+            Guard::NEVER => !wanted,
+            _ => wanted,
+        };
+        rest = rest.answered(atom, answer);
         if answer {
             yes.insert(atom.clone());
         }
