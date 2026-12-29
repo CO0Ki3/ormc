@@ -24,7 +24,6 @@ pub struct Models<'p> {
     open: RefCell<Vec<usize>>,
 }
 
-#[derive(Debug)]
 pub struct Model {
     /// The number of the type, if the program declares it.
     pub id: Option<usize>,
@@ -43,6 +42,14 @@ pub struct Model {
     pub filled: Vec<usize>,
     /// What about it is not understood.
     pub holes: Vec<String>,
+}
+
+/// Its fields say little about a query.
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let table = self.table.as_ref().map_or("?", |table| table);
+        write!(f, "{} in {table}", self.name)
+    }
 }
 
 /// A row that is marked instead of deleted.

@@ -9,6 +9,7 @@ Small programs with every step that ormc takes from their code to the SQL. Open 
 | [spring-data](spring-data/steps.md) | Java. A query from the name of a method, and one in JPQL. An association that both leave out is loaded right after them. |
 | [kotlin](kotlin/steps.md) | Kotlin. `?.let` and `takeIf` as conditions, a page, and only some columns. |
 | [sqlalchemy](sqlalchemy/steps.md) | Python. A join under a condition, and an `UPDATE` that nobody calls for. |
+| [gorm](gorm/steps.md) | Go. One query that is used twice, and an `UPDATE` that needs a key. |
 
 ## The steps
 
