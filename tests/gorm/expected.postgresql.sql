@@ -556,6 +556,8 @@ UPDATE none SET n = 1
 SELECT * FROM "memos" WHERE text = $1 AND "memos"."deleted_at" IS NULL ORDER BY id desc LIMIT $2
 UPDATE each SET n = $1
 UPDATE none SET n = 1
+-- Checks.BreakInKnown
+UPDATE known SET a = 1
 -- Checks.Builder
 SELECT * FROM goods WHERE 1=1
 SELECT * FROM goods WHERE 1=1 AND age = $1
@@ -578,6 +580,17 @@ SELECT * FROM "goods" WHERE kind = $1 AND age = $2
 INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "text"=$5 RETURNING "id"
 INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) ON CONFLICT ("id") DO UPDATE SET "updated_at"=$5,"text"="excluded"."text","deleted_at"="excluded"."deleted_at" RETURNING "id"
 INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+-- Checks.CopyArgument
+INSERT INTO "memos" ("text","created_at","updated_at","deleted_at") VALUES ($1,$2,$3,$4) RETURNING "id"
+-- Checks.CopyElements
+INSERT INTO "goods" ("vendor_id","kind","age") VALUES ($1,$2,$3),($4,$5,$6) RETURNING "id"
+-- Checks.CopyParam
+INSERT INTO "crates" ("code","amount") VALUES ($1,$2) RETURNING "id"
+UPDATE "crates" SET "code"=$1 WHERE "id" = $2
+-- Checks.CopyPointer
+INSERT INTO "crates" ("code","amount") VALUES ($1,$2) RETURNING "id"
+INSERT INTO "crates" ("code","amount","id") VALUES ($1,$2,$3) ON CONFLICT ("id") DO UPDATE SET "code"="excluded"."code","amount"="excluded"."amount" RETURNING "id"
+UPDATE "crates" SET "code"=$1,"amount"=$2 WHERE "id" = $3
 -- Checks.CountFind
 SELECT * FROM "goods" ORDER BY age desc LIMIT $1 OFFSET $2
 SELECT * FROM "goods" WHERE kind = $1 ORDER BY age desc LIMIT $2 OFFSET $3
@@ -707,6 +720,12 @@ UPDATE "goods" SET "kind"=$1 WHERE vendor_id = $2 AND "id" = $3
 INSERT INTO "vendors" ("created_at","updated_at","deleted_at","name","level","active","market_id") VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING "id"
 SELECT * FROM "vendors" WHERE name = $1 AND "vendors"."deleted_at" IS NULL ORDER BY "vendors"."id" LIMIT $2
 UPDATE "vendors" SET "level"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.FirstRound
+UPDATE first SET n = 1
+UPDATE others SET n = 1
+-- Checks.FullBatch
+INSERT INTO "full" ("vendor_id","kind","age") VALUES ($1,$2,$3),($4,$5,$6) RETURNING "id"
+INSERT INTO "rest" ("vendor_id","kind","age") VALUES ($1,$2,$3) RETURNING "id"
 -- Checks.Generic
 SELECT * FROM "memos" WHERE "memos"."id" = $1 AND "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $2
 UPDATE "memos" SET "deleted_at"=$1 WHERE "memos"."id" = $2 AND "memos"."deleted_at" IS NULL
@@ -829,12 +848,19 @@ UPDATE "vendors" SET "name"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS N
 INSERT INTO "markets" ("title","region_id") VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING "id"
 INSERT INTO "markets" ("title","region_id","id") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING "id"
 UPDATE "vendors" SET "name"=$1,"updated_at"=$2 WHERE "vendors"."deleted_at" IS NULL AND "id" = $3
+-- Checks.Options
+SELECT * FROM "goods"
+SELECT * FROM "goods" LIMIT $1
 -- Checks.OrFlat
 SELECT * FROM "vendors" WHERE (active = $1 OR name = $2) AND "vendors"."deleted_at" IS NULL
 SELECT * FROM "vendors" WHERE active = $1 AND "vendors"."deleted_at" IS NULL
 -- Checks.OrGroup
 SELECT * FROM "vendors" WHERE active = $1 AND (name = $2 OR level = $3) AND "vendors"."deleted_at" IS NULL
 SELECT * FROM "vendors" WHERE active = $1 AND name = $2 AND "vendors"."deleted_at" IS NULL
+-- Checks.Pages
+SELECT * FROM "goods" ORDER BY id
+SELECT * FROM "goods" WHERE id > $1 ORDER BY id
+UPDATE pages SET n = 1
 -- Checks.Param
 SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL AND "memos"."id" = $1 ORDER BY "memos"."id" LIMIT $2
 SELECT * FROM "memos" WHERE "memos"."deleted_at" IS NULL ORDER BY "memos"."id" LIMIT $1
@@ -882,6 +908,8 @@ UPDATE "memos" SET "text"=CONCAT(text, $1) WHERE id = $2 AND "memos"."deleted_at
 -- Checks.Rows
 SELECT * FROM "goods" WHERE age > 1
 UPDATE each SET n = 1
+-- Checks.SamePointer
+UPDATE "memos" SET "text"=$1,"updated_at"=$2 WHERE "memos"."deleted_at" IS NULL AND "id" = $3
 -- Checks.SameVariable
 SELECT * FROM "goods" WHERE "goods"."id" = $1 AND "goods"."id" = $2 ORDER BY "goods"."id" LIMIT $3
 SELECT * FROM "goods" WHERE "goods"."id" = $1 ORDER BY "goods"."id" LIMIT $2

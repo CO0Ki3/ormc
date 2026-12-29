@@ -1297,3 +1297,120 @@ func (p *Checks) Element() error {
 	}
 	return nil
 }
+
+// A structure is copied, also what is embedded in it.
+func (p *Checks) CopyParam(id uint) {
+	one := Crate{Base: Base{ID: id}, Code: "a"}
+	clone := one
+	clone.ID = 0
+	p.db.Create(&clone)
+	if one.ID != 0 {
+		p.db.Model(&one).Update("code", "b")
+	}
+}
+
+func (p *Checks) CopyPointer(it *Crate) {
+	clone := *it
+	clone.ID = 0
+	p.db.Create(&clone)
+	p.db.Save(it)
+}
+
+func rename(memo Memo) { memo.ID = 7 }
+
+func (p *Checks) CopyArgument(text string) {
+	memo := Memo{Text: text}
+	rename(memo)
+	p.db.Save(&memo)
+}
+
+func (p *Checks) CopyElements() {
+	list := []Good{{Kind: "a"}, {Kind: "b"}}
+	for _, one := range list {
+		one.ID = 5
+	}
+	p.db.Create(&list)
+}
+
+func (p *Checks) SamePointer(text string) {
+	memo := &Memo{Text: text}
+	other := memo
+	other.ID = 7
+	p.db.Model(memo).Update("text", "b")
+}
+
+type options struct{ limit int }
+
+type Option func(*options)
+
+func limited(n int) Option { return func(o *options) { o.limit = n } }
+
+func (p *Checks) list(all ...Option) {
+	o := options{}
+	for _, one := range all {
+		one(&o)
+	}
+	query := p.db.Model(&Good{})
+	if o.limit > 0 {
+		query = query.Limit(o.limit)
+	}
+	query.Find(&[]Good{})
+}
+
+func (p *Checks) Options() {
+	p.list()
+	p.list(limited(3))
+}
+
+// A round starts with what the round before has left.
+func (p *Checks) FullBatch() {
+	batch := make([]Good, 0, 2)
+	for _, kind := range strings.Fields("a b c") {
+		if len(batch) == 2 {
+			p.db.Table("full").Create(&batch)
+			batch = nil
+		}
+		batch = append(batch, Good{Kind: kind})
+	}
+	if len(batch) > 0 {
+		p.db.Table("rest").Create(&batch)
+	}
+}
+
+func (p *Checks) FirstRound() {
+	first := true
+	for range strings.Fields("a b") {
+		if first {
+			p.db.Exec("UPDATE first SET n = 1")
+			first = false
+			continue
+		}
+		p.db.Exec("UPDATE others SET n = 1")
+	}
+}
+
+func (p *Checks) Pages() {
+	last := uint(0)
+	for round := 0; round < 2; round++ {
+		var goods []Good
+		query := p.db.Order("id")
+		if last > 0 {
+			query = query.Where("id > ?", last)
+		}
+		query.Find(&goods)
+		if len(goods) == 0 {
+			break
+		}
+		last = goods[len(goods)-1].ID
+	}
+	p.db.Exec("UPDATE pages SET n = 1")
+}
+
+func (p *Checks) BreakInKnown() {
+	for _, name := range []string{"a", "b", "c"} {
+		if name == "b" {
+			break
+		}
+		p.db.Exec("UPDATE known SET " + name + " = 1")
+	}
+}

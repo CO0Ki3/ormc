@@ -523,11 +523,13 @@ pub trait Library<'p>: Sized {
         None
     }
 
-    /// A variable gets a value, and the value may want to know its name.
+    /// A variable gets a value from an expression, and the value may want to know its name.
+    /// Some languages copy what they assign.
     fn declare(
         _me: &mut Interpreter<'p, Self>,
         _name: &str,
         value: Val<'p, Self>,
+        _from: Option<&Expr>,
         _span: Span,
     ) -> Val<'p, Self> {
         value
@@ -1279,7 +1281,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             // A function that comes from the caller.
             other => {
                 let args = args.into_iter().map(|v| (None, v)).collect();
-                if L::EXPLICIT && matches!(other, Value::Part(_)) {
+                if L::EXPLICIT && matches!(other, Value::Part(_) | Value::Symbol(_)) {
                     return L::call(self, other, "invoke", args, Span::NOWHERE);
                 }
                 self.opaque(&self.text(&other), None, args, Span::NOWHERE)
@@ -1420,11 +1422,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     // Assigned later.
                     (None, _) => Value::Null,
                 };
-                let value = L::declare(self, name, value, stmt.span);
+                let value = L::declare(self, name, value, init.as_ref(), stmt.span);
                 scope.vars.borrow_mut().insert(name.clone(), value);
             }
-            StmtKind::Assign { target, value } => {
-                let value = self.eval(value, scope);
+            StmtKind::Assign {
+                target,
+                value: from,
+            } => {
+                let value = self.eval(from, scope);
+                let name = match &target.kind {
+                    ExprKind::Name(name) => name,
+                    _ => "(a part)",
+                };
+                let value = L::declare(self, name, value, Some(from), target.span);
                 self.assign(target, value, scope);
             }
             StmtKind::Expr(e) => {
@@ -1445,8 +1455,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     });
                 }
             }
-            StmtKind::Each { name, values, body } => {
-                let values = self.eval(values, scope);
+            StmtKind::Each {
+                name,
+                values: list,
+                body,
+            } => {
+                let values = self.eval(list, scope);
                 match self.settle(values) {
                     Value::List(id) if self.lists[id].len() <= L::ROUNDS => {
                         let (all, kind) = match L::CAREFUL {
@@ -1456,6 +1470,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         for (guard, value) in self.lists[id].clone() {
                             self.under(guard, |me| {
                                 let round = me.nested(&all, kind);
+                                let value = L::declare(me, name, value, Some(list), stmt.span);
                                 round.vars.borrow_mut().insert(name.clone(), value);
                                 me.stmts(body, &round);
                                 Value::Unit
@@ -1666,7 +1681,6 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     ) {
         match &target.kind {
             ExprKind::Name(name) => {
-                let value = L::declare(self, name, value, target.span);
                 let mut in_loop = false;
                 for s in scope.chain() {
                     let old = s.vars.borrow().get(name).cloned();

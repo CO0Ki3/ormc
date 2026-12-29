@@ -229,7 +229,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             ..db
         };
         let one = self.go_zero(&ty, 0);
-        let one = self.go_declare("row", one, span);
+        let one = self.go_declare("row", one, None, span);
         let error = self.db_error(span);
         match name {
             "First" | "Take" | "Last" => {
@@ -238,7 +238,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             }
             "Find" => {
                 let rows = self.go_zero(&many, 0);
-                let rows = self.go_declare("rows", rows, span);
+                let rows = self.go_declare("rows", rows, None, span);
                 self.finish(from, name, vec![(None, rows.clone())], span);
                 self.list(vec![rows, error])
             }

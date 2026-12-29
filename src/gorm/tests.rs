@@ -112,11 +112,13 @@ const UNSUPPORTED: [&str; 7] = [
 ];
 
 /// They also have statements for rows that the runner never finds: a second batch, or one
-/// with other values. And ormc does not know that `Find` never misses a row.
-const MORE: [&str; 7] = [
+/// with other values. And ormc does not know that `Find` never misses a row, and what a
+/// round before has put into a list.
+const MORE: [&str; 8] = [
     "Checks.Batches",
     "Checks.FindInList",
     "Checks.FindNotFound",
+    "Checks.FullBatch",
     "Checks.Labelled",
     "Checks.Lock",
     "Checks.Loop",

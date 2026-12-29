@@ -467,7 +467,8 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
     }
 
     fn is_pointer(value: &V<'p>) -> bool {
-        matches!(value, Value::Object(o) if o.nullable || o.fields.borrow().contains_key(golang::ADDRESS))
+        matches!(value, Value::Object(o)
+            if golang::is_pointer(o) || o.fields.borrow().contains_key(golang::ADDRESS))
     }
 
     /// `Attrs(Order{ID: 5})`

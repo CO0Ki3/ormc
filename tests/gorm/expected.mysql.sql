@@ -556,6 +556,8 @@ UPDATE none SET n = 1
 SELECT * FROM `memos` WHERE text = ? AND `memos`.`deleted_at` IS NULL ORDER BY id desc LIMIT ?
 UPDATE each SET n = ?
 UPDATE none SET n = 1
+-- Checks.BreakInKnown
+UPDATE known SET a = 1
 -- Checks.Builder
 SELECT * FROM goods WHERE 1=1
 SELECT * FROM goods WHERE 1=1 AND age = ?
@@ -578,6 +580,17 @@ SELECT * FROM `goods` WHERE kind = ? AND age = ?
 INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
 INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `text`=?
 INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `updated_at`=?,`text`=VALUES(`text`),`deleted_at`=VALUES(`deleted_at`)
+-- Checks.CopyArgument
+INSERT INTO `memos` (`text`,`created_at`,`updated_at`,`deleted_at`) VALUES (?,?,?,?)
+-- Checks.CopyElements
+INSERT INTO `goods` (`vendor_id`,`kind`,`age`) VALUES (?,?,?),(?,?,?)
+-- Checks.CopyParam
+INSERT INTO `crates` (`code`,`amount`) VALUES (?,?)
+UPDATE `crates` SET `code`=? WHERE `id` = ?
+-- Checks.CopyPointer
+INSERT INTO `crates` (`code`,`amount`) VALUES (?,?)
+INSERT INTO `crates` (`code`,`amount`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `code`=VALUES(`code`),`amount`=VALUES(`amount`)
+UPDATE `crates` SET `code`=?,`amount`=? WHERE `id` = ?
 -- Checks.CountFind
 SELECT * FROM `goods` ORDER BY age desc LIMIT ? OFFSET ?
 SELECT * FROM `goods` WHERE kind = ? ORDER BY age desc LIMIT ? OFFSET ?
@@ -707,6 +720,12 @@ UPDATE `goods` SET `kind`=? WHERE vendor_id = ? AND `id` = ?
 INSERT INTO `vendors` (`created_at`,`updated_at`,`deleted_at`,`name`,`level`,`active`,`market_id`) VALUES (?,?,?,?,?,?,?)
 SELECT * FROM `vendors` WHERE name = ? AND `vendors`.`deleted_at` IS NULL ORDER BY `vendors`.`id` LIMIT ?
 UPDATE `vendors` SET `level`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.FirstRound
+UPDATE first SET n = 1
+UPDATE others SET n = 1
+-- Checks.FullBatch
+INSERT INTO `full` (`vendor_id`,`kind`,`age`) VALUES (?,?,?),(?,?,?)
+INSERT INTO `rest` (`vendor_id`,`kind`,`age`) VALUES (?,?,?)
 -- Checks.Generic
 SELECT * FROM `memos` WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
 UPDATE `memos` SET `deleted_at`=? WHERE `memos`.`id` = ? AND `memos`.`deleted_at` IS NULL
@@ -829,12 +848,19 @@ UPDATE `vendors` SET `name`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NUL
 INSERT INTO `markets` (`title`,`region_id`) VALUES (?,?) ON DUPLICATE KEY UPDATE `id`=`id`
 INSERT INTO `markets` (`title`,`region_id`,`id`) VALUES (?,?,?) ON DUPLICATE KEY UPDATE `id`=`id`
 UPDATE `vendors` SET `name`=?,`updated_at`=? WHERE `vendors`.`deleted_at` IS NULL AND `id` = ?
+-- Checks.Options
+SELECT * FROM `goods`
+SELECT * FROM `goods` LIMIT ?
 -- Checks.OrFlat
 SELECT * FROM `vendors` WHERE (active = ? OR name = ?) AND `vendors`.`deleted_at` IS NULL
 SELECT * FROM `vendors` WHERE active = ? AND `vendors`.`deleted_at` IS NULL
 -- Checks.OrGroup
 SELECT * FROM `vendors` WHERE active = ? AND (name = ? OR level = ?) AND `vendors`.`deleted_at` IS NULL
 SELECT * FROM `vendors` WHERE active = ? AND name = ? AND `vendors`.`deleted_at` IS NULL
+-- Checks.Pages
+SELECT * FROM `goods` ORDER BY id
+SELECT * FROM `goods` WHERE id > ? ORDER BY id
+UPDATE pages SET n = 1
 -- Checks.Param
 SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL AND `memos`.`id` = ? ORDER BY `memos`.`id` LIMIT ?
 SELECT * FROM `memos` WHERE `memos`.`deleted_at` IS NULL ORDER BY `memos`.`id` LIMIT ?
@@ -882,6 +908,8 @@ UPDATE `memos` SET `text`=CONCAT(text, ?) WHERE id = ? AND `memos`.`deleted_at` 
 -- Checks.Rows
 SELECT * FROM `goods` WHERE age > 1
 UPDATE each SET n = 1
+-- Checks.SamePointer
+UPDATE `memos` SET `text`=?,`updated_at`=? WHERE `memos`.`deleted_at` IS NULL AND `id` = ?
 -- Checks.SameVariable
 SELECT * FROM `goods` WHERE `goods`.`id` = ? AND `goods`.`id` = ? ORDER BY `goods`.`id` LIMIT ?
 SELECT * FROM `goods` WHERE `goods`.`id` = ? ORDER BY `goods`.`id` LIMIT ?

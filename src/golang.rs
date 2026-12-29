@@ -141,8 +141,10 @@ pub struct Map<'p, P> {
 pub const MADE: &str = "(made)";
 /// The error that tells whether a row was read into the structure.
 pub const LOADED: &str = "(loaded)";
-/// Something has the address of the structure.
+/// Something has the address of the structure that a variable holds.
 pub const ADDRESS: &str = "(address)";
+/// The structure has no variable of its own, only pointers to it.
+pub const POINTER: &str = "(pointer)";
 /// Words in the names of functions that write into what they get.
 const READS: [&str; 9] = [
     "Bind",
@@ -885,6 +887,28 @@ fn mentions(file: &File) -> HashSet<String> {
     out
 }
 
+/// Whether a variable with this structure is a pointer to it.
+pub fn is_pointer<P>(o: &Object<P>) -> bool {
+    let fields = o.fields.borrow();
+    o.nullable || fields.contains_key(POINTER)
+}
+
+/// A structure with the same values, down to the structures in it.
+fn copied<'p, P: Clone>(o: &Object<'p, P>) -> Object<'p, P> {
+    let copy = o.again(&o.text);
+    let mut fields = copy.fields.borrow_mut();
+    fields.remove(ADDRESS);
+    for value in fields.values_mut() {
+        if let Value::Object(inner) = value
+            && !is_pointer(inner)
+        {
+            *value = Value::Object(copied(inner));
+        }
+    }
+    drop(fields);
+    copy
+}
+
 /// The name that a method gives to its receiver.
 fn receiver_name(body: &[Stmt]) -> Option<&str> {
     match &body.first()?.kind {
@@ -1188,7 +1212,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
     /// A list with some elements.
     pub fn go_typed_list(&mut self, ty: GoType<'p>, name: &str) -> V<'p, L> {
         let list = self.go_cell(ty, true);
-        self.go_declare(name, list, Span::NOWHERE)
+        self.go_declare(name, list, None, Span::NOWHERE)
     }
 
     pub fn go_map(
@@ -1579,7 +1603,27 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
 
     // ---- hooks of the interpreter that are the same for every ORM
 
-    pub fn go_declare(&mut self, name: &str, value: V<'p, L>, span: Span) -> V<'p, L> {
+    pub fn go_declare(
+        &mut self,
+        name: &str,
+        value: V<'p, L>,
+        from: Option<&Expr>,
+        span: Span,
+    ) -> V<'p, L> {
+        let value = match (&value, from.map(|e| &e.kind)) {
+            // `copy := order` and `copy := *order`
+            (
+                Value::Object(o),
+                Some(ExprKind::Name(_) | ExprKind::Member { .. } | ExprKind::Index { .. }),
+            ) if !is_pointer(o) => Value::Object(copied(o)),
+            (
+                Value::Object(o),
+                Some(ExprKind::Call {
+                    object: None, name, ..
+                }),
+            ) if name == "*" => Value::Object(copied(o)),
+            _ => value,
+        };
         if name.starts_with('(') {
             return value;
         }
@@ -1650,7 +1694,12 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         let value = self.eval(target, scope);
         let value = self.settle(value);
         if let Value::Object(o) = &value {
-            o.fields.borrow_mut().insert(ADDRESS.into(), Value::Unit);
+            // `&Order{}`, or `&order` for as long as nobody else has it.
+            let mark = match &target.kind {
+                ExprKind::New { .. } => POINTER,
+                _ => ADDRESS,
+            };
+            o.fields.borrow_mut().insert(mark.into(), Value::Unit);
         }
         let variable = matches!(
             target.kind,
@@ -2530,7 +2579,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             } {
                 self.library.go_mut().cells[id].seen = Some(seen);
             }
-            return self.go_declare(name, list, Span::NOWHERE);
+            return self.go_declare(name, list, None, Span::NOWHERE);
         }
         self.go_typed(&ty, name)
     }
@@ -2565,7 +2614,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             let seen = match (&item, seen) {
                 (Value::List(from), Some(seen)) => {
                     let all = self.lists[seen].iter().chain(&self.lists[*from]);
-                    let all = all.cloned().collect();
+                    let all = all.map(|(_, v)| (Guard::ALWAYS, v.clone())).collect();
                     self.lists.push(all);
                     Some(self.lists.len() - 1)
                 }
@@ -2681,6 +2730,19 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         self.library.go_mut().arguments.push(known);
         let args = self.go_variadic(function, args);
         let shown = text(self);
+        // A function gets its own structure, unless it asks for a pointer.
+        let mut args = args;
+        for (param, (_, value)) in function.params.iter().zip(&mut args) {
+            if let (Value::Object(o), Some(ty)) = (&*value, &param.ty) {
+                let ty = GoType {
+                    ty: ty.clone(),
+                    file: callee.file,
+                };
+                if !param.vararg && matches!(self.go_kind(&ty), Kind::Struct(_)) {
+                    *value = Value::Object(copied(o));
+                }
+            }
+        }
         let value = self.call(callee, this, args);
         self.library.go_mut().arguments.pop();
         let value = self.settle(value);
@@ -3076,11 +3138,28 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                 }
                 Value::Part(part) => match L::unwrap(part).cloned() {
                     Some(Part::Callee(callee, types)) => me.go_run(callee, None, types, args, span),
-                    _ => me.go_opaque(&me.text(&function), args, span),
+                    _ => me.go_call_unknown(&function, args, span),
                 },
-                _ => me.go_opaque(&me.text(&function), args, span),
+                _ => me.go_call_unknown(&function, args, span),
             }
         })
+    }
+
+    /// A function from elsewhere, such as an option that sets a field. What it gets by its
+    /// address can be anything after that.
+    fn go_call_unknown(
+        &mut self,
+        function: &V<'p, L>,
+        args: Args<'p, L::Part>,
+        span: Span,
+    ) -> V<'p, L> {
+        for (_, arg) in &args {
+            if matches!(arg, Value::Object(o) if o.fields.borrow().contains_key(MADE) && is_pointer(o))
+            {
+                self.go_fill(&arg.clone(), None);
+            }
+        }
+        self.go_opaque(&self.text(function), args, span)
     }
 
     /// What a variable outside of functions holds if it started with this value.
@@ -3457,7 +3536,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     if outside && (!cell.filled || cell.seen.is_some()) {
                         // Any number of these, and nothing else.
                         let mut all = cell.seen.map_or(vec![], |id| me.lists[id].clone());
-                        all.extend(new);
+                        all.extend(new.map(|(_, v)| (Guard::ALWAYS, v)));
                         me.lists.push(all);
                         let seen = Some(me.lists.len() - 1);
                         let cell = &mut me.library.go_mut().cells[id];
@@ -3488,7 +3567,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             let loaded = matches!(&value, Value::Object(o)
                 if o.fields.borrow().contains_key(LOADED));
             let map = &mut self.library.maps()[id];
-            let first = map.entries.is_empty() && map.like.is_none();
+            let first = map.entries.is_empty() && map.open.is_none();
             map.like = (first && loaded).then_some(value);
             self.library.maps()[id].open = Some("keys that a loop adds".into());
             return;

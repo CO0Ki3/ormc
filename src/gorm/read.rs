@@ -713,8 +713,14 @@ impl<'p> Library<'p> for Gorm<'p> {
         me.go_is_type(value, &ty)
     }
 
-    fn declare(me: &mut Me<'p>, name: &str, value: V<'p>, span: Span) -> V<'p> {
-        me.go_declare(name, value, span)
+    fn declare(
+        me: &mut Me<'p>,
+        name: &str,
+        value: V<'p>,
+        from: Option<&Expr>,
+        span: Span,
+    ) -> V<'p> {
+        me.go_declare(name, value, from, span)
     }
 
     fn join(me: &mut Me<'p>, guard: Guard, new: V<'p>, old: V<'p>) -> V<'p> {
