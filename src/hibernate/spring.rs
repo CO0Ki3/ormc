@@ -283,7 +283,8 @@ impl<'p> Repository<'_, 'p> {
         let start = query.clone();
         let entities = &self.model.entities;
         let mut find = |item: &Item| written_order(item, &start, &text_of, entities);
-        let guard = paged.add(&mut query, First::HasNone, span, &mut find);
+        let among = "by properties or names of the query";
+        let guard = paged.add(&mut query, First::HasNone, among, span, &mut find);
         self.send(query, guard, sent);
         if page {
             match count {
@@ -418,7 +419,8 @@ impl<'p> Repository<'_, 'p> {
             });
         let mut find = |item: &Item| build.order(item, is_plain);
         let paging = self.paging(function);
-        let guard = paging.add(&mut query, First::HasNone, span, &mut find);
+        let among = format!("by properties of {}", last(self.entity));
+        let guard = paging.add(&mut query, First::HasNone, &among, span, &mut find);
         self.send(query, guard, sent);
     }
 
@@ -602,9 +604,16 @@ impl Paging {
 
     /// Gives the condition for the query to be sent.
     ///
-    /// `first` tells when there is an offset. Repository methods with a query leave it out
+    /// `among` tells what an order can be, and `first` when there is an offset. Repository methods with a query leave it out
     /// if it is 0, and specifications do not.
-    pub fn add(&self, query: &mut Query, first: First, span: Span, find: Find) -> Guard {
+    pub fn add(
+        &self,
+        query: &mut Query,
+        first: First,
+        among: &str,
+        span: Span,
+        find: Find,
+    ) -> Guard {
         let holds = |text: String| Guard::atom(&text, Test::Holds(text.clone()));
         // One of them happens, and the query is only sent if one does.
         let named = |order: &Order| Guard::atom("the order asked for", Test::Is(order.text()));
@@ -647,10 +656,15 @@ impl Paging {
         for (guard, order, _) in cases {
             let items = match order {
                 Order::By(items) => items,
+                Order::Request => {
+                    let hole = format!("the order that the request asks for, {among}");
+                    add(guard, ClauseKind::OrderBy(vec![Expr::Hole(hole)]));
+                    continue;
+                }
                 Order::Open => {
-                    let hole = Expr::Hole(format!("the order that {sort} asks for"));
+                    let hole = format!("the order that {sort} asks for, {among}");
                     let guard = guard.and(holds(format!("{sort}.isSorted()")));
-                    add(guard, ClauseKind::OrderBy(vec![hole]));
+                    add(guard, ClauseKind::OrderBy(vec![Expr::Hole(hole)]));
                     continue;
                 }
             };

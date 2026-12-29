@@ -23,6 +23,8 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Order {
     By(Vec<Item>),
+    /// The one that a request asks for, which is never none.
+    Request,
     Open,
 }
 
@@ -45,8 +47,10 @@ pub type Orders = BTreeMap<Order, Page>;
 impl Order {
     /// As a developer would say it: `placedAt desc, id`.
     pub fn text(&self) -> String {
-        let Order::By(items) = self else {
-            return "another one".into();
+        let items = match self {
+            Order::By(items) => items,
+            Order::Request => return "one from the request".into(),
+            Order::Open => return "another one".into(),
         };
         let item = |i: &Item| {
             let direction = if i.descending { " desc" } else { "" };
@@ -105,6 +109,8 @@ pub struct Callers<'a, 'p> {
     references: BTreeSet<&'p str>,
     /// Whether Spring Data REST answers requests with the methods of any repository.
     is_published: bool,
+    /// Whether the program changes how the order of a request is read.
+    has_resolver: bool,
 }
 
 impl<'a, 'p> Callers<'a, 'p> {
@@ -113,6 +119,10 @@ impl<'a, 'p> Callers<'a, 'p> {
             names,
             sites: HashMap::new(),
             references: BTreeSet::new(),
+            has_resolver: program.files.iter().any(|f| {
+                let mut names = f.imports.iter().map(|i| last(&i.path));
+                names.any(|n| n.ends_with("HandlerMethodArgumentResolver"))
+            }),
             is_published: program.builds.iter().any(|b| b.contains("data-rest")),
         };
         for file in &program.files {
@@ -246,6 +256,9 @@ impl<'a, 'p> Callers<'a, 'p> {
         let Some(index) = function.params.iter().position(|p| p.name == name) else {
             return open();
         };
+        if let Some(orders) = self.requested(function, index, owner) {
+            return orders;
+        }
         if path.len() >= DEPTH
             || self.references.contains(&*function.name)
             || function.params.iter().any(|p| p.vararg)
@@ -299,6 +312,97 @@ impl<'a, 'p> Callers<'a, 'p> {
         }
         path.pop();
         if called { all } else { open() }
+    }
+
+    /// The method and those that it implements.
+    fn declarations(&self, function: &'p Function, owner: Option<Type<'p>>) -> Vec<&'p Function> {
+        let lineage = owner.map_or(vec![], |ty| self.names.lineage(ty));
+        let above = lineage.into_iter().flat_map(|t| &t.decl.functions);
+        let same = above
+            .filter(|f| f.name == function.name && f.params.len() == function.params.len())
+            .filter(|f| !std::ptr::eq(*f, function));
+        std::iter::once(function).chain(same).collect()
+    }
+
+    /// The orders of a method that answers requests: the default one, which is in the
+    /// source, and one from the request.
+    fn requested(
+        &self,
+        function: &'p Function,
+        index: usize,
+        owner: Option<Type<'p>>,
+    ) -> Option<Orders> {
+        const MAPPINGS: [&str; 6] = [
+            "RequestMapping",
+            "GetMapping",
+            "PostMapping",
+            "PutMapping",
+            "PatchMapping",
+            "DeleteMapping",
+        ];
+        let all = self.declarations(function, owner);
+        let mut names = all.iter().flat_map(|f| &f.annotations);
+        if self.has_resolver || !names.any(|a| MAPPINGS.contains(&last(&a.name))) {
+            return None;
+        }
+        let ty = last(&function.params[index].ty.as_ref()?.name);
+        if !matches!(ty, "Pageable" | "Sort") {
+            return None;
+        }
+        let annotations = all.iter().flat_map(|f| &f.params[index].annotations);
+        let mut default = None;
+        for a in annotations {
+            let name = last(&a.name);
+            let found = match name {
+                "PageableDefault" | "SortDefault" => self.default_order(a, owner?),
+                // Several of them in a list.
+                "SortDefaults" => None,
+                _ => continue,
+            };
+            // One for the order alone counts more than one for the page.
+            if default.is_none() || name.starts_with("Sort") {
+                default = Some(found);
+            }
+        }
+        let default = default.unwrap_or(Some(vec![])).map(Order::By);
+        let page = Page {
+            first: None,
+            is_paged: true,
+        };
+        let first = default.unwrap_or(Order::Open);
+        Some(Orders::from([(first, page), (Order::Request, page)]))
+    }
+
+    /// `@PageableDefault(sort = "placedAt", direction = Sort.Direction.DESC)`
+    fn default_order(&self, annotation: &'p Annotation, owner: Type<'p>) -> Option<Vec<Item>> {
+        let argument = |name: &str| {
+            let mut args = annotation.args.iter();
+            args.find(|a| a.name.as_deref() == Some(name))
+                .map(|a| &a.value)
+        };
+        let is_sort = last(&annotation.name) == "SortDefault";
+        let unnamed = || annotation.args.iter().find(|a| a.name.is_none());
+        // `value` of `@SortDefault` is another name for `sort`, and the size of a page.
+        let sort = argument("sort").or_else(|| {
+            let value = argument("value").or(unnamed().map(|a| &a.value));
+            value.filter(|_| is_sort)
+        });
+        let Some(sort) = sort else {
+            return Some(vec![]);
+        };
+        let descending = argument("direction").map_or(Some(false), direction)?;
+        let properties = match &sort.kind {
+            ExprKind::Array(items) => items.iter().collect(),
+            _ => vec![sort],
+        };
+        let item = |e: &Expr| {
+            Some(Item {
+                property: self.names.constant(owner, e)?,
+                descending,
+                ignores_case: false,
+            })
+        };
+        properties.into_iter().map(item).collect()
     }
 
     /// Whether something outside of the source calls it, such as a request.
@@ -643,7 +747,7 @@ impl<'a, 'p> Callers<'a, 'p> {
                             .map(|i| Item { descending, ..i })
                             .collect(),
                     ),
-                    Order::Open => Order::Open,
+                    other => other,
                 };
                 all.into_iter().map(|(o, page)| (turn(o), page)).collect()
             };
@@ -651,6 +755,16 @@ impl<'a, 'p> Callers<'a, 'p> {
                 ("getSort", []) => return self.value(object, at, path),
                 ("descending", []) => return turned(true),
                 ("ascending", []) => return turned(false),
+                // Only for a page without an order.
+                ("getSortOr", [other]) => {
+                    let mut all = self.value(object, at, path);
+                    if all.remove(&none()).is_some() {
+                        for (order, page) in self.value(&other.value, at, path) {
+                            add(&mut all, order, page);
+                        }
+                    }
+                    return all;
+                }
                 ("next" | "previousOrFirst", []) | ("withPage", [_]) => {
                     let all = self.value(object, at, path);
                     let page = |p: Page| Page { first: None, ..p };
@@ -665,6 +779,7 @@ impl<'a, 'p> Callers<'a, 'p> {
                                 (Order::By(a), Order::By(b)) => {
                                     Order::By(a.iter().chain(b).cloned().collect())
                                 }
+                                (Order::Request, _) | (_, Order::Request) => Order::Request,
                                 _ => Order::Open,
                             };
                             add(&mut all, both, ANY);

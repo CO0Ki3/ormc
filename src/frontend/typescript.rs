@@ -533,6 +533,7 @@ impl Reader<'_> {
                 ty,
                 default: n.child_by_field_name("value").map(|v| self.expr(v)),
                 vararg,
+                annotations: vec![],
             });
         }
         Parts {

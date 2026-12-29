@@ -95,7 +95,7 @@ fn an_order_from_outside_is_a_hole() {
         java("List<Item> findByPrice(int p, Sort sort);"),
         [
             "!sort.isSorted(): ITEM from item i1_0 where i1_0.price=?",
-            "sort.isSorted(): ITEM from item i1_0 where i1_0.price=? order by /* unknown: the order that sort asks for */"
+            "sort.isSorted(): ITEM from item i1_0 where i1_0.price=? order by /* unknown: the order that sort asks for, by properties of Item */"
         ]
     );
 }
@@ -309,4 +309,51 @@ class Page(private val all: Items) {
 }";
     let all = together(&[("R.kt", repository), ("S.kt", service)]);
     assert!(all.iter().any(|s| s.contains("unknown")), "{all:?}");
+}
+
+#[test]
+fn a_request_without_an_order_gets_the_default() {
+    let hole = "/* unknown: the order that the request asks for, by properties of Item */";
+    for (param, default) in [
+        ("Sort s", "none"),
+        ("@SortDefault(\"price\") Sort s", "i1_0.price"),
+        (
+            "@SortDefault(sort = {\"price\", \"id\"}, direction = Sort.Direction.DESC) Sort s",
+            "i1_0.price desc,i1_0.id desc",
+        ),
+        (
+            "@SortDefaults({}) Sort s",
+            "/* unknown: the order that sort asks for, by properties of Item */",
+        ),
+    ] {
+        let found = orders(&format!(
+            "@GetMapping(\"/items\") void a({param}) {{ items.findByPrice(1, s); }}"
+        ));
+        assert!(found.contains(&hole.to_string()), "{param}: {found:?}");
+        assert!(found.contains(&default.to_string()), "{param}: {found:?}");
+    }
+    // The method that is called is what counts, and not the one with the default.
+    let changed = orders(
+        "@GetMapping void a(@SortDefault(\"id\") Sort s) { items.findByPrice(1, s.and(Sort.by(\"price\"))); }",
+    );
+    assert_eq!(changed, ["i1_0.id,i1_0.price", hole]);
+}
+
+#[test]
+fn kotlin_gives_defaults_too() {
+    let repository = "package shop
+interface ItemRepository : JpaRepository<Item, Long> {
+    fun findByPrice(price: Int, page: Pageable): List<Item>
+}";
+    let controller = "package shop
+@RestController
+class Items(private val items: ItemRepository) {
+    @GetMapping(\"/items\")
+    fun all(@PageableDefault(size = 5, sort = [\"id\"], direction = Sort.Direction.DESC) page: Pageable) =
+        items.findByPrice(1, page)
+}";
+    let all = together(&[("R.kt", repository), ("C.kt", controller)]);
+    let default = |s: &&String| s.contains("order by i1_0.id desc");
+    assert_eq!(all.iter().filter(default).count(), 2, "{all:?}");
+    assert!(all.iter().all(|s| !s.contains("isPaged")), "{all:?}");
 }

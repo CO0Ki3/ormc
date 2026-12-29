@@ -490,6 +490,7 @@ fn params(outer: &Body, node: Node) -> (Vec<Param>, Vec<Stmt>) {
             ty,
             default: n.child_by_field_name("value").map(|n| outer.expr(n)),
             vararg: named.kind().ends_with("splat_pattern"),
+            annotations: vec![],
         })
     };
     let params = list.map_or(vec![], children);

@@ -819,7 +819,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     let mut query = self.library.queries[id].clone();
                     // Its callers are not asked, so there is nothing to find.
                     let find = &mut |_: &_| Err("an order".into());
-                    paging.add(&mut query, First::HasOffset, span, find);
+                    let among = format!("by properties of {}", last(&entity));
+                    paging.add(&mut query, First::HasOffset, &among, span, find);
                     self.library.queries[id] = query;
                 }
                 queries.push(id);

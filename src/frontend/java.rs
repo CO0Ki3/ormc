@@ -203,6 +203,7 @@ fn params(s: &Source, node: Node) -> Vec<Param> {
                 ty: ty.map(|t| type_ref(s.text(t))),
                 default: None,
                 vararg,
+                annotations: annotations(s, n),
             }
         })
         .collect()

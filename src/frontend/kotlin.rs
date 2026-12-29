@@ -76,9 +76,10 @@ fn modifier(s: &Source, node: Node, word: &str) -> bool {
 }
 
 fn annotations(s: &Source, node: Node) -> Vec<Annotation> {
-    let Some(holder) = child(node, "modifiers") else {
-        return vec![];
-    };
+    child(node, "modifiers").map_or(vec![], |holder| annotations_in(s, holder))
+}
+
+fn annotations_in(s: &Source, holder: Node) -> Vec<Annotation> {
     children(holder)
         .into_iter()
         .filter(|n| n.kind() == "annotation")
@@ -135,6 +136,7 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
                         ty: type_of(s, n),
                         default: after(n, "=").map(|v| Body { s }.expr(v)),
                         vararg: modifier(s, n, "vararg"),
+                        annotations: annotations(s, n),
                     };
                     if has_token(n, "val") || has_token(n, "var") {
                         decl.fields.push(Field {
@@ -274,15 +276,20 @@ fn params(s: &Source, node: Node) -> Vec<Param> {
         return vec![];
     };
     let (mut out, mut vararg): (Vec<Param>, _) = (vec![], false);
+    let mut annotations = vec![];
     for n in children(list) {
         match n.kind() {
-            "parameter_modifiers" => vararg = s.text(n).split_whitespace().any(|w| w == "vararg"),
+            "parameter_modifiers" => {
+                vararg = s.text(n).split_whitespace().any(|w| w == "vararg");
+                annotations = annotations_in(s, n);
+            }
             "parameter" => {
                 out.push(Param {
                     name: name_of(s, n),
                     ty: type_of(s, n),
                     default: None,
                     vararg: std::mem::take(&mut vararg),
+                    annotations: std::mem::take(&mut annotations),
                 });
             }
             _ => {

@@ -146,6 +146,8 @@ pub struct Param {
     pub ty: Option<TypeRef>,
     pub default: Option<Expr>,
     pub vararg: bool,
+    /// Not printed, since few of them say anything about a query.
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug)]

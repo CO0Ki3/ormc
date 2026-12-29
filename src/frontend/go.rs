@@ -704,6 +704,7 @@ impl Go<'_> {
                 ty: ty.clone(),
                 default: None,
                 vararg,
+                annotations: vec![],
             }));
         }
         out
