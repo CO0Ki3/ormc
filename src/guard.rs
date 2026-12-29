@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 /// One yes-or-no question about a value that is only known when the code runs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,17 +37,43 @@ struct Node {
     yes: u32,
 }
 
+/// More ways to answer the questions than this are no help to anybody, and there can be
+/// billions of them.
+const WAYS: usize = 1000;
+
 const NEVER: u32 = 0;
 const ALWAYS: u32 = 1;
+
+/// Mixes a few small numbers. The usual hasher takes most of the time in large functions,
+/// and keeps out attackers that there are none of here.
+#[derive(Default)]
+struct Quick(u64);
+
+impl Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.write_u32(u32::from(*b)));
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(n)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn finish(&self) -> u64 {
+        // The table looks at both ends.
+        self.0 ^ self.0 >> 32
+    }
+}
+
+type Quickly = BuildHasherDefault<Quick>;
 
 #[derive(Default)]
 struct Diagram {
     /// The first two stand for never and always.
     nodes: Vec<Node>,
-    known: HashMap<Node, u32>,
-    ands: HashMap<(u32, u32), u32>,
-    nots: HashMap<u32, u32>,
-    possible: HashMap<u32, bool>,
+    known: HashMap<Node, u32, Quickly>,
+    ands: HashMap<(u32, u32), u32, Quickly>,
+    nots: HashMap<u32, u32, Quickly>,
+    possible: HashMap<u32, bool, Quickly>,
     atoms: Vec<Atom>,
     numbers: HashMap<Atom, u32>,
     /// Steps left before a function counts as too entangled.
@@ -169,6 +196,7 @@ impl Diagram {
     /// The answers that lead to `always`.
     fn ways(&self, id: u32, way: &mut Vec<(u32, bool)>, out: &mut Vec<Vec<(u32, bool)>>) {
         match id {
+            _ if out.len() > WAYS => {}
             NEVER => {}
             ALWAYS => out.push(way.clone()),
             _ => {
@@ -199,6 +227,11 @@ fn diagram<T>(work: impl FnOnce(&mut Diagram) -> T) -> T {
 /// Allows this many steps from here on.
 pub fn allow(steps: usize) {
     diagram(|d| d.left = steps);
+}
+
+/// How many steps are left.
+pub fn left() -> usize {
+    diagram(|d| d.left)
 }
 
 /// Whether the steps are used up, and conditions since then are wrong.
@@ -341,7 +374,11 @@ impl std::fmt::Display for Guard {
             let turned: Vec<_> = no.iter().map(|(a, yes)| vec![(a.clone(), !yes)]).collect();
             return write!(f, "{}", describe(&turned));
         }
-        write!(f, "{}", describe(&ways(self)))
+        let ways = ways(self);
+        if ways.len() > WAYS {
+            return write!(f, "one of more than {WAYS} cases");
+        }
+        write!(f, "{}", describe(&ways))
     }
 }
 

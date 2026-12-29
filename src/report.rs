@@ -48,7 +48,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, usize) {
         one.query.atoms(&mut atoms);
         one.guard.atoms(&mut atoms);
         let mut add = |yes: BTreeSet<Atom>| {
-            if !one.guard.holds(&yes) {
+            if !one.guard.holds(&yes) || !one.query.exists(&yes, dialect) {
                 return;
             }
             let statement = one.query.write(&yes, dialect);

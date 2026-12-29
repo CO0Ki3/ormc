@@ -4,7 +4,7 @@
 //! side is recorded together with the condition that leads there. Nothing is
 //! ever run, and what cannot be followed becomes an unknown value with a reason.
 
-use crate::guard::{Atom, Guard, Test, allow, exhausted};
+use crate::guard::{Atom, Guard, Test, allow, exhausted, left};
 use crate::names::{Callee, Names, Type, last, parent};
 use crate::program::*;
 use crate::report::{Dialect, Statement};
@@ -28,6 +28,11 @@ pub trait Statements {
 
     /// Adds what an annotation around the query asks for. Few libraries need it.
     fn lock(&mut self, _mode: &str) {}
+
+    /// Whether there is such a statement at all. Some databases need one more.
+    fn exists(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> bool {
+        true
+    }
 
     /// The statement if exactly these questions are answered with yes.
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement;
@@ -189,6 +194,175 @@ pub trait Library<'p>: Sized {
 
     /// A query of which nothing is known but the reason for that.
     fn hole(&self, why: &str, span: Span) -> Box<dyn Statements>;
+
+    // ---- what only some languages and libraries need
+
+    /// A question whether a value is in a longer list than this stays one question.
+    const MANY: usize = usize::MAX;
+
+    /// A loop over a longer list than this is followed once, as if its length was not known.
+    const ROUNDS: usize = usize::MAX;
+
+    /// Steps for a call of a function that is followed on its own as well, and as many for
+    /// its conditions. Only what it gives back is of interest then.
+    const BESIDE: usize = usize::MAX;
+
+    /// Steps to work out the conditions of one function.
+    const TANGLE: usize = TANGLE;
+
+    /// Whether a loop starts with the values that a round before may have left, a value is
+    /// known from the place in a round where it is computed, and what is in a loop depends
+    /// on its test.
+    const CAREFUL: bool = false;
+
+    /// Whether a private function is followed on its own if nobody who calls it could be
+    /// followed as far as that, and what a function sends counts until it gets too hard.
+    const LEFTOVERS: bool = false;
+
+    /// Whether a function that calls itself is followed again.
+    const RECURSES: bool = true;
+
+    /// Whether code has to write `this` for its members, and a name alone means none.
+    const EXPLICIT: bool = false;
+
+    /// Whether the library has to know this file at all.
+    fn reads(_file: &File) -> bool {
+        true
+    }
+
+    /// Functions that a type inherits and that mean something else in it. They are
+    /// followed once more, as if the type had them.
+    fn inherited(_me: &Interpreter<'p, Self>, _ty: Type<'p>) -> Vec<Callee<'p>> {
+        vec![]
+    }
+
+    /// Whether the functions of a type only mean something in the types that inherit them.
+    fn is_template(_me: &Interpreter<'p, Self>, _ty: Type<'p>) -> bool {
+        false
+    }
+
+    /// What `this` is when a function is followed on its own, if not an object.
+    fn this(
+        _me: &Interpreter<'p, Self>,
+        _function: &'p Function,
+        _ty: Type<'p>,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// What is known of a parameter when a function is followed on its own.
+    fn parameter(
+        _me: &mut Interpreter<'p, Self>,
+        _file: &'p File,
+        _param: &'p Param,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// Gives the arguments the names of the parameters, where the language has rules of
+    /// its own for that.
+    fn arguments(
+        _me: &mut Interpreter<'p, Self>,
+        _callee: Callee<'p>,
+        args: Args<'p, Self::Part>,
+    ) -> Args<'p, Self::Part> {
+        args
+    }
+
+    /// The elements of a value with a star, if it is more than one known list.
+    fn spread(
+        _me: &mut Interpreter<'p, Self>,
+        _value: &Val<'p, Self>,
+    ) -> Option<Vec<(Guard, Val<'p, Self>)>> {
+        None
+    }
+
+    /// Whether a public function means something else with this argument than on its own.
+    fn is_specific(me: &Interpreter<'p, Self>, value: &Val<'p, Self>) -> bool {
+        me.is_part(value)
+    }
+
+    /// The value of a parameter of a lambda that the call does not give.
+    fn missing(_name: &str) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// `a.b.c`, where no variable has the name `a`.
+    fn path(
+        _me: &mut Interpreter<'p, Self>,
+        _path: &str,
+        _file: &'p File,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// A member of an object, before its fields are asked.
+    fn object_member(
+        _me: &mut Interpreter<'p, Self>,
+        _object: &Object<'p, Self::Part>,
+        _name: &str,
+        _span: Span,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// `object[index]`
+    fn index(
+        _me: &mut Interpreter<'p, Self>,
+        _object: &Val<'p, Self>,
+        _index: &Val<'p, Self>,
+        _span: Span,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// `object[index] = value`
+    fn set_index(
+        _me: &mut Interpreter<'p, Self>,
+        _object: &Val<'p, Self>,
+        _index: &Val<'p, Self>,
+        _value: Val<'p, Self>,
+    ) {
+    }
+
+    /// A field of an object gets a value.
+    fn assigned(
+        _me: &mut Interpreter<'p, Self>,
+        _object: &Object<'p, Self::Part>,
+        _name: &str,
+        _value: &Val<'p, Self>,
+    ) {
+    }
+
+    /// What a loop over a value gives, if its elements are not known one by one.
+    fn elements(
+        _me: &mut Interpreter<'p, Self>,
+        _values: &Val<'p, Self>,
+        _span: Span,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// One part instead of two, if the library can say in it when each of them counts.
+    fn merge(
+        _me: &Interpreter<'p, Self>,
+        _guard: &Guard,
+        _then: &Self::Part,
+        _otherwise: &Self::Part,
+    ) -> Option<Self::Part> {
+        None
+    }
+
+    /// What a variable is worth in and after a loop with an unknown number of rounds that
+    /// changes it. Only asked if the loops are `CAREFUL`.
+    fn varies(
+        _me: &Interpreter<'p, Self>,
+        name: &str,
+        _old: &Val<'p, Self>,
+        _span: Span,
+    ) -> Val<'p, Self> {
+        unknown(format!("{name} changes in a loop"))
+    }
 }
 
 #[derive(Clone)]
@@ -318,6 +492,10 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// Files that can make a part of a query, by their address.
     relevant: HashSet<*const File>,
     function: String,
+    /// The functions that are followed right now, one in the other.
+    running: Vec<&'p Function>,
+    /// Private functions that were followed to their end from somewhere, by their address.
+    reached: HashSet<*const Function>,
     depth: usize,
     steps: usize,
     /// `steps` must not go beyond this.
@@ -326,10 +504,11 @@ pub struct Interpreter<'p, L: Library<'p>> {
 }
 
 pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Sent> {
+    let files: Vec<&'p File> = program.files.iter().filter(|f| L::reads(f)).collect();
     let mut interpreter = Interpreter {
         library,
         program,
-        names: Names::new(program),
+        names: Names::of(&files),
         lists: vec![],
         sent: vec![],
         path: Guard::ALWAYS,
@@ -337,6 +516,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         given: Guard::ALWAYS,
         relevant: HashSet::new(),
         function: String::new(),
+        running: vec![],
+        reached: HashSet::new(),
         depth: 0,
         steps: 0,
         limit: STEPS,
@@ -344,8 +525,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
     };
     let types = interpreter.names.types.clone();
     let direct = |f: &&'p File| L::relevant(&interpreter, f);
-    let files = program.files.iter().filter(direct);
-    let mut relevant: HashSet<*const File> = files.map(|f| f as *const File).collect();
+    let direct = files.iter().copied().filter(direct);
+    let mut relevant: HashSet<*const File> = direct.map(|f| f as *const File).collect();
     for ty in &types {
         // What they inherit may be a query.
         let mut lineage = interpreter.names.lineage(*ty).into_iter();
@@ -355,7 +536,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
     }
     interpreter.relevant = relevant;
     let mut types = types.into_iter().peekable();
-    for file in &program.files {
+    let mut skipped = vec![];
+    for file in files {
         let mut owners = vec![None];
         // They are in the order of the files.
         while let Some(ty) = types.next_if(|t| std::ptr::eq(t.file, file)) {
@@ -368,19 +550,42 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         let mut called = None;
         for owner in owners {
             let functions = owner.map_or(&file.functions, |ty| &ty.decl.functions);
-            for function in functions {
+            let is_template = owner.is_some_and(|ty| L::is_template(&interpreter, ty));
+            for function in functions.iter().filter(|_| !is_template) {
                 if function.is_private {
                     let called = called.get_or_insert_with(|| called_names(file));
                     if called.contains(&function.name) {
+                        let owner = owner.map(|ty| ty.id);
+                        skipped.push(Callee {
+                            function,
+                            file,
+                            owner,
+                        });
                         continue;
                     }
                 }
-                interpreter.entry(Callee {
+                let callee = Callee {
                     function,
                     file,
                     owner: owner.map(|ty| ty.id),
-                });
+                };
+                interpreter.entry(callee, owner);
             }
+            if let Some(ty) = owner {
+                for callee in L::inherited(&interpreter, ty) {
+                    interpreter.entry(callee, owner);
+                }
+            }
+        }
+    }
+    for callee in skipped {
+        let reached = |me: &Interpreter<'p, L>| {
+            let function: *const Function = callee.function;
+            me.reached.contains(&function)
+        };
+        if L::LEFTOVERS && !reached(&interpreter) {
+            let owner = callee.owner.map(|id| interpreter.names.types[id]);
+            interpreter.entry(callee, owner);
         }
     }
     allow(usize::MAX);
@@ -437,12 +642,12 @@ pub fn unknown<'p, P>(why: impl Into<String>) -> Value<'p, P> {
 }
 
 impl<'p, L: Library<'p>> Interpreter<'p, L> {
-    fn entry(&mut self, callee: Callee<'p>) {
+    /// `owner` is the type that has the function, or inherits it.
+    fn entry(&mut self, callee: Callee<'p>, owner: Option<Type<'p>>) {
         let function = callee.function;
         if function.body.is_none() {
             return;
         }
-        let owner = callee.owner.map(|id| self.names.types[id]);
         self.library.reset();
         self.lists.clear();
         self.loops.clear();
@@ -454,8 +659,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             Some(ty) => format!("{}.{}", ty.decl.name, function.name),
             None => function.name.clone(),
         };
-        let this = owner.map(|ty| self.object(ty, "this".into(), false));
+        let this = owner.map(|ty| {
+            let this = L::this(self, function, ty);
+            this.unwrap_or_else(|| self.object(ty, "this".into(), false))
+        });
         let args = function.params.iter().map(|p| {
+            if let Some(value) = L::parameter(self, callee.file, p) {
+                return (p.name.clone(), value);
+            }
             let ty = match (&p.ty, p.vararg) {
                 (Some(ty), true) => Some(TypeRef {
                     name: "Array".into(),
@@ -474,10 +685,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             None => this,
         };
         let before = self.sent.len();
-        allow(TANGLE);
+        allow(L::TANGLE);
         self.run(callee, owner, this, vars);
         let tangled = exhausted();
-        if tangled {
+        if tangled && !L::LEFTOVERS {
             self.sent.truncate(before);
         }
         allow(usize::MAX);
@@ -542,6 +753,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let Some(body) = &callee.function.body else {
             return unknown(format!("{} has no body", callee.function.name));
         };
+        let again = !L::RECURSES
+            && self
+                .running
+                .iter()
+                .any(|f| std::ptr::eq(*f, callee.function));
+        if again {
+            return symbol(format!("{}(...)", callee.function.name));
+        }
         if self.depth >= DEPTH {
             return unknown(format!("{} calls itself", callee.function.name));
         }
@@ -558,7 +777,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             ty,
         });
         self.depth += 1;
+        self.running.push(callee.function);
         self.stmts(body, &scope);
+        self.running.pop();
+        if L::LEFTOVERS
+            && callee.function.is_private
+            && self.muted == 0
+            && self.steps <= self.limit
+            && !exhausted()
+        {
+            self.reached.insert(callee.function);
+        }
         self.depth -= 1;
         returned(&scope.frame)
     }
@@ -573,20 +802,39 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let vars = self.bind(&callee.function.params, args, callee, &this);
         // What a public function sends on its own is reported as its own query.
         let own = !callee.function.is_private
-            && !vars.values().any(|v| self.is_part(v))
-            && !matches!(this, Some(ref v) if self.is_part(v));
+            && !vars.values().any(|v| L::is_specific(self, v))
+            && !matches!(this, Some(ref v) if L::is_specific(self, v));
         let aside = !self.relevant.contains(&(callee.file as *const File))
             && !vars.values().any(|v| self.is_part(v));
-        let texts: Vec<_> = vars.values().map(|v| self.text(v)).collect();
+        // The order of a map is another one each time.
+        let mut names: Vec<&String> = vars.keys().collect();
+        let place = |name: &String| callee.function.params.iter().position(|p| p.name == *name);
+        names.sort_by_key(|name| (place(name).unwrap_or(usize::MAX), *name));
+        let texts: Vec<_> = names.iter().map(|n| self.text(&vars[*n])).collect();
         let object = this.as_ref().map(|this| self.text(this));
         let limit = self.limit;
         if aside {
             self.limit = limit.min(self.steps + ASIDE);
         }
+        let beside = own && L::BESIDE < usize::MAX;
+        let (budget, before) = (L::BESIDE.min(left()), left());
+        let mut changed = vec![];
+        if beside {
+            self.limit = self.limit.min(self.steps + L::BESIDE);
+            allow(budget);
+            changed.extend(vars.values().chain(&this).cloned());
+        }
         self.muted += own as usize;
         let value = self.run(callee, None, this, vars);
         self.muted -= own as usize;
-        let gave_up = aside && self.steps > self.limit;
+        let mut gave_up = (aside || beside) && self.steps > self.limit;
+        if beside {
+            gave_up |= exhausted();
+            allow(before - (budget - left()));
+            if gave_up {
+                self.forget(changed);
+            }
+        }
         self.limit = limit;
         if gave_up {
             let object = object.map_or(String::new(), |o| format!("{o}."));
@@ -596,6 +844,20 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         value
     }
 
+    /// Code that was followed only in part may have changed these.
+    fn forget(&mut self, values: Vec<Value<'p, L::Part>>) {
+        for value in values {
+            match value {
+                Value::Object(object) => object.fields.borrow_mut().clear(),
+                Value::List(id) => {
+                    let new = unknown("a list that a function changes");
+                    self.lists[id].push((self.path.clone(), new));
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn bind(
         &mut self,
         params: &'p [Param],
@@ -603,6 +865,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         callee: Callee<'p>,
         this: &Option<Value<'p, L::Part>>,
     ) -> HashMap<String, Value<'p, L::Part>> {
+        let args = L::arguments(self, callee, args);
         let mut vars = HashMap::new();
         let mut positional = vec![];
         for (name, value) in args {
@@ -695,7 +958,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
                 let mut vars = HashMap::new();
                 match &lambda.params {
-                    Some(params) => vars.extend(params.iter().cloned().zip(args)),
+                    Some(params) => {
+                        let rest = params.iter().skip(args.len());
+                        let rest = rest.filter_map(|p| Some((p.clone(), L::missing(p)?)));
+                        vars.extend(rest);
+                        vars.extend(params.iter().cloned().zip(args));
+                    }
                     None => vars.extend(args.into_iter().next().map(|v| ("it".to_string(), v))),
                 }
                 let scope = Rc::new(Scope {
@@ -922,7 +1190,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             StmtKind::Each { name, values, body } => {
                 let values = self.eval(values, scope);
                 match self.settle(values) {
-                    Value::List(id) => {
+                    Value::List(id) if self.lists[id].len() <= L::ROUNDS => {
                         for (guard, value) in self.lists[id].clone() {
                             self.under(guard, |me| {
                                 let round = me.nested(scope, Kind::Plain);
@@ -933,7 +1201,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         }
                     }
                     values => {
-                        let element = symbol(format!("each of {}", self.text(&values)));
+                        let element = L::elements(self, &values, stmt.span);
+                        let element = element
+                            .unwrap_or_else(|| symbol(format!("each of {}", self.text(&values))));
+                        self.vary(scope, None, body, stmt.span);
                         self.rounds(scope, |me, round| {
                             round.vars.borrow_mut().insert(name.clone(), element);
                             me.stmts(body, round);
@@ -941,12 +1212,23 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     }
                 }
             }
-            StmtKind::While { test, body, .. } => self.rounds(scope, |me, round| {
-                if let Some(test) = test {
-                    me.eval(test, round);
-                }
-                me.stmts(body, round);
-            }),
+            StmtKind::While { test, body, .. } => {
+                self.vary(scope, test.as_ref(), body, stmt.span);
+                self.rounds(scope, |me, round| {
+                    let test = test.as_ref().map(|test| me.eval(test, round));
+                    if let Some(test) = test
+                        && L::CAREFUL
+                    {
+                        let holds = me.truth(&test);
+                        me.under(holds, |me| {
+                            me.stmts(body, round);
+                            Value::Unit
+                        });
+                    } else {
+                        me.stmts(body, round);
+                    }
+                });
+            }
             StmtKind::Return { value, from } => {
                 let value = match value {
                     Some(value) => self.eval(value, scope),
@@ -1010,6 +1292,26 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
     }
 
+    /// Makes the variables uncertain that a loop changes.
+    fn vary(&self, scope: &Rc<Scope<'p, L::Part>>, test: Option<&Expr>, body: &[Stmt], span: Span) {
+        if !L::CAREFUL {
+            return;
+        }
+        let mut names = BTreeSet::new();
+        test.iter().for_each(|e| assigned_by(e, &mut names));
+        assigned(body, &mut names);
+        for name in names {
+            for s in scope.chain() {
+                let old = s.vars.borrow().get(name).cloned();
+                if let Some(old) = old {
+                    let new = L::varies(self, name, &old, span);
+                    s.vars.borrow_mut().insert(name.into(), new);
+                    break;
+                }
+            }
+        }
+    }
+
     /// An unknown number of rounds: followed once, with all changes to the outside unknown.
     fn rounds(
         &mut self,
@@ -1069,6 +1371,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let mut in_loop = false;
                 for s in scope.chain() {
                     let old = s.vars.borrow().get(name).cloned();
+                    if L::CAREFUL && s.kind == Kind::Loop && old.is_none() {
+                        // For the rest of this round. The loop has made the variable
+                        // around it uncertain already.
+                        let around = s.chain().find_map(|s| s.vars.borrow().get(name).cloned());
+                        let Some(around) = around else {
+                            break;
+                        };
+                        let new = choice(self.path.clone(), value, around);
+                        s.vars.borrow_mut().insert(name.clone(), new);
+                        return;
+                    }
                     if let Some(old) = old {
                         let new = if in_loop {
                             unknown(format!("{name} changes in a loop"))
@@ -1080,6 +1393,15 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     }
                     in_loop |= s.kind == Kind::Loop;
                 }
+                if L::EXPLICIT {
+                    // A name of the module. From here on, it has this value.
+                    if let Some(root) = scope.chain().last() {
+                        let old = unknown(format!("{name} has its value from elsewhere"));
+                        let new = choice(self.path.clone(), value, old);
+                        root.vars.borrow_mut().insert(name.clone(), new);
+                    }
+                    return;
+                }
                 if let Some(Value::Object(object)) = self.this(scope) {
                     object.fields.borrow_mut().insert(name.clone(), value);
                 }
@@ -1087,6 +1409,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             ExprKind::Member { object, name, .. } => {
                 let object = self.eval(object, scope);
                 if let Value::Object(object) = self.settle(object) {
+                    L::assigned(self, &object, name, &value);
                     let old = object.fields.borrow().get(name).cloned();
                     let new = match old {
                         Some(old) => choice(self.path.clone(), value, old),
@@ -1094,6 +1417,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     };
                     object.fields.borrow_mut().insert(name.clone(), new);
                 }
+            }
+            ExprKind::Index { object, index } => {
+                let object = self.eval(object, scope);
+                let index = self.eval(index, scope);
+                L::set_index(self, &object, &index, value);
             }
             _ => {}
         }
@@ -1135,8 +1463,23 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             1 if again => self.settle(flat.remove(0).1),
             1 => flat.remove(0).1,
             _ if again => self.settle(Value::Choice(flat)),
-            _ => Value::Choice(flat),
+            _ => match self.merged(&flat) {
+                Some(part) => Value::Part(part),
+                None => Value::Choice(flat),
+            },
         }
+    }
+
+    /// All alternatives as one part, if the library knows how.
+    fn merged(&self, items: &[(Guard, Value<'p, L::Part>)]) -> Option<L::Part> {
+        let mut items = items.iter().rev();
+        let (_, Value::Part(last)) = items.next()? else {
+            return None;
+        };
+        items.try_fold(last.clone(), |rest, (guard, value)| match value {
+            Value::Part(part) => L::merge(self, guard, part, &rest),
+            _ => None,
+        })
     }
 
     /// Does the same with every alternative.
@@ -1292,12 +1635,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     return value;
                 }
                 let object = self.eval(object, scope);
-                let safe = *safe;
+                let (safe, span) = (*safe, expr.span);
                 self.each(object, &mut |me, object| match object {
                     Value::Null if safe => Value::Null,
                     object => {
                         let null = me.is_null(&object);
-                        let value = me.under(null.clone().negate(), |me| me.member(&object, name));
+                        let value = me.under(null.clone().negate(), |me| {
+                            me.member_at(&object, name, span)
+                        });
                         if safe {
                             choice(null, Value::Null, value)
                         } else {
@@ -1355,6 +1700,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         n.parse().ok().and_then(|n: usize| self.lists[*id].get(n))
                 {
                     return value.clone();
+                }
+                if let Some(value) = L::index(self, &object, &index, expr.span) {
+                    return value;
                 }
                 if let Value::Part(_) = &object {
                     // `root["name"]` in Kotlin.
@@ -1571,7 +1919,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         {
             return value;
         }
-        if let (BinaryOp::In | BinaryOp::NotIn, Value::List(id)) = (op, &right) {
+        if let (BinaryOp::In | BinaryOp::NotIn, Value::List(id)) = (op, &right)
+            && self.lists[*id].len() <= L::MANY
+        {
             let items = self.lists[*id].clone();
             let found = items.iter().fold(Guard::NEVER, |found, (guard, item)| {
                 found.or(guard.clone().and(self.equal(&left, item)))
@@ -1602,14 +1952,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         for arg in args {
             let value = self.eval(&arg.value, scope);
             let value = self.settle(value);
-            match (arg.spread, &value) {
-                (true, Value::List(id)) => {
-                    for (guard, value) in self.lists[*id].clone() {
+            let items = match &value {
+                _ if !arg.spread => None,
+                Value::List(id) => Some(self.lists[*id].clone()),
+                value => L::spread(self, value),
+            };
+            match items {
+                Some(items) => {
+                    for (guard, value) in items {
                         // What is not in the array adds nothing.
                         out.push((None, choice(guard, value, Value::Null)));
                     }
                 }
-                _ => out.push((arg.name.clone(), value)),
+                None => out.push((arg.name.clone(), value)),
             }
         }
         out
@@ -1618,7 +1973,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     // ---- names
 
     /// `a.b.QOrder.order` or `java.util.Objects`, where the first name is a package.
-    fn qualified(&self, expr: &Expr, scope: &Rc<Scope<'p, L::Part>>) -> Option<Value<'p, L::Part>> {
+    fn qualified(
+        &mut self,
+        expr: &Expr,
+        scope: &Rc<Scope<'p, L::Part>>,
+    ) -> Option<Value<'p, L::Part>> {
         fn path(expr: &Expr) -> Option<String> {
             match &expr.kind {
                 ExprKind::Name(name) => Some(name.clone()),
@@ -1628,14 +1987,23 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         let path = path(expr)?;
         let first = path.split('.').next()?;
+        let declared = || {
+            let mut scopes = scope.chain();
+            scopes.any(|s| s.vars.borrow().contains_key(first))
+        };
+        if path.contains('.')
+            && !declared()
+            && let Some(value) = L::path(self, &path, scope.file)
+        {
+            return Some(value);
+        }
         let upper = |s: &str| s.starts_with(char::is_uppercase);
         // Only a package starts a longer path with a name that nothing declares.
         if !path.contains('.') || upper(first) || !upper(last(&path)) || upper(last(parent(&path)))
         {
             return None;
         }
-        let declared = scope.chain().any(|s| s.vars.borrow().contains_key(first));
-        (!declared && !path.split('.').rev().skip(1).any(upper))
+        (!declared() && !path.split('.').rev().skip(1).any(upper))
             .then(|| Value::Type(last(&path).into()))
     }
 
@@ -1645,13 +2013,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             if let Some(value) = found {
                 return self.settle(value);
             }
-            if let Some(this) = &s.this
+            if !L::EXPLICIT
+                && let Some(this) = &s.this
                 && let Some(value) = self.own_member(this, name)
             {
                 return value;
             }
         }
-        let mut around = scope.ty;
+        let mut around = scope.ty.filter(|_| !L::EXPLICIT);
         while let Some(ty) = around {
             if ty.decl.constants.iter().any(|c| c.name == name) {
                 return Value::Constant(name.into(), Some(ty));
@@ -1735,39 +2104,66 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         ty: Option<Type<'p>>,
         text: &str,
     ) -> Value<'p, L::Part> {
-        let body = field.getter.as_ref();
         if self.depth >= DEPTH {
             return unknown(format!("{} depends on itself", field.name));
         }
-        if field.init.is_some() || body.is_some() {
-            let scope = Rc::new(Scope {
-                vars: RefCell::default(),
-                outer: None,
-                this: ty.map(|ty| self.object(ty, "this".into(), false)),
-                kind: Kind::Function,
-                frame: Rc::default(),
-                label: None,
-                file,
-                ty,
-            });
-            self.depth += 1;
-            let value = match (&field.init, body) {
-                (_, Some(body)) => {
-                    self.stmts(body, &scope);
-                    returned(&scope.frame)
-                }
-                (Some(init), _) => self.eval(init, &scope),
-                _ => unreachable!(),
-            };
-            self.depth -= 1;
-            return value;
+        if field.init.is_some() || field.getter.is_some() {
+            let this = ty.map(|ty| self.object(ty, "this".into(), false));
+            return self.field_of(field, file, ty, this);
         }
         self.typed(file, field.ty.as_ref(), text)
     }
 
+    /// What a field with a value or a getter gives if `this` is something else than an
+    /// object of its type.
+    pub fn field_of(
+        &mut self,
+        field: &'p Field,
+        file: &'p File,
+        ty: Option<Type<'p>>,
+        this: Option<Value<'p, L::Part>>,
+    ) -> Value<'p, L::Part> {
+        if self.depth >= DEPTH {
+            return unknown(format!("{} depends on itself", field.name));
+        }
+        let scope = Rc::new(Scope {
+            vars: RefCell::default(),
+            outer: None,
+            this,
+            kind: Kind::Function,
+            frame: Rc::default(),
+            label: None,
+            file,
+            ty,
+        });
+        self.depth += 1;
+        let value = match (&field.init, &field.getter) {
+            (_, Some(body)) => {
+                self.stmts(body, &scope);
+                returned(&scope.frame)
+            }
+            (Some(init), _) => self.eval(init, &scope),
+            _ => unknown(format!("{} has no value", field.name)),
+        };
+        self.depth -= 1;
+        value
+    }
+
     pub fn member(&mut self, object: &Value<'p, L::Part>, name: &str) -> Value<'p, L::Part> {
+        self.member_at(object, name, Span::NOWHERE)
+    }
+
+    fn member_at(
+        &mut self,
+        object: &Value<'p, L::Part>,
+        name: &str,
+        span: Span,
+    ) -> Value<'p, L::Part> {
         match object {
             Value::Object(o) => {
+                if let Some(value) = L::object_member(self, o, name, span) {
+                    return value;
+                }
                 if let Some(value) = o.fields.borrow().get(name) {
                     return value.clone();
                 }
@@ -1864,10 +2260,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         for s in scope.chain() {
             let found = s.vars.borrow().get(name).cloned();
             if let Some(value) = found {
+                if L::EXPLICIT && matches!(value, Value::Part(_) | Value::Type(_)) {
+                    // A class can be in a variable like anything else.
+                    return L::call(self, value, "invoke", args, span);
+                }
                 let args = args.into_iter().map(|(_, v)| v).collect();
                 return self.apply(&value, args);
             }
-            let Some(this) = &s.this else {
+            let Some(this) = s.this.as_ref().filter(|_| !L::EXPLICIT) else {
                 continue;
             };
             match self.settle(this.clone()) {
@@ -1887,7 +2287,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
             }
         }
-        let mut around = scope.ty;
+        let mut around = scope.ty.filter(|_| !L::EXPLICIT);
         while let Some(ty) = around {
             if let Some(callee) = self.names.method(ty, name, args.len()) {
                 let this = self.object(ty, "this".into(), false);
@@ -2074,7 +2474,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     /// The query goes to the database, under the current condition.
     pub fn send(&mut self, query: Box<dyn Statements>, span: Span) {
-        if self.muted == 0 {
+        // Conditions are not to be trusted after the last step.
+        let trusted = !L::LEFTOVERS || !exhausted();
+        if self.muted == 0 && trusted {
             self.sent.push(Sent {
                 function: self.function.clone(),
                 span,
@@ -2100,6 +2502,74 @@ pub fn choice<'p, P>(guard: Guard, then: Value<'p, P>, otherwise: Value<'p, P>) 
         Guard::ALWAYS => then,
         Guard::NEVER => otherwise,
         guard => Value::Choice(vec![(guard, then), (Guard::ALWAYS, otherwise)]),
+    }
+}
+
+/// The names that statements give another value.
+fn assigned<'s>(stmts: &'s [Stmt], out: &mut BTreeSet<&'s str>) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Assign { target, value } => {
+                if let ExprKind::Name(name) = &target.kind {
+                    out.insert(name);
+                }
+                assigned_by(value, out);
+            }
+            StmtKind::Expr(e) | StmtKind::Throw(e) => assigned_by(e, out),
+            StmtKind::Let { init, .. } => init.iter().for_each(|e| assigned_by(e, out)),
+            StmtKind::Return { value, .. } => value.iter().for_each(|e| assigned_by(e, out)),
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                assigned_by(cond, out);
+                assigned(then, out);
+                assigned(otherwise, out);
+            }
+            StmtKind::Each { values, body, .. } => {
+                assigned_by(values, out);
+                assigned(body, out);
+            }
+            StmtKind::While { test, body, .. } => {
+                test.iter().for_each(|e| assigned_by(e, out));
+                assigned(body, out);
+            }
+            StmtKind::Try {
+                body,
+                handlers,
+                finally,
+            } => {
+                assigned(body, out);
+                handlers.iter().for_each(|h| assigned(h, out));
+                assigned(finally, out);
+            }
+            StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Unknown(_) => {}
+        }
+    }
+}
+
+/// An assignment can also stand inside of an expression.
+fn assigned_by<'s>(e: &'s Expr, out: &mut BTreeSet<&'s str>) {
+    match &e.kind {
+        ExprKind::Block(stmts) => assigned(stmts, out),
+        ExprKind::Unary { value, .. } => assigned_by(value, out),
+        ExprKind::Binary { left, right, .. } => {
+            assigned_by(left, out);
+            assigned_by(right, out);
+        }
+        ExprKind::Call { object, args, .. } => {
+            object.iter().for_each(|e| assigned_by(e, out));
+            args.iter().for_each(|a| assigned_by(&a.value, out));
+        }
+        ExprKind::Cond {
+            cond,
+            then,
+            otherwise,
+        } => [cond, then, otherwise]
+            .into_iter()
+            .for_each(|e| assigned_by(e, out)),
+        _ => {}
     }
 }
 
