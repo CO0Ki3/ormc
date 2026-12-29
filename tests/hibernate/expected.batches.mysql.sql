@@ -1,6 +1,6 @@
 -- Queries.adSpaces
-select a1_0.id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name from ad a1_0 left join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) left join maker m1_0 on m1_0.id=o1_0.maker_id where a1_0.id in (?,?,?,?,?,?,?,?,?,?)
-select a1_0.id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name from ad a1_0 left join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) left join maker m1_0 on m1_0.id=o1_0.maker_id where a1_0.id=?
+select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) left join maker m1_0 on m1_0.id=o1_0.maker_id where a1_0.id in (?,?,?,?,?,?,?,?,?,?)
+select a1_0.id,a1_0.offer_id,o1_0.id,o1_0.hidden,o1_0.leaflet_id,m1_0.id,m1_0.name from ad a1_0 join offer o1_0 on o1_0.id=a1_0.offer_id and (o1_0.hidden = 0) left join maker m1_0 on m1_0.id=o1_0.maker_id where a1_0.id=?
 select as1_0.id,as1_0.ad_id from ad_space as1_0 where as1_0.id<=?
 -- Queries.ads
 select a1_0.id,a1_0.offer_id from ad a1_0 where a1_0.id<=?

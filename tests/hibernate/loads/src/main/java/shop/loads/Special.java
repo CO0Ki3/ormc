@@ -1,6 +1,7 @@
 package shop.loads;
 
 import jakarta.persistence.*;
+import jakarta.validation.constraints.NotNull;
 import java.util.*;
 import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.Fetch;
@@ -177,7 +178,7 @@ class Leaflet {
 @Entity
 class Ad {
     @Id Long id;
-    @ManyToOne Offer offer;
+    @ManyToOne @NotNull Offer offer;
 }
 
 @Entity

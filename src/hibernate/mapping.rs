@@ -876,7 +876,7 @@ fn last_name(e: &ExprKind) -> Option<&str> {
 
 /// What the annotations of a property say about loading, with the defaults of JPA. What
 /// cannot be read is not taken for the default.
-fn loading(annotations: &[Annotation], ty: Option<&TypeRef>) -> Option<Loading> {
+fn loading(annotations: &[Annotation], ty: Option<&TypeRef>, file: &File) -> Option<Loading> {
     let has = |name: &str| annotation(annotations, name);
     let one = has("ManyToOne").or(has("OneToOne"));
     let many = has("OneToMany").or(has("ManyToMany"));
@@ -917,7 +917,10 @@ fn loading(annotations: &[Annotation], ty: Option<&TypeRef>) -> Option<Loading> 
         let said = has(annotation).and_then(|a| value(a, name));
         matches!(said, Some(ExprKind::Literal(Literal::Bool(b))) if *b == wanted)
     };
-    let required = is("ManyToOne", "optional", false)
+    // Others have an annotation of this name that Hibernate takes no notice of.
+    let constraints = |i: &Import| i.path.contains("validation.constraints");
+    let required = has("NotNull").is_some_and(|_| file.imports.iter().any(constraints))
+        || is("ManyToOne", "optional", false)
         || is("OneToOne", "optional", false)
         || is("JoinColumn", "nullable", false)
         || has("MapsId").or(has("Id")).is_some();
@@ -968,7 +971,7 @@ fn batches(settings: &[String]) -> bool {
 }
 
 /// Whether a plugin of Kotlin opens the classes of entities, which are final without it.
-/// `None` if no file says how the program is built.
+/// `None` if the build files do not say.
 fn opened(builds: &[String]) -> Option<bool> {
     let opens = |text: &String| {
         let blocks = text.split("allOpen").skip(1);
@@ -978,7 +981,46 @@ fn opened(builds: &[String]) -> Option<bool> {
             .chain(options)
             .any(|part| part.contains("persistence.Entity"))
     };
-    (!builds.is_empty()).then(|| builds.iter().any(opens))
+    if builds.is_empty() {
+        return None;
+    }
+    if builds.iter().any(opens) {
+        return Some(true);
+    }
+    let names = ["plugin.jpa", "kotlin-jpa", "<plugin>jpa"];
+    let is_named = |text: &String| names.iter().any(|name| text.contains(name));
+    if !builds.iter().any(is_named) {
+        return Some(false);
+    }
+    // The plugin for JPA does it from this version on.
+    let versions = builds.iter().flat_map(|text| text.lines());
+    let newest = versions.filter_map(kotlin_version).max()?;
+    Some(newest >= (2, 3, 20))
+}
+
+/// The version of Kotlin in a line of a build file. Many libraries have the word in their
+/// name as well.
+fn kotlin_version(line: &str) -> Option<(u32, u32, u32)> {
+    let line = line.trim().to_lowercase();
+    let is_there = [
+        "kotlin(",
+        "org.jetbrains.kotlin",
+        "kotlinversion",
+        "kotlin_version",
+        "kotlin.version",
+    ];
+    let starts = ["kotlin =", "kotlin="];
+    if line.contains("kotlinx")
+        || !is_there.iter().any(|name| line.contains(name))
+            && !starts.iter().any(|name| line.starts_with(name))
+    {
+        return None;
+    }
+    let is_part = |c: char| c.is_ascii_digit() || c == '.';
+    line.split(|c| !is_part(c)).find_map(|word| {
+        let mut numbers = word.split('.').map(|n| n.parse().ok());
+        Some((numbers.next()??, numbers.next()??, numbers.next()??))
+    })
 }
 
 /// The name in `@JoinColumn(name = "...")`, alone or as the only one in a list.
@@ -1184,7 +1226,7 @@ fn property<'p>(field: &Field, of: Type<'p>, reader: &Reader<'_, 'p>) -> Propert
                 _ => false,
             }),
         kind,
-        loading: loading(&annotations, ty),
+        loading: loading(&annotations, ty, of.file),
     }
 }
 
@@ -1341,5 +1383,78 @@ mod tests {
         );
         let order = &model.entities["Order"];
         assert_eq!(columns(&order.properties), ["order_id", "customer_id"]);
+    }
+
+    #[test]
+    fn when_associations_are_loaded() {
+        let model = model(
+            "@Entity class Order { @Id Long id;
+                 @ManyToOne Customer a; @OneToOne(fetch = FetchType.LAZY) Customer b;
+                 @OneToMany(mappedBy = \"order\") List<Line> c;
+                 @ManyToMany(fetch = FetchType.EAGER) Set<Tag> d;
+                 @ManyToOne(fetch = Settings.HOW) Customer e;
+                 @ManyToOne(fetch = LAZY, optional = false) Customer f;
+                 @ManyToOne(fetch = LAZY) @Fetch(FetchMode.JOIN) Customer g; int h; }
+             @Entity class Customer { @Id Long id; }",
+        );
+        let loading = |name| {
+            model.entities["Order"]
+                .property(name)
+                .unwrap()
+                .loading
+                .as_ref()
+        };
+        let fetch = |name| loading(name).unwrap().fetch.clone();
+        for name in ["a", "d", "g"] {
+            assert_eq!(fetch(name), Fetch::AtOnce, "{name}");
+        }
+        for name in ["b", "c", "f"] {
+            assert_eq!(fetch(name), Fetch::Later, "{name}");
+        }
+        assert_eq!(fetch("e"), Fetch::Unknown("the fetch type".into()));
+        assert!(loading("f").unwrap().required && !loading("a").unwrap().required);
+        assert_eq!(loading("h"), None);
+    }
+
+    #[test]
+    fn classes_that_a_plugin_opens() {
+        let opened =
+            |texts: &[&str]| opened(&texts.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let open = "allOpen {\n annotation(\"jakarta.persistence.Entity\")\n}";
+        let other = "allOpen { annotation(\"shop.Open\") }\nnoArg { annotation(\"jakarta.persistence.Entity\") }";
+        let jpa =
+            |version| format!("kotlin(\"jvm\") version \"{version}\"\nkotlin(\"plugin.jpa\")");
+        assert_eq!(opened(&[]), None);
+        assert_eq!(opened(&["", open]), Some(true));
+        assert_eq!(opened(&[other]), Some(false));
+        assert_eq!(opened(&[&jpa("2.3.0")]), Some(false));
+        assert_eq!(opened(&[&jpa("2.3.20")]), Some(true));
+        let elsewhere =
+            "kotlin(\"plugin.jpa\")\nimplementation(\"a:jackson-module-kotlin:2.15.2\")";
+        assert_eq!(opened(&[elsewhere]), None);
+        assert_eq!(opened(&[elsewhere, "kotlinVersion=1.9.25"]), Some(false));
+    }
+
+    #[test]
+    fn a_setting_turns_batches_on() {
+        for (text, is_on) in [
+            ("spring:\n  jpa:\n    default_batch_fetch_size: 100", true),
+            (
+                "spring.jpa.properties.hibernate.default_batch_fetch_size=1",
+                false,
+            ),
+            (
+                "  \"[hibernate.default_batch_fetch_size]\": ${SIZE:100}",
+                true,
+            ),
+            (
+                "<property name=\"hibernate.default_batch_fetch_size\" value=\"50\"/>",
+                true,
+            ),
+            ("# default_batch_fetch_size: 100", false),
+            ("max_fetch_depth: 3", false),
+        ] {
+            assert_eq!(batches(&[text.into()]), is_on, "{text}");
+        }
     }
 }

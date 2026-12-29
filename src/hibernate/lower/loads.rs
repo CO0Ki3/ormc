@@ -293,9 +293,9 @@ impl<'m> Open<'m> {
                 Err(format!("the column of {name}"))
             }
             PropertyKind::ToOne { entity, .. } => match model.entities.get(entity) {
-                None => Err(format!("the entity {entity}")),
+                None => Err(format!("the entity that {name} leads to")),
                 Some(e) if loading.fetch == Fetch::Later && e.is_final.is_none() => {
-                    let why = "is open, which no build file says";
+                    let why = "is open, which the build files do not say";
                     Err(format!("whether the class {} {why}", e.name))
                 }
                 Some(e) => match &loading.refers_to {
@@ -651,7 +651,7 @@ impl<'m> Loader<'m> {
         source.alias = format!("{base}_{}", source.link.is_some() as usize);
         let entity = self.lowering.entity(&source.entity);
         if source.values.is_none() && entity.is_none() {
-            why = why.or(Some(format!("the entity {}", source.entity)));
+            why = why.or(Some(format!("the entity that {} leads to", property.name)));
         }
         if let Some(entity) = entity {
             for why in &entity.holes {

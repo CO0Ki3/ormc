@@ -99,9 +99,10 @@ fn read(paths: &[String]) -> Result<Program, String> {
     Ok(program)
 }
 
-const BUILDS: [&str; 4] = [
+const BUILDS: [&str; 5] = [
     "build.gradle",
     "build.gradle.kts",
+    "gradle.properties",
     "pom.xml",
     "libs.versions.toml",
 ];
