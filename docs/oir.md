@@ -10,7 +10,7 @@ ormc --emit sql src/main/java -o shop.oir      # or once there are statements
 ormc shop.oir --database postgresql            # go on from a file
 ```
 
-**Status:** `sql` works, in both directions. The rest is the design. The table of
+**Status:** `prog` and `sql` work, in both directions. The rest is the design. The table of
 dialects says what is built.
 
 | I have | I write | I get |
@@ -73,7 +73,7 @@ them to look alike. A file can have several, and says the version of each.
 | Dialect | What it holds | Status |
 | --- | --- | --- |
 | `sql` | statements as text in pieces, what follows them, and holes | works |
-| `prog` | the program: types, functions, branches, loops, calls | next |
+| `prog` | the program: types, functions, branches, loops, calls | works |
 | `schema` | tables with columns, keys and references | third, with a check that uses it |
 | `hibernate` | entities, and queries over them | later |
 | `sqlalchemy` | tables, classes, and queries of a session | later |

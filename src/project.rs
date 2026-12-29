@@ -14,7 +14,7 @@ const BUILDS: [&str; 5] = [
 ];
 
 /// The build files in the folders and, since those may be `src/main`, above them.
-pub fn builds(paths: &[String]) -> Vec<String> {
+fn builds(paths: &[String]) -> Vec<String> {
     let mut found = vec![];
     for path in paths.iter().filter_map(|p| std::fs::canonicalize(p).ok()) {
         for above in above(&path) {
@@ -29,9 +29,9 @@ pub fn builds(paths: &[String]) -> Vec<String> {
     found.dedup();
     let texts = found.iter().filter_map(|p| {
         let text = read(p)?;
-        // There can be passwords for other servers in it.
+        // What else is in there says nothing about how this program is built.
         Some(match name(p) {
-            "gradle.properties" => kotlin_version(&text),
+            "gradle.properties" => kotlin_lines(&text),
             _ => text,
         })
     });
@@ -39,7 +39,7 @@ pub fn builds(paths: &[String]) -> Vec<String> {
 }
 
 /// Only the lines with the version of Kotlin.
-fn kotlin_version(text: &str) -> String {
+fn kotlin_lines(text: &str) -> String {
     let is_version = |line: &&str| {
         let key = line.split(['=', ':']).next().unwrap_or("").to_lowercase();
         key.contains("kotlin") && key.contains("version")
@@ -48,8 +48,72 @@ fn kotlin_version(text: &str) -> String {
     lines.join("\n")
 }
 
-/// The settings that matter here, from the files that are not for tests. They are in a
-/// folder next to the code, so it is looked for above the given folders as well.
+/// What the texts of build files say.
+pub fn facts(builds: &[String]) -> Settings {
+    let names = |library: &str| builds.iter().any(|text| text.contains(library));
+    Settings {
+        batches: false,
+        spring_data_rest: names("data-rest"),
+        jsqlparser: names("jsqlparser"),
+        kotlin_opens_entities: opened(builds),
+    }
+}
+
+/// Whether a plugin of Kotlin opens the classes of entities, which are final without it.
+/// `None` if the build files do not say.
+fn opened(builds: &[String]) -> Option<bool> {
+    let opens = |text: &String| {
+        let blocks = text.split("allOpen").skip(1);
+        let blocks = blocks.map(|rest| rest.split('}').next().unwrap_or(rest));
+        let options = text.lines().filter(|l| l.contains("all-open:"));
+        blocks
+            .chain(options)
+            .any(|part| part.contains("persistence.Entity"))
+    };
+    if builds.is_empty() {
+        return None;
+    }
+    if builds.iter().any(opens) {
+        return Some(true);
+    }
+    let names = ["plugin.jpa", "kotlin-jpa", "<plugin>jpa"];
+    let is_named = |text: &String| names.iter().any(|name| text.contains(name));
+    if !builds.iter().any(is_named) {
+        return Some(false);
+    }
+    // The plugin for JPA does it from this version on.
+    let versions = builds.iter().flat_map(|text| text.lines());
+    let newest = versions.filter_map(kotlin_version).max()?;
+    Some(newest >= (2, 3, 20))
+}
+
+/// The version of Kotlin in a line of a build file. Many libraries have the word in their
+/// name as well.
+fn kotlin_version(line: &str) -> Option<(u32, u32, u32)> {
+    let line = line.trim().to_lowercase();
+    let is_there = [
+        "kotlin(",
+        "org.jetbrains.kotlin",
+        "kotlinversion",
+        "kotlin_version",
+        "kotlin.version",
+    ];
+    let starts = ["kotlin =", "kotlin="];
+    if line.contains("kotlinx")
+        || !is_there.iter().any(|name| line.contains(name))
+            && !starts.iter().any(|name| line.starts_with(name))
+    {
+        return None;
+    }
+    let is_part = |c: char| c.is_ascii_digit() || c == '.';
+    line.split(|c| !is_part(c)).find_map(|word| {
+        let mut numbers = word.split('.').map(|n| n.parse().ok());
+        Some((numbers.next()??, numbers.next()??, numbers.next()??))
+    })
+}
+
+/// What the files around the code say, of which none are for tests. Those that configure it
+/// are in a folder next to the code, so it is looked for above the given folders as well.
 pub fn settings(paths: &[String]) -> Settings {
     let mut found = vec![];
     for path in paths.iter().filter_map(|p| std::fs::canonicalize(p).ok()) {
@@ -69,6 +133,7 @@ pub fn settings(paths: &[String]) -> Settings {
     found.retain(|p| is_config(name(p)));
     Settings {
         batches: found.iter().filter_map(|p| read(p)).any(|t| batches(&t)),
+        ..facts(&builds(paths))
     }
 }
 
@@ -206,6 +271,7 @@ mod tests {
                 &["steps"],
                 &["--database", "postgresql"],
                 &["--emit", "sql"],
+                &["--emit", "prog"],
             ];
             for command in commands {
                 let mut args: Vec<String> = command.iter().map(|a| a.to_string()).collect();
@@ -263,5 +329,24 @@ mod tests {
         );
         assert!(!settings(&[folder.path("")]).batches);
         assert!(!settings(&[folder.path("src/test/java")]).batches);
+    }
+
+    #[test]
+    fn classes_that_a_plugin_opens() {
+        let opened =
+            |texts: &[&str]| opened(&texts.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        let open = "allOpen {\n annotation(\"jakarta.persistence.Entity\")\n}";
+        let other = "allOpen { annotation(\"shop.Open\") }\nnoArg { annotation(\"jakarta.persistence.Entity\") }";
+        let jpa =
+            |version| format!("kotlin(\"jvm\") version \"{version}\"\nkotlin(\"plugin.jpa\")");
+        assert_eq!(opened(&[]), None);
+        assert_eq!(opened(&["", open]), Some(true));
+        assert_eq!(opened(&[other]), Some(false));
+        assert_eq!(opened(&[&jpa("2.3.0")]), Some(false));
+        assert_eq!(opened(&[&jpa("2.3.20")]), Some(true));
+        let elsewhere =
+            "kotlin(\"plugin.jpa\")\nimplementation(\"a:jackson-module-kotlin:2.15.2\")";
+        assert_eq!(opened(&[elsewhere]), None);
+        assert_eq!(opened(&[elsewhere, "kotlinVersion=1.9.25"]), Some(false));
     }
 }

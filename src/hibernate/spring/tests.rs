@@ -288,8 +288,7 @@ fn spring_data_rest_publishes_repositories() {
         all.into_iter().any(|v| !v.statement.holes.is_empty())
     };
     assert!(!has_hole(&program));
-    program.builds =
-        vec!["implementation 'org.springframework.boot:spring-boot-starter-data-rest'".into()];
+    program.settings.spring_data_rest = true;
     assert!(has_hole(&program));
 }
 

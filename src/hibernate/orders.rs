@@ -125,7 +125,7 @@ impl<'a, 'p> Callers<'a, 'p> {
                 let mut supers = f.types.iter().flat_map(|t| &t.supers);
                 f.imports.iter().any(|i| is_one(&i.path)) || supers.any(|t| is_one(&t.name))
             }),
-            is_published: program.builds.iter().any(|b| b.contains("data-rest")),
+            is_published: program.settings.spring_data_rest,
         };
         for file in &program.files {
             if is_test(file) {

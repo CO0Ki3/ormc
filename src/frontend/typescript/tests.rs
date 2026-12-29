@@ -1,23 +1,22 @@
 use super::super::parse;
 use super::*;
+use crate::oir::prog;
 
-fn whole(path: &str, text: &str) -> String {
+fn whole(path: &str, text: &str) -> File {
     let file = parse(path, text, FileId(0)).unwrap();
     assert_eq!(file.errors, [], "{text}");
-    let text = file.to_string();
-    text.split_once('\n').unwrap().1.into()
+    file
 }
 
-/// The body of a function with this code, as text.
+/// The body of a function with this code, as `.oir` has it.
 fn body(code: &str) -> String {
-    let text = whole("a.tsx", &format!("function f() {{\n{code}\n}}"));
-    let first = text.lines().next().unwrap();
-    first[first.find(") ").unwrap() + 2..].into()
+    let file = whole("a.tsx", &format!("function f() {{\n{code}\n}}"));
+    prog::body(&file.functions[0])
 }
 
 fn check(cases: &[(&str, &str)]) {
     for (code, want) in cases {
-        assert_eq!(body(code), format!("{{ {want} }}"), "{code}");
+        assert_eq!(body(code), *want, "{code}");
     }
 }
 
@@ -42,29 +41,25 @@ fn the_same_code_gives_the_same_ir_as_in_java() {
     ] {
         let file = format!("class A {{ void f() {{ {java} }} }}");
         let file = parse("A.java", &file, FileId(0)).unwrap();
-        let want = file.types[0].functions[0].to_string();
-        assert_eq!(body(code), want[want.find('{').unwrap()..]);
+        assert_eq!(body(code), prog::body(&file.types[0].functions[0]));
     }
 }
 
 #[test]
 fn nothing_is_not_null() {
     check(&[
-        ("x = undefined", "x = undefined"),
-        ("x = void 0", "x = undefined"),
-        ("x = null", "x = null"),
-        ("x = a === null", "x = (a == null)"),
-        ("x = a !== undefined", "x = (a != undefined)"),
+        ("x = undefined", "set x = undefined"),
+        ("x = void 0", "set x = undefined"),
+        ("x = null", "set x = null"),
+        ("x = a === null", "set x = a == null"),
+        ("x = a !== undefined", "set x = a != undefined"),
         // `==` holds for both.
-        ("x = a == null", "x = ((a == null) || (a == undefined))"),
-        (
-            "x = undefined != a",
-            "x = ((a != null) && (a != undefined))",
-        ),
-        ("x = a == b", "x = (a == b)"),
+        ("x = a == null", "set x = a == null or a == undefined"),
+        ("x = undefined != a", "set x = a != null and a != undefined"),
+        ("x = a == b", "set x = a == b"),
         (
             "if (f() == null) g()",
-            "if { let (value 2:5) = f(); (((value 2:5) == null) || ((value 2:5) == undefined)) } { g() }",
+            "if ({ let `(value 2:5)` = f(); do `(value 2:5)` == null or `(value 2:5)` == undefined }) { do g() }",
         ),
     ]);
 }
@@ -73,33 +68,42 @@ fn nothing_is_not_null() {
 fn and_and_or_have_a_value() {
     check(&[
         // Only whether it holds matters.
-        ("if (a && b || !c) f()", "if ((a && b) || !c) { f() }"),
-        ("x = !(a && b)", "x = !(a && b)"),
-        ("x = a && b ? 1 : 2", "x = ((a && b) ? 1 : 2)"),
+        ("if (a && b || !c) f()", "if a and b or not c { do f() }"),
+        ("x = !(a && b)", "set x = not (a and b)"),
+        ("x = a && b ? 1 : 2", "set x = if a and b then 1 else 2"),
         // One of the operands is the value.
-        ("x = a && b", "x = (a ? b : a)"),
-        ("x = a || b", "x = (a ? a : b)"),
-        ("x = a ?? b", "x = (a ?? b)"),
-        ("x = a && b && c", "x = (a ? (b ? c : b) : a)"),
-        ("x = a || b || c", "x = (a ? a : (b ? b : c))"),
-        ("x = a > 1 && b", "x = ((a > 1) ? b : false)"),
-        ("x = a > 1 || b", "x = ((a > 1) ? true : b)"),
-        ("x = a > 1 && b < 2", "x = ((a > 1) && (b < 2))"),
-        ("x = !a && !b && c", "x = (!a ? (!b ? c : false) : false)"),
+        ("x = a && b", "set x = if a then b else a"),
+        ("x = a || b", "set x = if a then a else b"),
+        ("x = a ?? b", "set x = a ?? b"),
+        (
+            "x = a && b && c",
+            "set x = if a then if b then c else b else a",
+        ),
+        (
+            "x = a || b || c",
+            "set x = if a then a else if b then b else c",
+        ),
+        ("x = a > 1 && b", "set x = if a > 1 then b else false"),
+        ("x = a > 1 || b", "set x = if a > 1 then true else b"),
+        ("x = a > 1 && b < 2", "set x = a > 1 and b < 2"),
+        (
+            "x = !a && !b && c",
+            "set x = if not a then if not b then c else false else false",
+        ),
         (
             "x = f() || b",
-            "x = { let (value 2:5) = f(); ((value 2:5) ? (value 2:5) : b) }",
+            "set x = { let `(value 2:5)` = f(); do if `(value 2:5)` then `(value 2:5)` else b }",
         ),
         // Nobody uses the value.
-        ("a && f()", "if a { f() }"),
-        ("a || f()", "if !a { f() }"),
-        ("a ? f() : g()", "if a { f() } else { g() }"),
-        ("a ||= b", "a = (a ? a : b)"),
-        ("a &&= b", "a = (a ? b : a)"),
-        ("a ??= b", "a = (a ?? b)"),
+        ("a && f()", "if a { do f() }"),
+        ("a || f()", "if not a { do f() }"),
+        ("a ? f() : g()", "if a { do f() } else { do g() }"),
+        ("a ||= b", "set a = if a then a else b"),
+        ("a &&= b", "set a = if a then b else a"),
+        ("a ??= b", "set a = a ?? b"),
         (
             "a[f()] ||= b",
-            "a[f()] = <unknown: assignment to a computed place>",
+            r#"set a[f()] = hole("assignment to a computed place")"#,
         ),
     ]);
 }
@@ -107,49 +111,49 @@ fn and_and_or_have_a_value() {
 #[test]
 fn chains_that_may_end_early() {
     check(&[
-        ("x = a?.b", "x = a?.b"),
+        ("x = a?.b", "set x = a?.b"),
         // The rest of the chain is not reached either.
-        ("x = a?.b.c(1).d", "x = a?.b?.c(1)?.d"),
-        ("x = (a?.b).c", "x = a?.b.c"),
-        ("x = a!.b!", "x = a.b"),
+        ("x = a?.b.c(1).d", "set x = a?.b?.c(1)?.d"),
+        ("x = (a?.b).c", "set x = a?.b.c"),
+        ("x = a!.b!", "set x = a.b"),
         (
             "x = a?.[0]",
-            "x = (((a == null) || (a == undefined)) ? undefined : a[0])",
+            "set x = if a == null or a == undefined then undefined else a[0]",
         ),
         (
             "x = a.f?.(1)",
-            "x = (((a.f == null) || (a.f == undefined)) ? undefined : a.f(1))",
+            "set x = if a.f == null or a.f == undefined then undefined else a.f(1)",
         ),
-        ("x = a['b-c']", "x = a.b-c"),
-        ("x = a[b]", "x = a[b]"),
-        ("x = f(1)(2)", "x = f(1).invoke(2)"),
+        ("x = a['b-c']", "set x = a.`b-c`"),
+        ("x = a[b]", "set x = a[b]"),
+        ("x = f(1)(2)", "set x = f(1).invoke(2)"),
     ]);
 }
 
 #[test]
 fn objects_and_arrays() {
     check(&[
-        ("x = {}", "x = new Object()"),
+        ("x = {}", "set x = new Object()"),
         (
             "x = { a, b: 1, 'c': 2, 3: 4, ['d']: 5 }",
-            "x = new Object(a: a, b: 1, c: 2, 3: 4, d: 5)",
+            "set x = new Object(a = a, b = 1, c = 2, `3` = 4, d = 5)",
         ),
         (
             "x = { ...a, [b]: c }",
-            "x = new Object(...a, ...Object.fromEntries([[b, c]]))",
+            "set x = new Object(...a, ...Object.fromEntries([[b, c]]))",
         ),
         (
             "x = { ...(a ? { b } : {}), ...(a && { b }) }",
-            "x = new Object(...(a ? new Object(b: b) : new Object()), ...(a ? new Object(b: b) : a))",
+            "set x = new Object(...if a then new Object(b = b) else new Object(), ...if a then new Object(b = b) else a)",
         ),
         (
             "x = { f() { return this.a }, get b() { return 1 } }",
-            "x = new Object(f: fn || { return <unknown: this of a function>.a }, b: <unknown: accessor of an object>)",
+            r#"set x = new Object(f = fn() { return hole("this of a function").a }, b = hole("accessor of an object"))"#,
         ),
-        ("x = [a, , b]", "x = [a, undefined, b]"),
-        ("x = [...a, b]", "x = Array.of(...a, b)"),
-        ("f(...a, b)", "f(...a, b)"),
-        ("delete a.b", "a.b = undefined"),
+        ("x = [a, , b]", "set x = [a, undefined, b]"),
+        ("x = [...a, b]", "set x = Array.of(...a, b)"),
+        ("f(...a, b)", "do f(...a, b)"),
+        ("delete a.b", "set a.b = undefined"),
     ]);
 }
 
@@ -158,19 +162,19 @@ fn names_for_parts() {
     check(&[
         (
             "const { a, b: c, 'd-e': f } = v",
-            "let a = v.a; let c = v.b; let f = v.d-e",
+            "let a = v.a; let c = v.b; let f = v.`d-e`",
         ),
         (
             "const { a = 1, b: { c } } = v",
-            "let a = ((v.a == undefined) ? 1 : v.a); let c = v.b.c",
+            "let a = if v.a == undefined then 1 else v.a; let c = v.b.c",
         ),
         (
             "const { a, ...b } = v",
-            "let a = v.a; let b = new Object(...v, a: undefined)",
+            "let a = v.a; let b = new Object(...v, a = undefined)",
         ),
         (
             "const { [k]: a, ...b } = v",
-            "let a = v[k]; let b = <unknown: rest without a computed name>",
+            r#"let a = v[k]; let b = hole("rest without a computed name")"#,
         ),
         (
             "const [a, , b, ...c] = v",
@@ -178,22 +182,22 @@ fn names_for_parts() {
         ),
         (
             "const [a] = await f()",
-            "let (value 2:7) = await(f()); let a = (value 2:7)[0]",
+            "let `(value 2:7)` = await(f()); let a = `(value 2:7)`[0]",
         ),
-        ("({ a, b: c.d } = v)", "a = v.a; c.d = v.b"),
+        ("({ a, b: c.d } = v)", "set a = v.a; set c.d = v.b"),
         ("let a, b = 1", "let a; let b = 1"),
         (
             "for (const [a, b] of c) f(a)",
-            "for (value 2:12) in c { let a = (value 2:12)[0]; let b = (value 2:12)[1]; f(a) }",
+            "each `(value 2:12)` in c { let a = `(value 2:12)`[0]; let b = `(value 2:12)`[1]; do f(a) }",
         ),
         (
             "for (a of b) {}",
-            "for (value 2:6) in b { a = (value 2:6) }",
+            "each `(value 2:6)` in b { set a = `(value 2:6)` }",
         ),
-        ("for (const a in b) {}", "for a in Object.keys(b) {}"),
+        ("for (const a in b) {}", "each a in Object.keys(b) {}"),
         (
             "for (let i = 0; i < 9; i++) f(i)",
-            "let i = 0; while (i < 9) { f(i); i = (i + 1) }",
+            "let i = 0; while i < 9 { do f(i); set i = i + 1 }",
         ),
     ]);
 }
@@ -201,42 +205,48 @@ fn names_for_parts() {
 #[test]
 fn closures() {
     check(&[
-        ("a.map(x => x.y)", "a.map(fn |x| { return x.y })"),
+        ("a.map(x => x.y)", "do a.map(fn(x) { return x.y })"),
         (
             "a.map((x) => ({ x }))",
-            "a.map(fn |x| { return new Object(x: x) })",
+            "do a.map(fn(x) { return new Object(x = x) })",
         ),
         (
             "a.map(function (x) { return x })",
-            "a.map(fn |x| { return x })",
+            "do a.map(fn(x) { return x })",
         ),
         (
             "a.map(({ b }) => b)",
-            "a.map(fn |(0)| { let b = (0).b; return b })",
+            "do a.map(fn(`(0)`) { let b = `(0)`.b; return b })",
         ),
         (
             "x = (a = 1) => a",
-            "x = fn |a| { if (a == undefined) { a = 1 }; return a }",
+            "set x = fn(a) { if a == undefined { set a = 1 }; return a }",
         ),
         (
             "x = (...a) => a",
-            "x = fn |a| { let a = <unknown: rest parameter of a closure>; return a }",
+            r#"set x = fn(a) { let a = hole("rest parameter of a closure"); return a }"#,
         ),
         // It is there before its line.
-        ("g(); function g() {}", "let g = fn || {}; g()"),
+        ("g(); function g() {}", "let g = fn() {}; do g()"),
     ]);
 }
 
 #[test]
 fn an_async_function_waits_for_what_it_returns() {
     check(&[
-        ("x = await a.b()", "x = await(a.b())"),
-        ("x = async () => q", "x = fn || { return await(q) }"),
-        ("x = async () => await q", "x = fn || { return await(q) }"),
-        ("x = async () => { return [q] }", "x = fn || { return [q] }"),
+        ("x = await a.b()", "set x = await(a.b())"),
+        ("x = async () => q", "set x = fn() { return await(q) }"),
+        (
+            "x = async () => await q",
+            "set x = fn() { return await(q) }",
+        ),
+        (
+            "x = async () => { return [q] }",
+            "set x = fn() { return [q] }",
+        ),
         (
             "x = async () => () => q",
-            "x = fn || { return fn || { return q } }",
+            "set x = fn() { return fn() { return q } }",
         ),
     ]);
 }
@@ -244,25 +254,25 @@ fn an_async_function_waits_for_what_it_returns() {
 #[test]
 fn templates() {
     check(&[
-        ("x = `a`", "x = \"a\""),
-        ("x = `%${a}%`", "x = text(\"%\", a, \"%\")"),
-        ("x = sql`a ${b} \\n`", "x = sql([\"a \", \" \\n\"], b)"),
-        ("x = sql.raw`a`", "x = sql.raw([\"a\"])"),
-        ("x = sql<number>`a`", "x = sql([\"a\"])"),
+        ("x = `a`", r#"set x = "a""#),
+        ("x = `%${a}%`", r#"set x = $("%", a, "%")"#),
+        ("x = sql`a ${b} \\n`", r#"set x = sql(["a ", " \n"], b)"#),
+        ("x = sql.raw`a`", r#"set x = sql.raw(["a"])"#),
+        ("x = sql<number>`a`", r#"set x = sql(["a"])"#),
         (
             "x = sql<A | null>`a`.as('b') && c",
-            "x = { let (value 2:5) = sql([\"a\"]).as(\"b\"); ((value 2:5) ? c : (value 2:5)) }",
+            r#"set x = { let `(value 2:5)` = sql(["a"]).as("b"); do if `(value 2:5)` then c else `(value 2:5)` }"#,
         ),
         (
             "x = { a: sql<{ b: string }[]>`c`, d: sql<Record<string, () => X>>`e` }",
-            "x = new Object(a: sql([\"c\"]), d: sql([\"e\"]))",
+            r#"set x = new Object(a = sql(["c"]), d = sql(["e"]))"#,
         ),
-        ("x = a!<B>`c`", "x = a([\"c\"])"),
-        ("x = `<b>`", "x = \"<b>\""),
+        ("x = a!<B>`c`", r#"set x = a(["c"])"#),
+        ("x = `<b>`", r#"set x = "<b>""#),
         (
             r"x = 'a\'\x41\u0042\u{43}\s\
 b' + '\ud83d\ude00'",
-            "x = (\"a'ABCsb\" + \"😀\")",
+            r#"set x = "a'ABCsb" + "😀""#,
         ),
     ]);
 }
@@ -270,46 +280,52 @@ b' + '\ud83d\ude00'",
 #[test]
 fn types_do_nothing() {
     check(&[
-        ("x = a as B", "x = a"),
-        ("x = { a } satisfies B", "x = new Object(a: a)"),
-        ("x = f<A>(b)", "x = f(b)"),
-        ("x = new A<B>(c)", "x = new A<B>(c)"),
-        ("interface A { b: string }; f()", "f()"),
+        ("x = a as B", "set x = a"),
+        ("x = { a } satisfies B", "set x = new Object(a = a)"),
+        ("x = f<A>(b)", "set x = f(b)"),
+        ("x = new A<B>(c)", "set x = new A<B>(c)"),
+        ("interface A { b: string }; f()", "do f()"),
     ]);
-    assert_eq!(whole("a.ts", "f(<A>b)"), "  1: fn (module)() { f(b) }\n");
+    assert_eq!(
+        prog::listing(&whole("a.ts", "f(<A>b)")),
+        "fn `(module)`() {
+  do f(b)
+}
+"
+    );
 }
 
 #[test]
 fn other_expressions() {
     check(&[
-        ("x = (f(), a)", "x = { f(); a }"),
-        ("x = a = b", "x = { a = b; a }"),
+        ("x = (f(), a)", "set x = { do f(); do a }"),
+        ("x = a = b", "set x = { set a = b; do a }"),
         (
             "x = i++",
-            "x = { let (value 2:5) = i; i = (i + 1); (value 2:5) }",
+            "set x = { let `(value 2:5)` = i; set i = i + 1; do `(value 2:5)` }",
         ),
-        ("x = ++i", "x = { i = (i + 1); i }"),
-        ("x = typeof a === 'b'", "x = (typeof(a) == \"b\")"),
-        ("x = a instanceof B", "x = (a is B)"),
-        ("x = 'a' in b", "x = (\"a\" in b)"),
-        ("x = +a", "x = Number(a)"),
-        ("x = 1_000n", "x = 1000"),
-        ("x = a ** 2", "x = Math.pow(a, 2)"),
-        ("x = /a\\/b/g", "x = new RegExp(\"a\\\\/b\", \"g\")"),
-        ("x = a | b", "x = <unknown: operator |>"),
-        ("x = class {}", "x = <unknown: class>"),
-        ("void f()", "f()"),
+        ("x = ++i", "set x = { set i = i + 1; do i }"),
+        ("x = typeof a === 'b'", r#"set x = typeof(a) == "b""#),
+        ("x = a instanceof B", "set x = a is B"),
+        ("x = 'a' in b", r#"set x = "a" in b"#),
+        ("x = +a", "set x = Number(a)"),
+        ("x = 1_000n", "set x = 1000"),
+        ("x = a ** 2", "set x = Math.pow(a, 2)"),
+        ("x = /a\\/b/g", r#"set x = new RegExp("a\\/b", "g")"#),
+        ("x = a | b", r#"set x = hole("operator |")"#),
+        ("x = class {}", r#"set x = hole("class")"#),
+        ("void f()", "do f()"),
         (
             "x = <A b='c' d={e} {...g}>h {i}</A>",
-            "x = React.createElement(A, new Object(b: \"c\", d: e, ...g), \"h\", i)",
+            r#"set x = React.createElement(A, new Object(b = "c", d = e, ...g), "h", i)"#,
         ),
         (
             "x = <><br/></>",
-            "x = React.createElement(React.Fragment, new Object(), React.createElement(\"br\", new Object()))",
+            r#"set x = React.createElement(React.Fragment, new Object(), React.createElement("br", new Object()))"#,
         ),
         (
             "x = <b>c & d</b>",
-            "x = React.createElement(\"b\", new Object(), \"c   d\")",
+            r#"set x = React.createElement("b", new Object(), "c   d")"#,
         ),
     ]);
 }
@@ -319,20 +335,20 @@ fn switch_runs_on_until_it_ends() {
     check(&[
         (
             "switch (s) { case 1: f(); case 2: g(); break; case 3: return; default: h() }",
-            "if (s == 1) { f(); g() } else { if (s == 2) { g() } else { if (s == 3) { return } else { h() } } }",
+            "if s == 1 { do f(); do g() } elif s == 2 { do g() } elif s == 3 { return } else { do h() }",
         ),
         (
             "switch (s) { case 1: { if (a) break; f(); break } }; g()",
-            "if (s == 1) { if a {} else { f() } }; g()",
+            "if s == 1 { if a {} else { do f() } }; do g()",
         ),
         (
             "switch (s) { default: f(); break; case 1: g() }",
-            "if (s == 1) { g() } else { f() }",
+            "if s == 1 { do g() } else { do f() }",
         ),
-        ("switch (true) { case a > 1: f() }", "if (a > 1) { f() }"),
+        ("switch (true) { case a > 1: f() }", "if a > 1 { do f() }"),
         (
             "switch (f()) { case 1: try { break } finally {} }",
-            "let (value 2:1) = f(); if ((value 2:1) == 1) { <unknown: break inside of a case> }",
+            r#"let `(value 2:1)` = f(); if `(value 2:1)` == 1 { hole "break inside of a case" }"#,
         ),
     ]);
 }
@@ -342,23 +358,23 @@ fn other_statements() {
     check(&[
         (
             "{ const a = 1; f(a) } g()",
-            "if true { let a = 1; f(a) }; g()",
+            "if true { let a = 1; do f(a) }; do g()",
         ),
         (
             "try { f() } catch ({ a }) { g() } finally { h() }",
-            "try { f() } catch { let a; g() } finally { h() }",
+            "try { do f() } catch { let a; do g() } finally { do h() }",
         ),
         (
             "a: for (const b of c) { break a }",
-            "for b in c { break@a }",
+            "each b in c { break a }",
         ),
-        ("for await (const a of b) {}", "for a in await(b) {}"),
-        ("'use server'; debugger; ;f()", "f()"),
+        ("for await (const a of b) {}", "each a in await(b) {}"),
+        ("'use server'; debugger; ;f()", "do f()"),
         (
             "function f(a: B): void; function f(a) {}",
-            "let f = fn |a| {}",
+            "let f = fn(a) {}",
         ),
-        ("class A {}", "<unknown: class declaration>"),
+        ("class A {}", r#"hole "class declaration""#),
     ]);
 }
 
@@ -409,7 +425,7 @@ fn imports_and_exports() {
 #[test]
 fn what_a_module_has() {
     assert_eq!(
-        whole(
+        prog::listing(&whole(
             "a.ts",
             "export const users = pgTable('users', { id: serial('id').primaryKey() });
             export const find = async (id?: number, { a }: { a: string } = {}) => db.query(id);
@@ -419,23 +435,49 @@ fn what_a_module_has() {
             export default function handler() {}
             declare const d: string;
             namespace N { export const e = 1 }"
-        ),
-        "  1: field users = pgTable(\"users\", new Object(id: serial(\"id\").primaryKey()))
-  4: field (value 4:26) = c()
-  4: field b = (value 4:26).b
-  6: field default = handler
-  7: field d: string
-  2: fn find(id, (1) = new Object()) { let a = (1).a; return await(db.query(id)) }
-  6: fn handler() {}
-  1: fn (module)() { app.get(\"/\", fn |c| { await(db.x()) }) }
-  3: object service
-    3: field db = db
-    3: fn find(id) { return this.db.get(id) }
-    3: fn all() { return 1 }
-  8: object N
-    8: field e = 1
-  2: interface (type 2:60)
-    2: field a: string
+        )),
+        "field users = pgTable(\"users\", new Object(id = serial(\"id\").primaryKey())) {
+  static
+}
+@4 field `(value 4:26)` = c() {
+  static
+}
+@4 field b = `(value 4:26)`.b {
+  static
+}
+@6 field default = handler {
+  static
+}
+@7 field d: string {
+  static
+}
+@2 fn find(id: number?, `(1)`: `(type 2:60)` = new Object()) {
+  let a = `(1)`.a
+  return await(db.query(id))
+}
+@6 fn handler() {}
+fn `(module)`() {
+  @5 do app.get(\"/\", fn(c) { do await(db.x()) })
+}
+@3 object service {
+  field db = db {
+    static
+  }
+  fn find(id) {
+    return this.db.get(id)
+  }
+  fn all() {
+    return 1
+  }
+}
+@8 object N {
+  field e = 1 {
+    static
+  }
+}
+@2 interface `(type 2:60)` {
+  field a: string
+}
 "
     );
 }
@@ -458,27 +500,59 @@ fn classes() {
         }";
     let file = parse("a.ts", text, FileId(0)).unwrap();
     assert_eq!(
-        file.to_string().split_once('\n').unwrap().1,
-        "  2: class User : Base<X>, Y
-    6: fn User(db, other) { super(other); this.db = db; f() }
-    3: field name: string?
-    4: field n = 1
-    5: field #secret = 2
-    6: field db: Db
-    7: field full: string get { return this.name } set { this.name = v }
-    9: fn find() { return await(this.db.x(fn || { return this.#secret })) }
-    10: fn all() { return this.db }
-    11: fn help()
-    13: fn over(a) { let g = fn || { return <unknown: this of a function> } }
+        prog::listing(&file),
+        "@2 class User {
+  annotation Entity(@1 \"users\")
+  extends: Base<X>
+  extends: Y
+  @6 constructor User(db: Db, other: X) {
+    do super(other)
+    set this.db = db
+    do f()
+  }
+  @3 field name: string? {
+    annotation Column(new Object(nullable = true))
+  }
+  @4 field n = 1 {
+    static
+  }
+  @5 field `#secret` = 2
+  @6 field db: Db {
+    annotation Inject(DB)
+  }
+  @7 field full: string {
+    getter {
+      return this.name
+    }
+    setter {
+      @8 set this.name = v
+    }
+  }
+  @9 fn find() {
+    annotation Get
+    return await(this.db.x(fn() { return this.`#secret` }))
+  }
+  @10 fn all() {
+    return this.db
+  }
+  @11 fn help(): void {
+    private
+  }
+  @13 fn over(a: any) {
+    let g = fn() { return hole(\"this of a function\") }
+  }
+}
 "
-        .replace("help()\n", "help() {}\n")
     );
     let user = &file.types[0];
-    assert_eq!(user.annotations[0].args[0].to_string(), "\"users\"");
+    assert_eq!(user.annotations[0].args[0].value.to_string(), "\"users\"");
     let column = &user.fields[0].annotations[0];
     assert_eq!(
-        (column.name.as_str(), column.args[0].to_string().as_str()),
-        ("Column", "new Object(nullable: true)")
+        (
+            column.name.as_str(),
+            column.args[0].value.to_string().as_str()
+        ),
+        ("Column", "new Object(nullable = true)")
     );
     assert!(user.fields[1].is_static);
     assert_eq!(user.fields[3].annotations[0].name, "Inject");
@@ -489,7 +563,7 @@ fn classes() {
 #[test]
 fn enums_and_types() {
     assert_eq!(
-        whole(
+        prog::listing(&whole(
             "a.ts",
             "enum A { B, C, D = 5, E, F = 'f' }
             type S = 'a' | \"b\" | null;
@@ -497,24 +571,36 @@ fn enums_and_types() {
             interface V extends W<X> { c: { d: number } | undefined; e: () => void }
             let x: readonly (string | null)[];
             let y: Promise<[A, typeof t.$inferSelect]>;"
-        ),
-        "  5: field x: Array<string?>
-  6: field y: Promise<Tuple<A, typeof t.$inferSelect>>
-  1: enum A
-    1: constant B(0)
-    1: constant C(1)
-    1: constant D(5)
-    1: constant E(6)
-    1: constant F(\"f\")
-  2: alias S : |<'a', 'b'>?
-  3: interface T : U
-    3: field a: Array<string>?
-    3: fn b()
-  4: interface V : W<X>
-    4: field c: (type 4:43)?
-    4: field e: Function
-  4: interface (type 4:43)
-    4: field d: number
+        )),
+        "@5 field x: Array<string?> {
+  static
+}
+@6 field y: Promise<Tuple<A, `typeof t.$inferSelect`>> {
+  static
+}
+enum A {
+  constant B(0)
+  constant C(1)
+  constant D(5)
+  constant E(6)
+  constant F(\"f\")
+}
+@2 alias S {
+  extends: `|`<`'a'`, `'b'`>?
+}
+@3 interface T {
+  extends: U
+  field a: Array<string>?
+  fn b(): void
+}
+@4 interface V {
+  extends: W<X>
+  field c: `(type 4:43)`?
+  field e: Function
+}
+@4 interface `(type 4:43)` {
+  field d: number
+}
 "
     );
 }
@@ -522,7 +608,7 @@ fn enums_and_types() {
 #[test]
 fn what_the_grammar_cannot_read_is_taken_out() {
     assert_eq!(
-        whole(
+        prog::listing(&whole(
             "a.ts",
             "const a = json('a').$type<import('./b').C>();
             type D = {
@@ -531,37 +617,42 @@ fn what_the_grammar_cannot_read_is_taken_out() {
             }
             const g = sql`
                 in_h`;"
-        ),
-        "  1: field a = json(\"a\").$type()
-  6: field g = sql([\"\\n                in_h\"])
-  2: interface D
-    3: field e: string
-    4: field in_f: string
+        )),
+        "field a = json(\"a\").`$type`() {
+  static
+}
+@6 field g = sql([\"\\n                in_h\"]) {
+  static
+}
+@2 interface D {
+  @3 field e: string
+  @4 field in_f: string
+}
 "
     );
     for (code, want) in [
-        ("x = await a.b<{ c: d }[]>(e)", "x = await(a.b(e))"),
-        ("x = await a<B>(c).d", "x = await(a(c).d)"),
-        ("x = !a<B>(c)", "x = !a(c)"),
-        ("x = a + b<C>(d)", "x = (a + b(d))"),
-        ("x = a?.b<C>(d)", "x = a?.b(d)"),
+        ("x = await a.b<{ c: d }[]>(e)", "set x = await(a.b(e))"),
+        ("x = await a<B>(c).d", "set x = await(a(c).d)"),
+        ("x = !a<B>(c)", "set x = not a(c)"),
+        ("x = a + b<C>(d)", "set x = a + b(d)"),
+        ("x = a?.b<C>(d)", "set x = a?.b(d)"),
     ] {
-        assert_eq!(body(code), format!("{{ {want} }}"), "{code}");
+        assert_eq!(body(code), want, "{code}");
     }
     // This one is no type.
     assert_eq!(
         body("x = { a: import('b').then(c) }"),
-        "{ x = new Object(a: import(\"b\").then(c)) }"
+        r#"set x = new Object(a = import("b").then(c))"#
     );
 }
 
 #[test]
 fn which_files_are_read() {
     for path in ["a.ts", "b/a.tsx", "a.mts", "a.js", "a.mjs", "a.jsx"] {
-        assert!(parse(path, "f()", FileId(0)).is_some(), "{path}");
+        assert!(parse(path, "do f()", FileId(0)).is_some(), "{path}");
     }
     for path in ["a.d.ts", "a.d.mts", "node_modules/b/a.js", "a.json"] {
-        assert!(parse(path, "f()", FileId(0)).is_none(), "{path}");
+        assert!(parse(path, "do f()", FileId(0)).is_none(), "{path}");
     }
 }
 

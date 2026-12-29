@@ -485,7 +485,7 @@ impl Model {
             index: &index,
             unread: RefCell::default(),
         };
-        let opened = opened(&program.builds);
+        let opened = program.settings.kotlin_opens_entities;
         let mut entities = BTreeMap::new();
         let mut shares = vec![];
         let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
@@ -1015,59 +1015,6 @@ fn loading(annotations: &[Annotation], ty: Option<&TypeRef>, file: &File) -> Opt
     })
 }
 
-/// Whether a plugin of Kotlin opens the classes of entities, which are final without it.
-/// `None` if the build files do not say.
-fn opened(builds: &[String]) -> Option<bool> {
-    let opens = |text: &String| {
-        let blocks = text.split("allOpen").skip(1);
-        let blocks = blocks.map(|rest| rest.split('}').next().unwrap_or(rest));
-        let options = text.lines().filter(|l| l.contains("all-open:"));
-        blocks
-            .chain(options)
-            .any(|part| part.contains("persistence.Entity"))
-    };
-    if builds.is_empty() {
-        return None;
-    }
-    if builds.iter().any(opens) {
-        return Some(true);
-    }
-    let names = ["plugin.jpa", "kotlin-jpa", "<plugin>jpa"];
-    let is_named = |text: &String| names.iter().any(|name| text.contains(name));
-    if !builds.iter().any(is_named) {
-        return Some(false);
-    }
-    // The plugin for JPA does it from this version on.
-    let versions = builds.iter().flat_map(|text| text.lines());
-    let newest = versions.filter_map(kotlin_version).max()?;
-    Some(newest >= (2, 3, 20))
-}
-
-/// The version of Kotlin in a line of a build file. Many libraries have the word in their
-/// name as well.
-fn kotlin_version(line: &str) -> Option<(u32, u32, u32)> {
-    let line = line.trim().to_lowercase();
-    let is_there = [
-        "kotlin(",
-        "org.jetbrains.kotlin",
-        "kotlinversion",
-        "kotlin_version",
-        "kotlin.version",
-    ];
-    let starts = ["kotlin =", "kotlin="];
-    if line.contains("kotlinx")
-        || !is_there.iter().any(|name| line.contains(name))
-            && !starts.iter().any(|name| line.starts_with(name))
-    {
-        return None;
-    }
-    let is_part = |c: char| c.is_ascii_digit() || c == '.';
-    line.split(|c| !is_part(c)).find_map(|word| {
-        let mut numbers = word.split('.').map(|n| n.parse().ok());
-        Some((numbers.next()??, numbers.next()??, numbers.next()??))
-    })
-}
-
 /// The name in `@JoinColumn(name = "...")`, alone or as the only one in a list.
 fn key_name(column: &ExprKind) -> Option<String> {
     match column {
@@ -1493,25 +1440,6 @@ mod tests {
         assert_eq!(fetch("e"), Fetch::Unknown("the fetch type".into()));
         assert!(loading("f").unwrap().required && !loading("a").unwrap().required);
         assert_eq!(loading("h"), None);
-    }
-
-    #[test]
-    fn classes_that_a_plugin_opens() {
-        let opened =
-            |texts: &[&str]| opened(&texts.iter().map(|t| t.to_string()).collect::<Vec<_>>());
-        let open = "allOpen {\n annotation(\"jakarta.persistence.Entity\")\n}";
-        let other = "allOpen { annotation(\"shop.Open\") }\nnoArg { annotation(\"jakarta.persistence.Entity\") }";
-        let jpa =
-            |version| format!("kotlin(\"jvm\") version \"{version}\"\nkotlin(\"plugin.jpa\")");
-        assert_eq!(opened(&[]), None);
-        assert_eq!(opened(&["", open]), Some(true));
-        assert_eq!(opened(&[other]), Some(false));
-        assert_eq!(opened(&[&jpa("2.3.0")]), Some(false));
-        assert_eq!(opened(&[&jpa("2.3.20")]), Some(true));
-        let elsewhere =
-            "kotlin(\"plugin.jpa\")\nimplementation(\"a:jackson-module-kotlin:2.15.2\")";
-        assert_eq!(opened(&[elsewhere]), None);
-        assert_eq!(opened(&[elsewhere, "kotlinVersion=1.9.25"]), Some(false));
     }
 
     #[test]

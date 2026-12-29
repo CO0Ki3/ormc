@@ -358,7 +358,7 @@ impl<'p> Repository<'_, 'p> {
             clauses: vec![],
         };
         // Another library writes the order and the count if it is there.
-        let has_parser = self.program.builds.iter().any(|b| b.contains("jsqlparser"));
+        let has_parser = self.program.settings.jsqlparser;
         let parsed = "what JSqlParser makes of the query";
         let mut find = |item: &Item| match has_parser {
             true => Err(parsed.into()),

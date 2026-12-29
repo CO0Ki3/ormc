@@ -1,8 +1,11 @@
 use super::*;
 use crate::Input;
 use crate::eval::Sent;
-use crate::program::Program;
+use crate::program::{
+    BinaryOp, Exit, ExprKind, Literal, Node, Program, StmtKind, TypeKind, UnaryOp,
+};
 use crate::report::{Dialect, find, report};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 const BOTH: [Dialect; 2] = [Dialect::MySql, Dialect::PostgreSql];
@@ -430,7 +433,7 @@ fn an_error_says_where_and_what() {
         ),
         (
             inside("text \"a\\x\""),
-            "5:10: expected one of \\n \\r \\t \\0 \\\\ \\\" \\` \\u{..}",
+            "5:10: expected one of \\n \\r \\t \\0 \\\\ \\\" \\` \\u{1f}",
         ),
         (inside("text 'a'"), "5:8: nothing starts with '\\''"),
         (
@@ -516,6 +519,305 @@ fn a_file_for_another_database_is_an_error() {
     }
 }
 
+/// Everything that a program can have.
+const PROGRAM: &str = r##"oir 1
+use prog = 1
+
+file Search = "shop/Search.java"
+file Search_2 = "old/Search.java"
+file `type` = "shop/type.ts"
+
+prog.project {
+  batches
+  spring_data_rest
+  jsqlparser
+  kotlin_opens_entities false
+}
+
+@Search:1 prog.file {
+  package shop
+  import java.util.List
+  import Orders = shop.Order
+  import_all `@/db/schema`
+  @3 unreadable
+  @4 field `(value 4)`: Map<`(struct 4:2)`, List<`'a'`?>>? = "a\t\"b\"\u{1b}"
+  @5 fn main()
+  @20 fn all(a, b) {
+    let x: Long = -1
+    let y
+    @21 set x.y = not a
+    set ({ do x }.y) = { do a }
+    @22 if a and b or c {
+      do f()
+    } @23 elif a {
+      do g()
+    } else {
+      @24 do ({
+        do h()
+        do i()
+      })
+    }
+    @25 if a {} else {
+      do f()
+      do g()
+    }
+    @26 each x in a.b ?? [1, "two"] {
+      break
+      continue outer
+    }
+    while true {
+      break outer
+      continue
+    }
+    loop {}
+    do_while a is Order {}
+    do_loop {
+      yield a
+    }
+    @30 try {
+      return a as Order
+    } catch {
+      return
+    } catch {
+      leave forEach = 1
+    } finally {
+      leave let
+    }
+    try {}
+    throw new java.lang.Error("no")
+    hole "something else"
+  }
+  @40 fn values() {
+    do 1.5e-3 + n".5" * (a - b) / (c % (d + e))
+    do (a == b) != (c < d)
+    do (a <= b) == (c > d and @41 (d >= e or f in g))
+    do a not in 1 .. 9
+    do a[0 ..< n]?.b.c(d, e = f, ...g)::h
+    do this.x(super.y(), this of Order, super of `a b`, super(1), type(2))
+    do (a as? List<Order>).b(c is x: Order)
+    do type List<Order>
+    do ::name
+    do $("a ", b, "!")
+    do if a then b else if c then false else do { return }
+    do -(a + b)
+    do (not a).b
+    do lambda { do it }
+    do fn label(a, `new`): Order { return a }
+    do lambda() {}.run()
+    do hole("a value").b
+    @42 do query
+      @43 .where(@44 a, @45 b) @46 [0]
+      @? .limit(`and`)
+      @Search_2:7 .again(null)
+  }
+  @6 class Order {
+    annotation jakarta.persistence.Table(name = @5 "orders")
+    annotation Entity
+    type_params T, `T extends A`
+    extends: Base<Order>
+    super_args 1, name = 2
+    final
+    init {
+      do start()
+    }
+    @7 constant PAID
+    @8 constant SENT(1) {
+      field label = "sent"
+      fn next() {}
+    }
+    constructor Order(id: Long)
+    field id: Long {
+      annotation Id
+      static
+      receiver: Order
+      getter {
+        return 1
+      }
+      setter {}
+    }
+    @9 fn find(name: String? = null, ...rest: Object): List<Order>? {
+      annotation Query("select o")
+      on name, Param("name")
+      private
+      receiver: Order
+      no_body
+    }
+    interface Inner
+    enum Color
+    object Shop
+    derived Copy
+    alias Other
+  }
+}
+
+@Search_2:1 prog.file {}
+
+@`type`:1 prog.file {
+  package `a-b.c`
+}
+"##;
+
+/// A number for every kind, so that a new one does not compile without a place here, and
+/// then has to be in the program above.
+fn kinds(program: &Program) -> BTreeSet<(usize, usize)> {
+    let seen = RefCell::new(BTreeSet::new());
+    let see = |group, kind| {
+        seen.borrow_mut().insert((group, kind));
+    };
+    let file = &program.files[0];
+    file.each(&mut |node| match node {
+        Node::Stmt(stmt) => see(
+            0,
+            match &stmt.kind {
+                StmtKind::Let { .. } => 0,
+                StmtKind::Assign { .. } => 1,
+                StmtKind::Expr(_) => 2,
+                StmtKind::If { .. } => 3,
+                StmtKind::Each { .. } => 4,
+                StmtKind::While { .. } => 5,
+                StmtKind::Return { from, .. } => {
+                    see(
+                        1,
+                        match from {
+                            Exit::Function => 0,
+                            Exit::Block => 1,
+                            Exit::Label(_) => 2,
+                        },
+                    );
+                    6
+                }
+                StmtKind::Throw(_) => 7,
+                StmtKind::Try { .. } => 8,
+                StmtKind::Break(_) => 9,
+                StmtKind::Continue(_) => 10,
+                StmtKind::Unknown(_) => 11,
+            },
+        ),
+        Node::Expr(expr) => see(
+            2,
+            match &expr.kind {
+                ExprKind::Name(_) => 0,
+                ExprKind::This(_) => 1,
+                ExprKind::Super(_) => 2,
+                ExprKind::Literal(literal) => {
+                    see(
+                        3,
+                        match literal {
+                            Literal::Null => 0,
+                            Literal::Bool(_) => 1,
+                            Literal::Number(_) => 2,
+                            Literal::Text(_) => 3,
+                        },
+                    );
+                    3
+                }
+                ExprKind::Member { .. } => 4,
+                ExprKind::Call { .. } => 5,
+                ExprKind::New { .. } => 6,
+                ExprKind::Index { .. } => 7,
+                ExprKind::Unary { op, .. } => {
+                    see(
+                        4,
+                        match op {
+                            UnaryOp::Not => 0,
+                            UnaryOp::Minus => 1,
+                        },
+                    );
+                    8
+                }
+                ExprKind::Binary { op, .. } => {
+                    see(
+                        5,
+                        match op {
+                            BinaryOp::And => 0,
+                            BinaryOp::Or => 1,
+                            BinaryOp::Eq => 2,
+                            BinaryOp::Ne => 3,
+                            BinaryOp::Lt => 4,
+                            BinaryOp::Le => 5,
+                            BinaryOp::Gt => 6,
+                            BinaryOp::Ge => 7,
+                            BinaryOp::Add => 8,
+                            BinaryOp::Sub => 9,
+                            BinaryOp::Mul => 10,
+                            BinaryOp::Div => 11,
+                            BinaryOp::Rem => 12,
+                            BinaryOp::In => 13,
+                            BinaryOp::NotIn => 14,
+                            BinaryOp::Range => 15,
+                            BinaryOp::RangeUntil => 16,
+                        },
+                    );
+                    9
+                }
+                ExprKind::Coalesce(..) => 10,
+                ExprKind::Cond { .. } => 11,
+                ExprKind::Block(_) => 12,
+                ExprKind::Lambda(_) => 13,
+                ExprKind::MethodRef { .. } => 14,
+                ExprKind::Template(_) => 15,
+                ExprKind::Array(_) => 16,
+                ExprKind::Cast { .. } => 17,
+                ExprKind::IsType { .. } => 18,
+                ExprKind::TypeLiteral(_) => 19,
+                ExprKind::Diverge(_) => 20,
+                ExprKind::Unknown(_) => 21,
+            },
+        ),
+    });
+    let inner = file.types.iter().flat_map(|ty| &ty.types);
+    for ty in file.types.iter().chain(inner) {
+        see(
+            6,
+            match ty.kind {
+                TypeKind::Class => 0,
+                TypeKind::Interface => 1,
+                TypeKind::Enum => 2,
+                TypeKind::Object => 3,
+                TypeKind::Derived => 4,
+                TypeKind::Alias => 5,
+            },
+        );
+    }
+    seen.into_inner()
+}
+
+#[test]
+fn every_part_of_a_program_has_a_form() {
+    let program = input(PROGRAM).unwrap().program;
+    let counts = [12, 3, 22, 4, 2, 17, 6];
+    let all = counts.iter().enumerate();
+    let all = all.flat_map(|(group, count)| (0..*count).map(move |kind| (group, kind)));
+    assert_eq!(kinds(&program), all.collect());
+    let again = prog::write(&program);
+    assert!(PROGRAM == again, "{}", first_difference(PROGRAM, &again));
+}
+
+#[test]
+fn programs_are_the_same_from_a_file() {
+    for (name, program) in programs() {
+        let text = prog::write(&program);
+        elsewhere(|| {
+            let mut input = input(&text).unwrap_or_else(|e| panic!("{name}:{e}"));
+            assert_eq!(
+                format!("{:?}", input.program),
+                format!("{program:?}"),
+                "{name}"
+            );
+            let again = prog::write(&input.program);
+            assert!(text == again, "{name}: {}", first_difference(&text, &again));
+            let after = input.all();
+            let before = elsewhere(|| BOTH.map(|d| report(&program, &find(&program), d)));
+            let after = BOTH.map(|d| report(&input.program, &after, d));
+            assert!(
+                before == after,
+                "{name}: {}",
+                first_difference(&before[0], &after[0])
+            );
+        });
+    }
+}
+
 /// Damages a text in a way that is the same every time.
 fn damaged(text: &str, seed: u64) -> String {
     let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
@@ -551,15 +853,17 @@ fn damaged(text: &str, seed: u64) -> String {
 #[test]
 fn a_damaged_file_gives_an_error_and_no_panic() {
     let mut errors = 0;
-    for seed in 0..800 {
-        let text = damaged(STATEMENTS, seed);
+    for seed in 0..1600 {
+        let whole = if seed % 8 < 4 { STATEMENTS } else { PROGRAM };
+        let text = damaged(whole, seed);
         let lines = text.split('\n').count();
         let result = elsewhere(|| {
             input(&text).map(|mut input| {
                 // What can be read can be used.
                 let sent = input.all();
                 report(&input.program, &sent, Dialect::MySql);
-                sql::write(&input.program, &sent).unwrap();
+                sql::write(&input.program, &sql::lower(&sent, Dialect::MySql)).unwrap();
+                prog::write(&input.program);
             })
         });
         if let Err(error) = result {
@@ -568,5 +872,5 @@ fn a_damaged_file_gives_an_error_and_no_panic() {
             assert!(error.place.column > 0 && !error.message.is_empty());
         }
     }
-    assert!(errors > 400, "{errors}");
+    assert!(errors > 1000, "{errors}");
 }

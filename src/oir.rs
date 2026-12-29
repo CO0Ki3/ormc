@@ -7,6 +7,7 @@
 //!
 //! docs/oir.md describes the language.
 
+pub mod prog;
 pub mod sql;
 mod text;
 
@@ -16,7 +17,7 @@ use std::collections::HashMap;
 pub use text::read;
 
 /// The dialects that can be written and read, with their versions.
-const DIALECTS: [(&str, &str); 1] = [("sql", "1")];
+const DIALECTS: [(&str, &str); 2] = [("prog", "1"), ("sql", "1")];
 
 /// `@12 name operands when condition { operations }`
 #[derive(Debug)]
@@ -32,7 +33,7 @@ pub struct Op {
 }
 
 /// `...term: type = gets when condition`, of which most is mostly not there.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Arg {
     pub spread: bool,
     pub term: Option<Term>,
@@ -64,6 +65,41 @@ pub enum Kind {
     Infix(&'static str, Box<Term>, Box<Term>),
     /// `$1`, a condition that is given before.
     Given(String),
+    // From here on only for programs.
+    /// `this`, or `super of Repository`
+    This(&'static str, Option<String>),
+    New(TypeRef, Vec<Arg>),
+    Index(Box<Term>, Box<Term>),
+    List(Vec<Arg>),
+    /// `$("Hello ", name)`
+    Template(Vec<Arg>),
+    /// `if a then b else c`
+    If(Box<Term>, Box<Term>, Box<Term>),
+    /// `a as T`, or `a as? T`
+    As(Box<Term>, TypeRef, bool),
+    /// `a is T`, or `a is name: T`
+    Is(Box<Term>, Option<String>, TypeRef),
+    /// `type T`
+    Type(TypeRef),
+    /// `Order::getId`
+    Ref(Option<Box<Term>>, String),
+    /// `{ .. }`
+    Block(Vec<Op>),
+    Lambda(Lambda),
+    /// `do { return }`
+    Do(Vec<Op>),
+    Hole(String),
+}
+
+/// `lambda label(a, b): Type { .. }`, or with `fn`. Without parentheses nobody has named the
+/// parameters.
+#[derive(Debug)]
+pub struct Lambda {
+    pub is_function: bool,
+    pub label: Option<String>,
+    pub params: Option<Vec<String>>,
+    pub receiver: Option<TypeRef>,
+    pub body: Vec<Op>,
 }
 
 /// Line and column in a `.oir` file.
@@ -155,11 +191,8 @@ fn wrong<T>(place: Place, message: impl Into<String>) -> Result<T> {
 impl From<Term> for Arg {
     fn from(term: Term) -> Arg {
         Arg {
-            spread: false,
             term: Some(term),
-            ty: None,
-            gets: None,
-            when: None,
+            ..Arg::default()
         }
     }
 }

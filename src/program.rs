@@ -21,20 +21,30 @@ impl Span {
     };
 }
 
+impl Default for Span {
+    fn default() -> Span {
+        Span::NOWHERE
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Program {
     pub files: Vec<File>,
-    /// Files that say how the program is built, and which libraries it uses.
-    pub builds: Vec<String>,
     pub settings: Settings,
 }
 
-/// What is known from files such as `application.yml`. They often have passwords in them,
-/// so none of their text is kept.
-#[derive(Debug, Default)]
+/// What is known from the files that build and configure a program. They often have
+/// passwords in them, so none of their text is kept.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     /// Hibernate loads several of whatever it loads at a time.
     pub batches: bool,
+    /// Requests reach the methods of repositories without any code.
+    pub spring_data_rest: bool,
+    /// It writes the order and the count of native queries if it is there.
+    pub jsqlparser: bool,
+    /// Whether the classes of entities in Kotlin can have subclasses. `None` if nobody knows.
+    pub kotlin_opens_entities: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -58,8 +68,9 @@ pub struct Import {
     pub wildcard: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TypeKind {
+    #[default]
     Class,
     Interface,
     Enum,
@@ -72,7 +83,7 @@ pub enum TypeKind {
     Alias,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct TypeDecl {
     pub name: String,
     pub kind: TypeKind,
@@ -95,7 +106,7 @@ pub struct TypeDecl {
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Constant {
     pub name: String,
     pub args: Vec<Arg>,
@@ -113,13 +124,24 @@ pub struct TypeRef {
     pub nullable: bool,
 }
 
+impl std::fmt::Display for TypeRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.name)?;
+        if !self.args.is_empty() {
+            let args: Vec<String> = self.args.iter().map(TypeRef::to_string).collect();
+            write!(f, "<{}>", args.join(", "))?;
+        }
+        write!(f, "{}", if self.nullable { "?" } else { "" })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Annotation {
     pub name: String,
     pub args: Vec<Arg>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Field {
     pub name: String,
     pub ty: Option<TypeRef>,
@@ -134,9 +156,7 @@ pub struct Field {
     pub span: Span,
 }
 
-/// The IR keeps what the source says, needed or not.
-#[allow(dead_code)]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
@@ -157,7 +177,6 @@ pub struct Param {
     pub ty: Option<TypeRef>,
     pub default: Option<Expr>,
     pub vararg: bool,
-    /// Not printed, since few of them say anything about a query.
     pub annotations: Vec<Annotation>,
 }
 

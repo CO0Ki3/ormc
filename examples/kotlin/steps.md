@@ -55,32 +55,92 @@ data class OrderRow(val id: Long, val email: String)
 
 ## 1. Program IR
 
-What the source says, in the same form for every language. The numbers are lines.
+What the source says, in the same form for every language. This is what `ormc --emit prog` writes. `@` and a number is the line in the source.
 
 ```
-file examples/kotlin/Order.kt
-  7: class Order
-    8: field id: Long
-    9: field customer: Customer
-    10: field status: OrderStatus
-  14: class Customer
-    15: field id: Long
-    16: field email: String
-  19: enum OrderStatus
-    19: constant PLACED
-    19: constant PAID
-file examples/kotlin/Search.kt
-  6: class Search
-    6: field query: JPAQueryFactory
-    7: fn page(filter, page) {
-          return query.select(Projections.constructor(type OrderRow, order.id, order.customer.email)).from(order).where(filter.email?.let(|it| { order.customer.email.startsWith(it) }), order.status.eq(OrderStatus.PAID).takeIf(|it| { filter.paidOnly })).limit(20).offset((page * 20)).fetch()
-        }
-  20: class Filter
-    20: field email: String?
-    20: field paidOnly: Boolean
-  22: class OrderRow
-    22: field id: Long
-    22: field email: String
+oir 1
+use prog = 1
+
+file Order = "examples/kotlin/Order.kt"
+file Search = "examples/kotlin/Search.kt"
+
+@Order:1 prog.file {
+  package shop
+  import_all jakarta.persistence
+  @7 class Order {
+    annotation Entity
+    annotation Table(name = @6 "orders")
+    final
+    constructor Order(id: Long, customer: Customer, status: OrderStatus) {
+      on id, Id
+      on id, GeneratedValue
+      on customer, ManyToOne(fetch = @9 FetchType.LAZY)
+      on status, Enumerated(@10 EnumType.STRING)
+      no_body
+    }
+    @8 field id: Long {
+      annotation Id
+      annotation GeneratedValue
+    }
+    @9 field customer: Customer {
+      annotation ManyToOne(fetch = FetchType.LAZY)
+    }
+    @10 field status: OrderStatus {
+      annotation Enumerated(EnumType.STRING)
+    }
+  }
+  @14 class Customer {
+    annotation Entity
+    final
+    constructor Customer(id: Long, email: String) {
+      on id, Id
+      on id, GeneratedValue
+      no_body
+    }
+    @15 field id: Long {
+      annotation Id
+      annotation GeneratedValue
+    }
+    @16 field email: String
+  }
+  @19 enum OrderStatus {
+    final
+    constant PLACED
+    constant PAID
+  }
+}
+
+@Search:1 prog.file {
+  package shop
+  import com.querydsl.jpa.impl.JPAQueryFactory
+  import shop.QOrder.order
+  @6 class Search {
+    final
+    constructor Search(query: JPAQueryFactory)
+    field query: JPAQueryFactory
+    @7 fn page(filter: Filter, page: Int): List<OrderRow> {
+      @8 return query
+        @9 .select(Projections.constructor(type OrderRow, order.id, order.customer.email))
+        @10 .from(order)
+        @11 .where(@12 filter.email?.let(lambda { do order.customer.email.startsWith(it) }), @13 order.status.eq(OrderStatus.PAID).takeIf(lambda { do filter.paidOnly }))
+        @15 .limit(20)
+        @16 .offset(page * 20)
+        @17 .fetch()
+    }
+  }
+  @20 class Filter {
+    final
+    constructor Filter(email: String?, paidOnly: Boolean)
+    field email: String?
+    field paidOnly: Boolean
+  }
+  @22 class OrderRow {
+    final
+    constructor OrderRow(id: Long, email: String)
+    field id: Long
+    field email: String
+  }
+}
 ```
 
 ## `Search.page`, line 17

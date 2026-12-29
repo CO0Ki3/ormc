@@ -54,34 +54,76 @@ def close(session: Session, order_id: int):
 
 ## 1. Program IR
 
-What the source says, in the same form for every language. The numbers are lines.
+What the source says, in the same form for every language. This is what `ormc --emit prog` writes. `@` and a number is the line in the source.
 
 ```
-file examples/sqlalchemy/models.py
-  5: class Base : DeclarativeBase
-  9: class Customer : Base
-    10: field __tablename__ = "customers"
-    12: field id: Mapped<int> = mapped_column(primary_key: true)
-    13: field email: Mapped<str>
-  16: class Order : Base
-    17: field __tablename__ = "orders"
-    19: field id: Mapped<int> = mapped_column(primary_key: true)
-    20: field customer_id: Mapped<int> = mapped_column(ForeignKey("customers.id"))
-    21: field status: Mapped<str>
-    23: field customer: Mapped<Customer> = relationship()
-file examples/sqlalchemy/search.py
-  7: fn find(session, email) {
-        let query = select(Order).where((Order.status == "paid"))
-        if !is(email, null) {
-          query = query.join(Order.customer).where((Customer.email == email))
-        }
-        return session.scalars(query.order_by(Order.id.desc())).all()
-      }
-  14: fn close(session, order_id) {
-        let order = session.get(Order, order_id)
-        order.status = "closed"
-        session.commit()
-      }
+oir 1
+use prog = 1
+
+file models = "examples/sqlalchemy/models.py"
+file search = "examples/sqlalchemy/search.py"
+
+@models:1 prog.file {
+  package examples.sqlalchemy.models
+  import sqlalchemy.ForeignKey
+  import sqlalchemy.orm.DeclarativeBase
+  import sqlalchemy.orm.Mapped
+  import sqlalchemy.orm.mapped_column
+  import sqlalchemy.orm.relationship
+  @5 class Base {
+    extends: DeclarativeBase
+  }
+  @9 class Customer {
+    extends: Base
+    @10 field __tablename__ = "customers" {
+      static
+    }
+    @12 field id: Mapped<int> = mapped_column(primary_key = true) {
+      static
+    }
+    @13 field email: Mapped<str> {
+      static
+    }
+  }
+  @16 class Order {
+    extends: Base
+    @17 field __tablename__ = "orders" {
+      static
+    }
+    @19 field id: Mapped<int> = mapped_column(primary_key = true) {
+      static
+    }
+    @20 field customer_id: Mapped<int> = mapped_column(ForeignKey("customers.id")) {
+      static
+    }
+    @21 field status: Mapped<str> {
+      static
+    }
+    @23 field customer: Mapped<Customer> = relationship() {
+      static
+    }
+  }
+}
+
+@search:1 prog.file {
+  package examples.sqlalchemy.search
+  import sqlalchemy.select
+  import sqlalchemy.orm.Session
+  import models.Customer
+  import models.Order
+  @7 fn find(session: Session, email: str?) {
+    @8 let query = select(Order).where(Order.status == "paid")
+    @9 if not is(email, null) {
+      @10 set query = query.join(Order.customer).where(Customer.email == email)
+    }
+    @11 return session.scalars(query.order_by(Order.id.desc())).all()
+  }
+  @14 fn close(session: Session, order_id: int) {
+    @15 let order = session.get(Order, order_id)
+    @16 set order.status = "closed"
+    @17 do session.commit()
+  }
+}
 ```
 
 ## `find`, line 11

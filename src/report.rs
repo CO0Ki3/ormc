@@ -561,7 +561,8 @@ mod tests {
         // Each of them has an association that is not understood.
         let unsupported = ["bookings", "albums", "playlists", "fairs"];
         let mut program = read(&["loads"]);
-        program.builds = vec![include_str!("../tests/hibernate/loads/build.gradle.kts").into()];
+        let build = include_str!("../tests/hibernate/loads/build.gradle.kts").to_string();
+        program.settings = crate::project::facts(&[build]);
         if batches {
             program.settings.batches = true;
         }

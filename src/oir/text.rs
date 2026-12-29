@@ -1,9 +1,8 @@
 //! The syntax of `.oir`: tokens, one parser and one printer.
 
-use super::{Arg, DIALECTS, Kind, Op, Place, Result, Term, wrong};
+use super::{Arg, DIALECTS, Kind, Lambda, Op, Place, Result, Term, wrong};
 use crate::program::{FileId, Span, TypeRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Write;
 
 const VERSION: &str = "1";
 /// Deeper than any code, so that a broken file cannot use up the stack.
@@ -18,6 +17,11 @@ const WORDS: [&str; 14] = [
     "in", "is", "as", "new", "type", "this", "super", "if", "then", "else", "do", "fn", "lambda",
     "hole",
 ];
+/// Those of them that can be a function as well, as in `super(a)`: right before a
+/// parenthesis they mean nothing else.
+const FUNCTIONS: [&str; 7] = ["in", "is", "as", "new", "type", "this", "super"];
+/// Operations that belong to the one before, and have its line if they say no other.
+const GO_ON: [&str; 4] = ["elif", "else", "catch", "finally"];
 
 /// Operators from the loosest to the tightest.
 const OPERATORS: [&[&str]; 7] = [
@@ -101,26 +105,51 @@ pub fn unquoted(text: &str) -> Option<String> {
     }
 }
 
+fn name(name: &str, is_free: bool) -> String {
+    match is_name(name) && (is_free || !WORDS.contains(&name)) {
+        true => name.into(),
+        false => quote(name, '`'),
+    }
+}
+
+/// After a dot, words of the language are names like all others.
+fn member(name: &str) -> String {
+    match is_plain(name) {
+        true => name.into(),
+        false => quote(name, '`'),
+    }
+}
+
+fn level(sign: &str) -> usize {
+    let at = OPERATORS.iter().position(|level| level.contains(&sign));
+    match at.unwrap_or(0) {
+        // `not` comes after the first two.
+        at @ 0..2 => at + 1,
+        at => at + 2,
+    }
+}
+
+fn version(dialect: &str) -> Option<&'static str> {
+    let found = DIALECTS.iter().find(|(name, _)| *name == dialect);
+    found.map(|(_, version)| *version)
+}
+
 // ---- writing
 
 /// Writes a file. Only the sources that something in it points to are named, unless `all`
 /// of them count.
 pub fn write(dialect: &str, paths: &[&str], all: bool, ops: &[Op]) -> String {
     let mut used = BTreeSet::new();
-    if all {
-        used.extend(0..paths.len());
-    } else {
-        ops.iter().for_each(|op| files(op, &mut used));
+    match all {
+        true => used.extend(0..paths.len()),
+        false => ops.iter().for_each(|op| files(op, &mut used)),
     }
-    let mut names = BTreeMap::new();
+    let mut writer = Writer::default();
+    let known = version(dialect).unwrap_or(VERSION);
+    writer.put(&format!("oir {VERSION}\nuse {dialect} = {known}\n"));
+    writer.put(if used.is_empty() { "" } else { "\n" });
     let mut counts: HashMap<&str, usize> = HashMap::new();
     let mut taken = BTreeSet::new();
-    let version = DIALECTS.iter().find(|(name, _)| *name == dialect);
-    let version = version.map_or("", |(_, version)| version);
-    let mut out = format!("oir {VERSION}\nuse {dialect} = {version}\n");
-    if !used.is_empty() {
-        out.push('\n');
-    }
     for (index, path) in used.iter().filter_map(|i| Some((*i, paths.get(*i)?))) {
         // `src/shop/Search.java` is `Search`, and the next one `Search_2`.
         let base = path.rsplit('/').next().unwrap_or(path);
@@ -129,30 +158,23 @@ pub fn write(dialect: &str, paths: &[&str], all: bool, ops: &[Op]) -> String {
         let name = loop {
             *count += 1;
             let name = match *count {
-                1 => base.to_string(),
-                n => format!("{base}_{n}"),
+                1 => name(base, false),
+                n => name(&format!("{base}_{n}"), false),
             };
             if taken.insert(name.clone()) {
                 break name;
             }
         };
-        let _ = writeln!(out, "file {} = {}", self::name(&name, false), quoted(path));
-        names.insert(index, name);
+        writer.put(&format!("file {name} = {}\n", quoted(path)));
+        writer.names.insert(index, name);
     }
-    let mut writer = Writer {
-        names,
-        out,
-        asks: false,
-    };
     let mut before = "";
     for op in ops {
         // Conditions stand right above what they are for.
-        if before != "given" {
-            writer.out.push('\n');
-        }
+        writer.put(if before == "given" { "" } else { "\n" });
         before = &op.name;
         writer.op(op, Span::NOWHERE, 0);
-        writer.out.push('\n');
+        writer.put("\n");
     }
     writer.out
 }
@@ -166,78 +188,115 @@ fn files(op: &Op, out: &mut BTreeSet<usize>) {
     op.inner().iter().for_each(|op| files(op, out));
 }
 
-fn name(name: &str, asks: bool) -> String {
-    match is_name(name) && (asks || !WORDS.contains(&name)) {
-        true => name.into(),
-        false => quote(name, '`'),
+/// Operations or a value for people, on one line. Nothing reads this.
+pub fn plain(write: impl FnOnce(&mut Writer)) -> String {
+    let mut writer = Writer {
+        is_plain: true,
+        ..Writer::default()
+    };
+    write(&mut writer);
+    let mut out = String::new();
+    for line in writer.out.lines().map(str::trim) {
+        out.push_str(match out.ends_with('{') || line.starts_with('}') {
+            _ if out.is_empty() => "",
+            true => " ",
+            false => "; ",
+        });
+        out.push_str(line);
     }
+    out
 }
 
-struct Writer {
+#[derive(Default)]
+pub struct Writer {
+    /// Of the files by their number, as they are written.
     names: BTreeMap<usize, String>,
     out: String,
     /// In a condition or a parameter.
     asks: bool,
+    /// Without the lines of the source.
+    is_plain: bool,
 }
 
 impl Writer {
+    fn put(&mut self, text: &str) {
+        self.out.push_str(text);
+    }
+
     fn line(&mut self, depth: usize) {
-        self.out.push('\n');
-        self.out.push_str(&"  ".repeat(depth));
+        self.put("\n");
+        self.put(&"  ".repeat(depth));
+    }
+
+    fn is_new(&self, span: Span, around: Span) -> bool {
+        span != around && !self.is_plain
     }
 
     /// `@12 `, if it is another line than the one around it.
     fn mark(&mut self, span: Span, around: Span) {
-        if span == around {
-            return;
+        if self.is_new(span, around) {
+            let mark = match self.names.get(&(span.file.0 as usize)) {
+                None => "@? ".into(),
+                Some(_) if span.file == around.file => format!("@{} ", span.line),
+                Some(file) => format!("@{file}:{} ", span.line),
+            };
+            self.put(&mark);
         }
-        let _ = match self.names.get(&(span.file.0 as usize)) {
-            None => write!(self.out, "@? "),
-            Some(_) if span.file == around.file => write!(self.out, "@{} ", span.line),
-            Some(file) => write!(self.out, "@{}:{} ", name(file, false), span.line),
-        };
     }
 
-    fn op(&mut self, op: &Op, around: Span, depth: usize) {
-        let Op {
-            span,
-            name,
-            args,
-            when,
-            body,
-            place: _,
-        } = op;
-        self.mark(*span, around);
-        self.out.push_str(name);
-        for (i, arg) in args.iter().enumerate() {
-            self.out.push_str(match (i, &arg.term) {
+    pub fn op(&mut self, op: &Op, around: Span, depth: usize) {
+        let span = op.span;
+        self.mark(span, around);
+        self.put(&op.name);
+        for (i, arg) in op.args.iter().enumerate() {
+            self.put(match (i, &arg.term) {
                 (0, None) => "",
                 (0, _) => " ",
                 _ => ", ",
             });
-            self.arg(arg, *span, depth);
+            self.arg(arg, span, depth, i == 0);
         }
-        self.when(when, depth);
-        if let Some(body) = body {
-            self.out.push_str(" {");
-            self.body(body, *span, depth);
+        self.when(&op.when, depth);
+        if let Some(body) = &op.body {
+            self.put(" ");
+            self.body(body, span, depth);
         }
     }
 
-    fn body(&mut self, body: &[Op], around: Span, depth: usize) {
+    pub fn body(&mut self, body: &[Op], around: Span, depth: usize) {
+        self.put("{");
+        let mut before: Option<&Op> = None;
         for op in body {
-            self.line(depth + 1);
-            self.op(op, around, depth + 1);
+            // What belongs to the one before goes on behind its brace, and at its line.
+            let first = before.filter(|_| GO_ON.contains(&&*op.name));
+            match first.is_some_and(|first| first.body.is_some()) {
+                true => self.put(" "),
+                false => self.line(depth + 1),
+            }
+            self.op(op, first.map_or(around, |first| first.span), depth + 1);
+            before = Some(op);
         }
         if !body.is_empty() {
             self.line(depth);
         }
-        self.out.push('}');
+        self.put("}");
+    }
+
+    /// A body in a value, on one line if it is short.
+    fn block(&mut self, body: &[Op], around: Span, depth: usize) {
+        match body {
+            [op] if op.body.is_none() => {
+                self.put("{ ");
+                self.op(op, around, depth);
+                self.put(" }");
+            }
+            _ => self.body(body, around, depth),
+        }
     }
 
     fn when(&mut self, when: &Option<Term>, depth: usize) {
         if let Some(when) = when {
-            self.out.push_str(" when ");
+            self.put(" when ");
             self.asks = true;
             // It is about code, and not at a line of its own.
             self.term(when, when.span, depth, 0);
@@ -245,172 +304,197 @@ impl Writer {
         }
     }
 
-    fn arg(&mut self, arg: &Arg, around: Span, depth: usize) {
-        let Arg {
-            spread,
-            term,
-            ty,
-            gets,
-            when,
-        } = arg;
-        if *spread {
-            self.out.push_str("...");
-        }
-        if let Some(term) = term {
+    fn arg(&mut self, arg: &Arg, around: Span, depth: usize, is_first: bool) {
+        self.put(if arg.spread { "..." } else { "" });
+        if let Some(term) = &arg.term {
+            let start = self.out.len();
             self.term(term, around, depth, 0);
+            // This brace would start what is inside of the operation.
+            if is_first && self.out[start..].starts_with('{') {
+                self.out.insert(start, '(');
+                self.put(")");
+            }
         }
-        if let Some(ty) = ty {
-            self.out.push_str(": ");
-            self.ty(ty);
-        }
-        if let Some(value) = gets {
-            self.out.push_str(" = ");
+        self.typed(&arg.ty);
+        if let Some(value) = &arg.gets {
+            self.put(" = ");
             self.term(value, around, depth, 0);
         }
-        self.when(when, depth);
+        self.when(&arg.when, depth);
     }
 
-    fn args(&mut self, args: &[Arg], around: Span, depth: usize, end: char) {
+    fn args(&mut self, ends: [&str; 2], args: &[Arg], around: Span, depth: usize) {
+        self.put(ends[0]);
         // Conditions are easier to see if each has a line.
         let long = args.iter().any(|a| a.when.is_some());
         for (i, arg) in args.iter().enumerate() {
             match long {
                 true => self.line(depth + 1),
-                false if i > 0 => self.out.push(' '),
-                false => {}
+                false => self.put(if i > 0 { " " } else { "" }),
             }
-            self.arg(arg, around, depth + long as usize);
-            if long || i + 1 < args.len() {
-                self.out.push(',');
-            }
+            self.arg(arg, around, depth + long as usize, false);
+            let is_last = i + 1 == args.len();
+            self.put(if long || !is_last { "," } else { "" });
         }
         if long {
             self.line(depth);
         }
-        self.out.push(end);
+        self.put(ends[1]);
     }
 
     /// `least` is how tightly it has to bind where it stands.
-    fn term(&mut self, term: &Term, around: Span, depth: usize, least: usize) {
+    pub fn term(&mut self, term: &Term, around: Span, depth: usize, least: usize) {
+        const ROUND: [&str; 2] = ["(", ")"];
+        const SQUARE: [&str; 2] = ["[", "]"];
+        let object = match &term.kind {
+            Kind::Member(object, ..) | Kind::Index(object, _) => Some(object),
+            Kind::Call(object, ..) | Kind::Ref(object, _) => object.as_ref(),
+            _ => None,
+        };
         // In a chain the line belongs to the last part, so it stands in front of that.
-        if let Kind::Member(object, name, safe) | Kind::Call(Some(object), name, _, safe) =
-            &term.kind
-        {
+        if let Some(object) = object {
             self.term(object, around, depth, TIGHT);
-            if term.span != object.span {
-                self.line(depth + 1);
-                self.mark(term.span, object.span);
+            match &term.kind {
+                _ if !self.is_new(term.span, object.span) => {}
+                Kind::Index(..) | Kind::Ref(..) => self.put(" "),
+                _ => self.line(depth + 1),
             }
-            self.out.push_str(if *safe { "?." } else { "." });
-            self.member(name);
-            if let Kind::Call(_, _, args, _) = &term.kind {
-                self.out.push('(');
-                self.args(args, term.span, depth, ')');
-            }
-            return;
         }
-        self.mark(term.span, around);
-        let own = binds(&term.kind);
+        self.mark(term.span, object.map_or(around, |object| object.span));
+        let own = match &term.kind {
+            Kind::Prefix("not", _) => NOT,
+            Kind::Prefix(..) => MINUS,
+            Kind::Infix(sign, ..) => level(sign),
+            Kind::As(..) | Kind::Is(..) => COMPARE,
+            // Nothing ends them.
+            Kind::If(..) | Kind::Type(_) => 0,
+            _ => TIGHT,
+        };
         // A line in front of an operator would be that of its first value.
-        let group = own < least || own < TIGHT && term.span != around;
-        if group {
-            self.out.push('(');
-        }
+        let group = own < least || own < TIGHT && self.is_new(term.span, around);
+        self.put(if group { "(" } else { "" });
         let around = term.span;
         match &term.kind {
-            Kind::Name(text) => self.out.push_str(&name(text, self.asks)),
-            Kind::Null => self.out.push_str("null"),
-            Kind::Bool(is) => self.out.push_str(&is.to_string()),
-            Kind::Number(text) if is_number(text) => self.out.push_str(text),
-            Kind::Number(text) => {
-                let _ = write!(self.out, "n{}", quoted(text));
-            }
-            Kind::Text(text) => self.out.push_str(&quoted(text)),
+            Kind::Name(text) => self.put(&name(text, self.asks)),
+            Kind::Null => self.put("null"),
+            Kind::Bool(is) => self.put(&is.to_string()),
+            Kind::Number(text) if is_number(text) => self.put(text),
+            Kind::Number(text) => self.put(&format!("n{}", quoted(text))),
+            Kind::Text(text) => self.put(&quoted(text)),
             Kind::Param(code) => {
-                self.out.push('?');
+                self.put("?");
                 self.asks = true;
                 self.term(&Term::code(code, around), around, depth, TIGHT);
                 self.asks = false;
             }
-            Kind::Call(_, called, args, _) => {
-                self.out.push_str(&name(called, self.asks));
-                self.out.push('(');
-                self.args(args, around, depth, ')');
+            Kind::Given(number) => self.put(&format!("${number}")),
+            Kind::Member(_, name, safe) => {
+                self.put(if *safe { "?." } else { "." });
+                self.put(&member(name));
             }
+            Kind::Call(object, called, args, safe) => {
+                self.put(&match object {
+                    Some(_) if *safe => format!("?.{}", member(called)),
+                    Some(_) => format!(".{}", member(called)),
+                    None => name(called, self.asks || FUNCTIONS.contains(&&**called)),
+                });
+                self.args(ROUND, args, around, depth);
+            }
+            Kind::Index(_, index) => {
+                self.put("[");
+                self.term(index, around, depth, 0);
+                self.put("]");
+            }
+            Kind::Ref(_, name) => self.put(&format!("::{}", member(name))),
             Kind::Prefix(sign, value) => {
-                self.out.push_str(sign);
-                if *sign == "not" {
-                    self.out.push(' ');
-                }
+                self.put(sign);
+                self.put(if *sign == "not" { " " } else { "" });
                 self.term(value, around, depth, own);
             }
             Kind::Infix(sign, left, right) => {
                 // `a - b - c` starts on the left, and `a == b == c` is nothing.
-                let left_least = own + (own == COMPARE) as usize;
-                self.term(left, around, depth, left_least);
-                let _ = write!(self.out, " {sign} ");
+                self.term(left, around, depth, own + (own == COMPARE) as usize);
+                self.put(&format!(" {sign} "));
                 self.term(right, around, depth, own + 1);
             }
-            Kind::Given(number) => {
-                let _ = write!(self.out, "${number}");
+            Kind::This(word, of) => {
+                self.put(word);
+                let of = of.as_ref().map(|of| format!(" of {}", name(of, false)));
+                self.put(&of.unwrap_or_default());
             }
-            Kind::Member(..) => {}
+            Kind::New(ty, args) => {
+                self.put("new ");
+                self.ty(ty);
+                self.args(ROUND, args, around, depth);
+            }
+            Kind::List(items) => self.args(SQUARE, items, around, depth),
+            Kind::Template(parts) => {
+                self.put("$");
+                self.args(ROUND, parts, around, depth);
+            }
+            Kind::If(cond, then, otherwise) => {
+                for (word, part) in [("if ", cond), (" then ", then), (" else ", otherwise)] {
+                    self.put(word);
+                    self.term(part, around, depth, 0);
+                }
+            }
+            Kind::As(value, ty, safe) => {
+                self.term(value, around, depth, own + 1);
+                self.put(if *safe { " as? " } else { " as " });
+                self.ty(ty);
+            }
+            Kind::Is(value, called, ty) => {
+                self.term(value, around, depth, own + 1);
+                let called = called.as_ref().map(|n| format!("{}: ", name(n, false)));
+                self.put(&format!(" is {}", called.unwrap_or_default()));
+                self.ty(ty);
+            }
+            Kind::Type(ty) => {
+                self.put("type ");
+                self.ty(ty);
+            }
+            Kind::Block(body) => self.block(body, around, depth),
+            Kind::Lambda(lambda) => {
+                self.put(if lambda.is_function { "fn" } else { "lambda" });
+                let label = lambda.label.as_ref();
+                self.put(&label.map_or(String::new(), |label| format!(" {}", name(label, false))));
+                if let Some(params) = &lambda.params {
+                    let params: Vec<_> = params.iter().map(|p| name(p, false)).collect();
+                    self.put(&format!("({})", params.join(", ")));
+                }
+                self.typed(&lambda.receiver);
+                self.put(" ");
+                self.block(&lambda.body, around, depth);
+            }
+            Kind::Do(body) => {
+                self.put("do ");
+                self.block(body, around, depth);
+            }
+            Kind::Hole(why) => self.put(&format!("hole({})", quoted(why))),
         }
-        if group {
-            self.out.push(')');
-        }
+        self.put(if group { ")" } else { "" });
     }
 
-    /// After a dot, words of the language are names like all others.
-    fn member(&mut self, name: &str) {
-        match is_plain(name) {
-            true => self.out.push_str(name),
-            false => self.out.push_str(&quote(name, '`')),
+    fn typed(&mut self, ty: &Option<TypeRef>) {
+        if let Some(ty) = ty {
+            self.put(": ");
+            self.ty(ty);
         }
     }
 
     fn ty(&mut self, ty: &TypeRef) {
-        let TypeRef {
-            name,
-            args,
-            nullable,
-        } = ty;
-        match name.split('.').enumerate().all(|(i, part)| match i {
-            0 => is_name(part) && !WORDS.contains(&part),
-            _ => is_plain(part),
-        }) {
-            true => self.out.push_str(name),
-            false => self.out.push_str(&quote(name, '`')),
+        let first = ty.name.split('.').next().unwrap_or("");
+        let is_plain = ty.name.split('.').all(is_plain) && name(first, false) == first;
+        match is_plain {
+            true => self.put(&ty.name),
+            false => self.put(&quote(&ty.name, '`')),
         }
-        if !args.is_empty() {
-            self.out.push('<');
-            for (i, arg) in args.iter().enumerate() {
-                self.out.push_str(if i > 0 { ", " } else { "" });
-                self.ty(arg);
-            }
-            self.out.push('>');
+        for (i, arg) in ty.args.iter().enumerate() {
+            self.put(if i > 0 { ", " } else { "<" });
+            self.ty(arg);
         }
-        if *nullable {
-            self.out.push('?');
-        }
-    }
-}
-
-fn binds(kind: &Kind) -> usize {
-    match kind {
-        Kind::Prefix("not", _) => NOT,
-        Kind::Prefix(..) => MINUS,
-        Kind::Infix(sign, ..) => level(sign),
-        _ => TIGHT,
-    }
-}
-
-fn level(sign: &str) -> usize {
-    let at = OPERATORS.iter().position(|level| level.contains(&sign));
-    match at.unwrap_or(0) {
-        // `not` comes after the first two.
-        at @ 0..2 => at + 1,
-        at => at + 2,
+        self.put(if ty.args.is_empty() { "" } else { ">" });
+        self.put(if ty.nullable { "?" } else { "" });
     }
 }
 
@@ -435,10 +519,8 @@ struct Lexer<'t> {
 
 impl<'t> Lexer<'t> {
     fn new(text: &'t str) -> Lexer<'t> {
-        Lexer {
-            rest: text,
-            place: Place { line: 1, column: 1 },
-        }
+        let place = Place { line: 1, column: 1 };
+        Lexer { rest: text, place }
     }
 
     fn take(&mut self, length: usize) -> &'t str {
@@ -461,41 +543,33 @@ impl<'t> Lexer<'t> {
         let Some(c) = self.rest.chars().next() else {
             return Ok(Tok::End);
         };
-        if c == '\n' {
-            self.take(1);
-            self.place = Place {
-                line: self.place.line + 1,
-                column: 1,
-            };
-            return Ok(Tok::Line);
-        }
-        if c == '"' || c == '`' {
-            let text = self.quoted(c)?;
-            return Ok(if c == '"' {
-                Tok::Text(text)
-            } else {
-                Tok::Ticked(text)
-            });
-        }
-        if self.rest.starts_with("n\"") {
-            self.take(1);
-            return Ok(Tok::Number(self.quoted('"')?));
-        }
         let length = number(self.rest);
-        if length > 0 {
-            return Ok(Tok::Number(self.take(length).into()));
-        }
-        if is_plain(self.rest.get(..c.len_utf8()).unwrap_or("")) {
-            let length = self.rest.find(|c| !in_name(c)).unwrap_or(self.rest.len());
-            return Ok(Tok::Name(self.take(length).into()));
-        }
-        match SIGNS.iter().find(|sign| self.rest.starts_with(**sign)) {
-            Some(sign) => {
-                self.take(sign.len());
-                Ok(Tok::Sign(sign))
+        Ok(match c {
+            '\n' => {
+                self.take(1);
+                self.place.line += 1;
+                self.place.column = 1;
+                Tok::Line
             }
-            None => wrong(self.place, format!("nothing starts with {c:?}")),
-        }
+            '"' => Tok::Text(self.quoted(c)?),
+            '`' => Tok::Ticked(self.quoted(c)?),
+            'n' if self.rest.starts_with("n\"") => {
+                self.take(1);
+                Tok::Number(self.quoted('"')?)
+            }
+            _ if length > 0 => Tok::Number(self.take(length).into()),
+            _ if in_name(c) && c != '$' => {
+                let length = self.rest.find(|c| !in_name(c));
+                Tok::Name(self.take(length.unwrap_or(self.rest.len())).into())
+            }
+            _ => match SIGNS.iter().find(|sign| self.rest.starts_with(**sign)) {
+                Some(sign) => {
+                    self.take(sign.len());
+                    Tok::Sign(sign)
+                }
+                None => return wrong(self.place, format!("nothing starts with {c:?}")),
+            },
+        })
     }
 
     fn quoted(&mut self, end: char) -> Result<String> {
@@ -505,10 +579,8 @@ impl<'t> Lexer<'t> {
         loop {
             let place = self.place;
             let Some(c) = self.rest.chars().next().filter(|c| *c != '\n') else {
-                return wrong(
-                    start,
-                    format!("expected a {end} at the end of this, on its line"),
-                );
+                let message = format!("expected a {end} at the end of this, on its line");
+                return wrong(start, message);
             };
             self.take(c.len_utf8());
             if c == end {
@@ -520,26 +592,20 @@ impl<'t> Lexer<'t> {
             }
             let escaped = self.rest.chars().next().unwrap_or(' ');
             self.take(escaped.len_utf8().min(self.rest.len()));
-            out.push(match escaped {
-                'n' => '\n',
-                't' => '\t',
-                'r' => '\r',
-                '0' => '\0',
-                '\\' | '"' | '`' | '\'' => escaped,
-                'u' => {
-                    let code = self.rest.strip_prefix('{').and_then(|r| r.split_once('}'));
-                    let hex = code.map_or("", |(hex, _)| hex);
-                    let Some(c) = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) else {
-                        return wrong(place, "expected a character such as \\u{1f}");
-                    };
-                    self.take(hex.len() + 2);
-                    c
-                }
+            let code = self.rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+            let code = code.filter(|_| escaped == 'u').map(|(hex, _)| hex);
+            let hex = code.and_then(|hex| u32::from_str_radix(hex, 16).ok());
+            self.take(code.map_or(0, |hex| hex.len() + 2));
+            out.push(match (escaped, hex.and_then(char::from_u32)) {
+                (_, Some(c)) => c,
+                ('n', _) => '\n',
+                ('t', _) => '\t',
+                ('r', _) => '\r',
+                ('0', _) => '\0',
+                ('\\' | '"' | '`' | '\'', _) => escaped,
                 _ => {
-                    return wrong(
-                        place,
-                        "expected one of \\n \\r \\t \\0 \\\\ \\\" \\` \\u{..}",
-                    );
+                    let message = "expected one of \\n \\r \\t \\0 \\\\ \\\" \\` \\u{1f}";
+                    return wrong(place, message);
                 }
             });
         }
@@ -557,15 +623,10 @@ pub struct Document {
 pub fn read(text: &str, first: usize) -> Result<Document> {
     let mut lexer = Lexer::new(text);
     let mut tokens = vec![];
-    loop {
+    while tokens.last().is_none_or(|(token, _)| *token != Tok::End) {
         lexer.space();
         let place = lexer.place;
-        let token = lexer.next()?;
-        let is_last = token == Tok::End;
-        tokens.push((token, place));
-        if is_last {
-            break;
-        }
+        tokens.push((lexer.next()?, place));
     }
     let mut parser = Parser {
         tokens,
@@ -582,10 +643,10 @@ pub fn read(text: &str, first: usize) -> Result<Document> {
         return parser.expected("an operation");
     }
     for op in ops.iter().filter(|op| op.name != "given") {
-        let (dialect, _) = op.name.split_once('.').unwrap_or((&op.name, ""));
+        let dialect = op.name.split('.').next().unwrap_or("");
         if !dialects.iter().any(|d| d == dialect) {
-            return op.wrong(match DIALECTS.iter().find(|(name, _)| *name == dialect) {
-                Some((name, version)) => format!("expected `use {name} = {version}` above"),
+            return op.wrong(match version(dialect) {
+                Some(version) => format!("expected `use {dialect} = {version}` above"),
                 None => format!("found `{}`, which no dialect has", op.name),
             });
         }
@@ -619,15 +680,6 @@ impl Parser {
         self.tokens[self.at].1
     }
 
-    /// The last token stays, so there always is one.
-    fn next(&mut self) -> Tok {
-        let token = self.peek().clone();
-        if token != Tok::End {
-            self.at += 1;
-        }
-        token
-    }
-
     fn expected<T>(&mut self, wanted: &str) -> Result<T> {
         let found = match self.peek() {
             Tok::Name(text) | Tok::Number(text) => format!("`{text}`"),
@@ -640,37 +692,58 @@ impl Parser {
         wrong(self.place(), format!("expected {wanted}, found {found}"))
     }
 
-    fn is(&mut self, sign: &str) -> bool {
-        matches!(self.peek(), Tok::Sign(s) if *s == sign)
-    }
-
-    fn sign(&mut self, sign: &str) -> bool {
-        let is = self.is(sign);
-        self.at += is as usize;
-        is
-    }
-
-    fn need(&mut self, sign: &str) -> Result<()> {
-        match self.sign(sign) {
-            true => Ok(()),
-            false => self.expected(&format!("`{sign}`")),
+    /// Whether this sign or word is next.
+    fn is(&mut self, wanted: &str) -> bool {
+        match self.peek() {
+            Tok::Sign(sign) => *sign == wanted,
+            Tok::Name(word) => word == wanted,
+            _ => false,
         }
     }
 
-    fn word(&mut self, word: &str) -> bool {
-        let is = matches!(self.peek(), Tok::Name(name) if name == word);
+    fn take(&mut self, wanted: &str) -> bool {
+        let is = self.is(wanted);
         self.at += is as usize;
         is
+    }
+
+    fn need(&mut self, wanted: &str) -> Result<()> {
+        match self.take(wanted) {
+            true => Ok(()),
+            false => self.expected(&format!("`{wanted}`")),
+        }
+    }
+
+    /// What comes after a sign, if that is there.
+    fn after<T>(&mut self, sign: &str, read: impl Fn(&mut Self) -> Result<T>) -> Result<Option<T>> {
+        match self.take(sign) {
+            true => read(self).map(Some),
+            false => Ok(None),
+        }
     }
 
     fn name(&mut self, wanted: &str) -> Result<String> {
-        match self.peek().clone() {
-            Tok::Name(name) | Tok::Ticked(name) => {
-                self.at += 1;
-                Ok(name)
-            }
-            _ => self.expected(wanted),
+        let (Tok::Name(name) | Tok::Ticked(name)) = self.peek().clone() else {
+            return self.expected(wanted);
+        };
+        self.at += 1;
+        Ok(name)
+    }
+
+    /// The rest of a name with dots.
+    fn dotted(&mut self, mut name: String) -> Result<String> {
+        while self.take(".") {
+            name = name + "." + &self.name("a name after the dot")?;
         }
+        Ok(name)
+    }
+
+    fn text(&mut self, wanted: &str) -> Result<String> {
+        let Tok::Text(text) = self.peek().clone() else {
+            return self.expected(wanted);
+        };
+        self.at += 1;
+        Ok(text)
     }
 
     fn lines(&mut self) {
@@ -679,10 +752,10 @@ impl Parser {
         }
     }
 
-    /// The versions, and the names of the sources.
+    /// The names of the sources, and the dialects.
     fn header(&mut self, first: usize) -> Result<(Vec<String>, Vec<String>)> {
         self.lines();
-        if !self.word("oir") {
+        if !self.take("oir") {
             return self.expected("`oir 1` as the first line");
         }
         self.version("oir", VERSION)?;
@@ -692,47 +765,39 @@ impl Parser {
                 return self.expected("the end of the line");
             }
             self.lines();
-            if self.word("use") {
-                let place = self.place();
-                let name = self.name("a dialect")?;
-                self.need("=")?;
-                match DIALECTS.iter().find(|(known, _)| *known == name) {
-                    Some((_, version)) => self.version(&name, version)?,
-                    None => return wrong(place, format!("there is no dialect `{name}`")),
-                }
-                dialects.push(name);
-            } else if self.word("file") {
-                let place = self.place();
-                let name = self.name("a name for the file")?;
-                self.need("=")?;
-                let Tok::Text(path) = self.peek().clone() else {
-                    return self.expected("a path in quotes");
-                };
-                self.at += 1;
-                let id = FileId((first + paths.len()) as u32);
-                if self.files.insert(name, id).is_some() {
-                    return wrong(place, "expected another name, since this one is taken");
-                }
-                paths.push(path);
-            } else {
+            let is_use = self.take("use");
+            if !is_use && !self.take("file") {
                 return Ok((paths, dialects));
+            }
+            let place = self.place();
+            let name = self.name("a name")?;
+            self.need("=")?;
+            if is_use {
+                let Some(known) = version(&name) else {
+                    return wrong(place, format!("there is no dialect `{name}`"));
+                };
+                self.version(&name, known)?;
+                dialects.push(name);
+                continue;
+            }
+            let id = FileId((first + paths.len()) as u32);
+            paths.push(self.text("a path in quotes")?);
+            if self.files.insert(name, id).is_some() {
+                return wrong(place, "expected another name, since this one is taken");
             }
         }
     }
 
     fn version(&mut self, of: &str, known: &str) -> Result<()> {
-        let place = self.place();
-        match self.peek().clone() {
-            Tok::Number(version) if version == known => {
-                self.at += 1;
-                Ok(())
-            }
-            Tok::Number(version) => {
-                let message = format!("this has version {version} of {of}, and ormc knows {known}");
-                wrong(place, message)
-            }
-            _ => self.expected("the number of a version"),
+        let Tok::Number(version) = self.peek().clone() else {
+            return self.expected("the number of a version");
+        };
+        if version != known {
+            let message = format!("this has version {version} of {of}, and ormc knows {known}");
+            return wrong(self.place(), message);
         }
+        self.at += 1;
+        Ok(())
     }
 
     /// Goes down one level, with what is around as it was before at the end.
@@ -750,10 +815,10 @@ impl Parser {
 
     /// `@12` or `@Search:12`, which is the line of all that follows inside.
     fn mark(&mut self) -> Result<()> {
-        if self.asks || !self.sign("@") {
+        if self.asks || !self.take("@") {
             return Ok(());
         }
-        if self.sign("?") {
+        if self.take("?") {
             self.around = Span::NOWHERE;
             return Ok(());
         }
@@ -768,26 +833,31 @@ impl Parser {
         } else if self.around == Span::NOWHERE {
             return self.expected("a file, as in `@Search:12`");
         }
-        let line = match self.peek() {
-            Tok::Number(line) => line.parse().ok(),
-            _ => None,
-        };
-        let Some(line) = line else {
-            return self.expected("the number of a line");
-        };
-        self.at += 1;
-        self.around.line = line;
-        Ok(())
+        match self.peek() {
+            Tok::Number(line) if line.parse::<u32>().is_ok() => {
+                self.around.line = line.parse().unwrap_or(0);
+                self.at += 1;
+                Ok(())
+            }
+            _ => self.expected("the number of a line"),
+        }
     }
 
     fn ops(&mut self) -> Result<Vec<Op>> {
-        let mut out = vec![];
+        let mut out: Vec<Op> = vec![];
         loop {
             self.lines();
             if *self.peek() == Tok::End || self.is("}") {
                 return Ok(out);
             }
-            out.push(self.inside(Self::op)?);
+            let before = out
+                .last()
+                .filter(|_| GO_ON.iter().any(|word| self.is(word)));
+            let before = before.map_or(self.around, |op| op.span);
+            out.push(self.inside(|me| {
+                me.around = before;
+                me.op()
+            })?);
         }
     }
 
@@ -804,92 +874,69 @@ impl Parser {
     fn op(&mut self) -> Result<Op> {
         self.mark()?;
         let place = self.place();
-        let Tok::Name(mut name) = self.peek().clone() else {
+        let Tok::Name(name) = self.peek().clone() else {
             return self.expected("an operation");
         };
         self.at += 1;
-        while self.sign(".") {
-            name = name + "." + &self.name("the rest of the name")?;
-        }
-        let mut args = vec![];
         let ends = |me: &mut Self| match me.peek() {
             Tok::Name(word) => word == "when",
-            Tok::Sign(sign) => *sign == "{" || *sign == "}",
+            Tok::Sign(sign) => ["{", "}"].contains(sign),
             token => matches!(token, Tok::Line | Tok::End),
         };
+        let mut op = Op {
+            place,
+            ..Op::new(&self.dotted(name)?, self.around)
+        };
         if !ends(self) {
-            args.push(self.arg()?);
-            while self.sign(",") {
-                args.push(self.arg()?);
+            op.args.push(self.arg()?);
+            while self.take(",") {
+                op.args.push(self.arg()?);
             }
         }
         if !ends(self) {
             return self.expected("a comma, `when`, `{` or the end of the line");
         }
-        let when = self.when()?;
-        let body = if self.is("{") {
-            Some(self.body()?)
-        } else {
-            None
-        };
-        if when.is_some() && body.is_none() && !ends(self) {
+        op.when = self.when()?;
+        if self.is("{") {
+            op.body = Some(self.body()?);
+        } else if !ends(self) {
             return self.expected("`and`, `or`, `{` or the end of the line");
         }
-        Ok(Op {
-            span: self.around,
-            name,
-            args,
-            when,
-            body,
-            place,
-        })
+        Ok(op)
     }
 
     fn when(&mut self) -> Result<Option<Term>> {
-        if !self.word("when") {
-            return Ok(None);
-        }
         self.inside(|me| {
-            me.asks = true;
-            me.term(0).map(Some)
+            me.after("when", |me| {
+                me.asks = true;
+                me.term(0)
+            })
         })
     }
 
     fn arg(&mut self) -> Result<Arg> {
-        let spread = self.sign("...");
-        let term = if self.is(":") {
-            None
-        } else {
-            Some(self.term(0)?)
-        };
-        let ty = if self.sign(":") {
-            Some(self.ty()?)
-        } else {
-            None
-        };
-        let gets = if self.sign("=") {
-            Some(self.term(0)?)
-        } else {
-            None
-        };
-        let when = if self.is_open { self.when()? } else { None };
+        let value = |me: &mut Self| me.term(0);
         Ok(Arg {
-            spread,
-            term,
-            ty,
-            gets,
-            when,
+            spread: self.take("..."),
+            term: if self.is(":") {
+                None
+            } else {
+                Some(value(self)?)
+            },
+            ty: self.after(":", Self::ty)?,
+            gets: self.after("=", value)?,
+            when: if self.is_open { self.when()? } else { None },
         })
     }
 
-    /// Up to the sign that ends them.
-    fn args(&mut self, end: &str) -> Result<Vec<Arg>> {
+    /// With commas between them, up to the sign that ends them.
+    fn list<T>(&mut self, end: &str, one: impl Fn(&mut Self) -> Result<T>) -> Result<Vec<T>> {
         self.inside(|me| {
             me.is_open = true;
             let mut out = vec![];
-            while !me.sign(end) {
-                out.push(me.arg()?);
-                if !me.sign(",") && !me.is(end) {
+            while !me.take(end) {
+                out.push(one(me)?);
+                if !me.take(",") && !me.is(end) {
                     return me.expected(&format!("a comma or `{end}`"));
                 }
             }
@@ -897,25 +944,18 @@ impl Parser {
         })
     }
 
+    fn args(&mut self, end: &str) -> Result<Vec<Arg>> {
+        self.list(end, Self::arg)
+    }
+
     fn ty(&mut self) -> Result<TypeRef> {
-        self.inside(|me| {
-            let mut name = me.name("a type")?;
-            while me.sign(".") {
-                name = name + "." + &me.name("the rest of the type")?;
-            }
-            let mut args = vec![];
-            if me.sign("<") {
-                args.push(me.ty()?);
-                while me.sign(",") {
-                    args.push(me.ty()?);
-                }
-                me.need(">")?;
-            }
-            Ok(TypeRef {
-                name,
-                args,
-                nullable: me.sign("?"),
-            })
+        let name = self.name("a type")?;
+        let name = self.dotted(name)?;
+        let args = self.after("<", |me| me.list(">", Self::ty))?;
+        Ok(TypeRef {
+            name,
+            args: args.unwrap_or_default(),
+            nullable: self.take("?"),
         })
     }
 
@@ -924,10 +964,10 @@ impl Parser {
         let place = self.place();
         let span = self.around;
         let new = |kind| Term { kind, span, place };
-        let mut left = if self.word("not") {
+        let mut left = if self.take("not") {
             let value = self.inside(|me| me.term(NOT))?;
             new(Kind::Prefix("not", Box::new(value)))
-        } else if self.sign("-") {
+        } else if self.take("-") {
             let value = self.inside(|me| me.term(MINUS))?;
             new(Kind::Prefix("-", Box::new(value)))
         } else {
@@ -935,13 +975,31 @@ impl Parser {
         };
         let mut most = TIGHT;
         while let Some(sign) = self.operator() {
-            let own = level(sign);
+            let own = if ["as", "is"].contains(&sign) {
+                COMPARE
+            } else {
+                level(sign)
+            };
             if own < least || own > most {
                 break;
             }
             self.at += sign.split(' ').count();
-            let right = self.inside(|me| me.term(own + 1))?;
-            left = new(Kind::Infix(sign, Box::new(left), Box::new(right)));
+            let value = Box::new(left);
+            left = new(match sign {
+                "as" => {
+                    let safe = self.take("?");
+                    Kind::As(value, self.ty()?, safe)
+                }
+                "is" => {
+                    let ty = self.ty()?;
+                    // The first can be a name, as in `is name: T`.
+                    match self.after(":", Self::ty)? {
+                        Some(inner) => Kind::Is(value, Some(ty.name), inner),
+                        None => Kind::Is(value, None, ty),
+                    }
+                }
+                _ => Kind::Infix(sign, value, Box::new(self.inside(|me| me.term(own + 1))?)),
+            });
             // `a == b == c` could mean two things.
             most = if own == COMPARE { own - 1 } else { own };
         }
@@ -949,7 +1007,6 @@ impl Parser {
     }
 
     fn operator(&mut self) -> Option<&'static str> {
-        let mut all = OPERATORS.iter().copied().flatten().copied();
         let word = match self.peek().clone() {
             Tok::Name(word) if word == "not" => {
                 let is_in = matches!(&self.tokens[self.at + 1].0, Tok::Name(n) if n == "in");
@@ -959,113 +1016,184 @@ impl Parser {
             Tok::Sign(sign) => sign.into(),
             _ => return None,
         };
-        all.find(|sign| *sign == word)
+        let types = if self.asks {
+            [].iter()
+        } else {
+            ["as", "is"].iter()
+        };
+        let mut all = OPERATORS.iter().copied().flatten().chain(types);
+        all.find(|sign| **sign == word).copied()
     }
 
-    /// Whether the chain goes on with a line of its own, as in `@12 .where(..)`. That can
-    /// be below the rest.
+    /// Whether the chain goes on, maybe with a line of its own as in `@12 .where(..)`. What
+    /// starts with a dot can be below the rest.
     fn goes_on(&mut self) -> bool {
-        self.peek();
-        let mut rest = self.tokens[self.at..]
-            .iter()
-            .map(|(token, _)| token)
-            .peekable();
-        while rest.next_if(|t| **t == Tok::Line).is_some() {}
-        if rest.next_if(|t| **t == Tok::Sign("@")).is_some() {
+        let is_below = *self.peek() == Tok::Line;
+        let rest = self.tokens[self.at..].iter().map(|(token, _)| token);
+        let mut rest = rest.skip_while(|token| **token == Tok::Line);
+        let mut next = rest.next();
+        if next == Some(&Tok::Sign("@")) {
             // `?`, `12` or `Search:12`
-            if !matches!(rest.next(), Some(Tok::Number(_) | Tok::Sign("?"))) {
-                rest.next();
-                rest.next();
-            }
+            next = match rest.next() {
+                Some(Tok::Number(_) | Tok::Sign("?")) => rest.next(),
+                _ => rest.nth(2),
+            };
         }
-        matches!(rest.next(), Some(Tok::Sign("." | "?.")))
+        match next {
+            Some(Tok::Sign("." | "?.")) => true,
+            Some(Tok::Sign("[" | "::")) => !is_below,
+            _ => false,
+        }
     }
 
     fn chain(&mut self) -> Result<Term> {
         self.mark()?;
-        let mut left = self.start()?;
+        let place = self.place();
+        let mut left = match self.take("(") {
+            true => self.closed(")")?,
+            false => Term {
+                span: self.around,
+                place,
+                kind: self.start()?,
+            },
+        };
         while self.goes_on() {
             self.lines();
             self.around = left.span;
             self.mark()?;
             let place = self.place();
-            let safe = self.next() == Tok::Sign("?.");
-            let name = self.name("a name after the dot")?;
             let object = Box::new(left);
-            let kind = match self.sign("(") {
-                true => Kind::Call(Some(object), name, self.args(")")?, safe),
-                false => Kind::Member(object, name, safe),
+            let kind = if self.take("[") {
+                Kind::Index(object, Box::new(self.closed("]")?))
+            } else if self.take("::") {
+                Kind::Ref(Some(object), self.name("a name after `::`")?)
+            } else {
+                let safe = self.take("?.");
+                let _ = safe || self.take(".");
+                let name = self.name("a name after the dot")?;
+                match self.after("(", |me| me.args(")"))? {
+                    Some(args) => Kind::Call(Some(object), name, args, safe),
+                    None => Kind::Member(object, name, safe),
+                }
             };
-            left = Term {
-                kind,
-                span: self.around,
-                place,
-            };
+            let span = self.around;
+            left = Term { kind, span, place };
         }
         Ok(left)
     }
 
-    fn start(&mut self) -> Result<Term> {
-        let place = self.place();
-        let span = self.around;
-        let kind = match self.peek().clone() {
-            Tok::Number(text) => Kind::Number(text),
-            Tok::Text(text) => Kind::Text(text),
-            Tok::Ticked(name) => Kind::Name(name),
+    /// One value up to this sign, on any number of lines.
+    fn closed(&mut self, end: &str) -> Result<Term> {
+        self.inside(|me| {
+            me.is_open = true;
+            let inner = me.term(0)?;
+            me.need(end)?;
+            Ok(inner)
+        })
+    }
+
+    /// A value without operators.
+    fn start(&mut self) -> Result<Kind> {
+        if self.is("{") {
+            return self.body().map(Kind::Block);
+        }
+        let token = self.peek().clone();
+        let at = self.at;
+        self.at += (token != Tok::End) as usize;
+        let called = match token {
+            Tok::Number(text) => return Ok(Kind::Number(text)),
+            Tok::Text(text) => return Ok(Kind::Text(text)),
+            Tok::Ticked(name) => name,
             Tok::Name(name) => match &*name {
-                "null" => Kind::Null,
-                "true" => Kind::Bool(true),
-                "false" => Kind::Bool(false),
-                word if LOGIC.contains(&word) || !self.asks && WORDS.contains(&word) => {
-                    return self.expected("a value");
+                "null" => return Ok(Kind::Null),
+                "true" | "false" => return Ok(Kind::Bool(name == "true")),
+                word if LOGIC.contains(&word) => return self.no_value(at),
+                word if !self.asks && WORDS.contains(&word) => {
+                    if !FUNCTIONS.contains(&word) || !self.is("(") {
+                        return self.special(word, at);
+                    }
+                    name
                 }
-                _ => Kind::Name(name),
+                _ => name,
             },
-            Tok::Sign("(") => {
-                self.at += 1;
-                return self.inside(|me| {
-                    me.is_open = true;
-                    let inner = me.term(0)?;
-                    me.need(")")?;
-                    Ok(inner)
-                });
-            }
-            Tok::Sign("?") => {
-                self.at += 1;
-                return self.param(place);
-            }
+            Tok::Sign("?") => return self.param().map(Kind::Param),
+            Tok::Sign("[") => return self.args("]").map(Kind::List),
+            Tok::Sign("::") => return Ok(Kind::Ref(None, self.name("a name after `::`")?)),
             Tok::Sign("$") => {
-                self.at += 1;
-                match self.peek().clone() {
-                    Tok::Number(number) => Kind::Given(number),
-                    _ => return self.expected("the number of a condition"),
+                if let Some(parts) = self.after("(", |me| me.args(")"))? {
+                    return Ok(Kind::Template(parts));
                 }
+                let Tok::Number(number) = self.peek().clone() else {
+                    return self.expected("the number of a condition");
+                };
+                self.at += 1;
+                return Ok(Kind::Given(number));
             }
-            _ => return self.expected("a value"),
+            _ => return self.no_value(at),
         };
-        self.at += 1;
-        let kind = match kind {
-            Kind::Name(name) if self.sign("(") => Kind::Call(None, name, self.args(")")?, false),
-            kind => kind,
-        };
-        Ok(Term { kind, span, place })
+        Ok(match self.after("(", |me| me.args(")"))? {
+            Some(args) => Kind::Call(None, called, args, false),
+            None => Kind::Name(called),
+        })
+    }
+
+    fn no_value<T>(&mut self, at: usize) -> Result<T> {
+        self.at = at;
+        self.expected("a value")
+    }
+
+    /// What starts with a word of the language, which was `at` there.
+    fn special(&mut self, word: &str, at: usize) -> Result<Kind> {
+        let value = |me: &mut Self| me.inside(|me| me.term(0)).map(Box::new);
+        Ok(match word {
+            "this" | "super" => {
+                let word = if word == "this" { "this" } else { "super" };
+                Kind::This(word, self.after("of", |me| me.name("a type"))?)
+            }
+            "new" => {
+                let ty = self.ty()?;
+                self.need("(")?;
+                Kind::New(ty, self.args(")")?)
+            }
+            "type" => Kind::Type(self.ty()?),
+            "if" => {
+                let cond = value(self)?;
+                self.need("then")?;
+                let then = value(self)?;
+                self.need("else")?;
+                Kind::If(cond, then, value(self)?)
+            }
+            "do" => Kind::Do(self.body()?),
+            "hole" => {
+                self.need("(")?;
+                let why = self.text("a reason in quotes")?;
+                self.need(")")?;
+                Kind::Hole(why)
+            }
+            "fn" | "lambda" => {
+                let is_named = matches!(self.peek(), Tok::Name(_) | Tok::Ticked(_));
+                let label = is_named.then(|| self.name("a label")).transpose()?;
+                let param = |me: &mut Self| me.name("the name of a parameter");
+                Kind::Lambda(Lambda {
+                    is_function: word == "fn",
+                    label,
+                    params: self.after("(", |me| me.list(")", param))?,
+                    receiver: self.after(":", Self::ty)?,
+                    body: self.body()?,
+                })
+            }
+            _ => return self.no_value(at),
+        })
     }
 
     /// The code after a `?`.
-    fn param(&mut self, place: Place) -> Result<Term> {
-        let mut code = match self.peek().clone() {
+    fn param(&mut self) -> Result<String> {
+        let code = match self.peek().clone() {
             Tok::Name(name) | Tok::Ticked(name) | Tok::Number(name) => name,
             Tok::Text(text) => quoted(&text),
             _ => return self.expected("the code that computes the value"),
         };
         self.at += 1;
-        while self.sign(".") {
-            code = code + "." + &self.name("the rest of the code")?;
-        }
-        Ok(Term {
-            kind: Kind::Param(code),
-            span: self.around,
-            place,
-        })
+        self.dotted(code)
     }
 }

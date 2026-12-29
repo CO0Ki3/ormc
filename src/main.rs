@@ -1,4 +1,3 @@
-mod dump;
 mod eval;
 mod frontend;
 mod golang;
@@ -18,19 +17,19 @@ mod steps;
 use eval::Sent;
 use program::{File, FileId, Program};
 use report::Dialect;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ormc [--database mysql|postgresql] [--emit sql] [-o FILE] PATH...
-       ormc ir PATH...
+const USAGE: &str = "usage: ormc [--database mysql|postgresql] [--emit prog|sql] [-o FILE] PATH...
        ormc steps PATH...
 
 Prints the SQL that the queries in the given files and folders send: those of
 QueryDSL, Spring Data and JPA in Java and Kotlin, those of SQLAlchemy in Python,
-and those of GORM in Go. The entities have to be among the files. `--emit sql`
-writes the statements as .oir instead, and ormc goes on from a file that ends in
-.oir. `ormc ir` prints what ormc reads from the code, and `ormc steps` every step
-from the code to the SQL.";
+and those of GORM in Go. The entities have to be among the files. `--emit` stops
+after a step and writes a file that ends in .oir: `prog` is the program, and `sql`
+has the statements. ormc goes on from such a file if it is given as a path.
+`ormc steps` shows every step from the code to the SQL.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -59,10 +58,13 @@ fn run(args: Vec<String>) -> Result<String, String> {
     let (mut emit, mut output) = (None, None);
     let mut paths = vec![];
     let mut args = args.into_iter().peekable();
-    let ir = args.next_if(|a| a == "ir").is_some();
+    // The name that `--emit prog` had before there was more to choose from.
+    if args.next_if(|a| a == "ir").is_some() {
+        emit = Some("prog".to_string());
+    }
     let steps = args.next_if(|a| a == "steps").is_some();
+    let is_open = emit.is_none() && !steps;
     while let Some(arg) = args.next() {
-        let is_open = !ir && !steps;
         match &*arg {
             "--database" if is_open => {
                 let name = args.next().unwrap_or_default();
@@ -82,25 +84,8 @@ fn run(args: Vec<String>) -> Result<String, String> {
         ..Input::default()
     };
     input.read(&paths).map_err(|e| format!("ormc: {e}"))?;
-    let sent = if ir || steps { vec![] } else { input.all() };
-    let program = &input.program;
-    let dialect = input.database.unwrap_or(Dialect::MySql);
-    let text = if ir {
-        program.to_string()
-    } else if steps {
-        steps::steps(program)
-    } else {
-        match emit.as_deref() {
-            None => report::report(program, &sent, dialect),
-            Some("sql") => oir::sql::write(program, &oir::sql::lower(&sent, dialect))
-                .map_err(|e| format!("ormc: {e}"))?,
-            Some(name) => {
-                return Err(format!(
-                    "ormc: `{name}` cannot be written as .oir, only `sql` can"
-                ));
-            }
-        }
-    };
+    let text = input.go_on(emit.as_deref(), steps);
+    let text = text.map_err(|e| format!("ormc: {e}"))?;
     match output {
         Some(path) => {
             std::fs::write(&path, text).map_err(|e| format!("ormc: {path}: {e}"))?;
@@ -133,6 +118,26 @@ impl Input {
         Ok(())
     }
 
+    /// The text of a step, or what `ormc` prints if none is asked for.
+    fn go_on(&mut self, emit: Option<&str>, steps: bool) -> Result<String, String> {
+        if emit == Some("prog") {
+            return match self.sent.is_empty() {
+                true => Ok(oir::prog::write(&self.program)),
+                false => Err("statements cannot become a program again".into()),
+            };
+        }
+        let sent = self.all();
+        let dialect = self.database.unwrap_or(Dialect::MySql);
+        match emit {
+            None if steps => Ok(steps::steps(&self.program, &sent)),
+            None => Ok(report::report(&self.program, &sent, dialect)),
+            Some("sql") => oir::sql::write(&self.program, &oir::sql::lower(&sent, dialect)),
+            Some(name) => Err(format!(
+                "`{name}` has no form as .oir yet, only `prog` and `sql`"
+            )),
+        }
+    }
+
     /// Everything that is sent, by the code and by statements that are there already.
     pub fn all(&mut self) -> Vec<Sent> {
         let mut all = report::find(&self.program);
@@ -141,7 +146,7 @@ impl Input {
     }
 
     /// Reads a `.oir` file.
-    fn step(&mut self, text: &str) -> oir::Result<()> {
+    pub fn step(&mut self, text: &str) -> oir::Result<()> {
         let file = oir::read(text, self.program.files.len())?;
         let files = file.paths.into_iter().map(|path| File {
             path,
@@ -149,6 +154,7 @@ impl Input {
         });
         self.program.files.extend(files);
         let mut given = oir::Given::default();
+        let mut known = HashSet::new();
         let mut before = "";
         for (i, op) in file.ops.iter().enumerate() {
             if op.name == "given" && before != "given" {
@@ -158,6 +164,17 @@ impl Input {
             before = &op.name;
             match &*op.name {
                 "given" => given.read(op)?,
+                "prog.project" => oir::prog::read_project(op, &mut self.program.settings)?,
+                "prog.file" => {
+                    let index = op.span.file.0 as usize;
+                    let Some(file) = self.program.files.get_mut(index) else {
+                        return op.wrong("expected a file in front, as in `@Search:1 prog.file`");
+                    };
+                    if !known.insert(index) {
+                        return op.wrong("this file is there already");
+                    }
+                    *file = oir::prog::read_file(op, &file.path)?;
+                }
                 "sql.statement" => {
                     let one = oir::sql::read(op, &given, &mut self.database)?;
                     self.sent.push(one);
@@ -184,7 +201,6 @@ fn read(paths: &[String]) -> Result<Program, String> {
         let file = frontend::parse(&path.to_string_lossy(), &text, id);
         program.files.extend(file);
     }
-    program.builds = project::builds(paths);
     program.settings = project::settings(paths);
     Ok(program)
 }

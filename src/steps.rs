@@ -2,8 +2,9 @@
 
 use crate::eval::Sent;
 use crate::guard::{Atom, answers};
+use crate::oir::prog;
 use crate::program::Program;
-use crate::report::{Dialect, find, variants};
+use crate::report::{Dialect, variants};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -11,17 +12,17 @@ use std::fmt::Write;
 const FEW: usize = 6;
 
 /// All steps as Markdown, without the code itself.
-pub fn steps(program: &Program) -> String {
+pub fn steps(program: &Program, sent: &[Sent]) -> String {
     let mut out = String::new();
     section(
         &mut out,
         "## 1. Program IR",
-        "What the source says, in the same form for every language. The numbers are lines.",
-        &lines(&program.to_string()),
+        "What the source says, in the same form for every language. This is what \
+         `ormc --emit prog` writes. `@` and a number is the line in the source.",
+        &prog::write(program),
     );
-    let sent = find(program);
     let mut before = "";
-    for one in &sent {
+    for one in sent {
         let _ = writeln!(out, "## `{}`, line {}\n", one.function, one.span.line);
         if one.function == before {
             let _ = writeln!(out, "Another statement of the same function.\n");
@@ -120,59 +121,6 @@ fn fullest(one: &Sent, atoms: &BTreeSet<Atom>) -> Option<(BTreeSet<Atom>, String
     all.max_by_key(|(_, sql)| sql.len())
 }
 
-/// The program IR has a function on one line. This gives each statement its own.
-fn lines(text: &str) -> String {
-    let mut out = String::new();
-    for line in text.lines() {
-        let indent = line.len() - line.trim_start().len();
-        // The body goes below the name, behind the number of the line.
-        let base = indent + 4;
-        let (mut depth, mut round) = (0, 0);
-        let mut quoted = false;
-        let mut chars = line.chars().peekable();
-        let mut last = ' ';
-        while let Some(c) = chars.next() {
-            if c == '"' && last != '\\' {
-                quoted = !quoted;
-            }
-            last = c;
-            if quoted {
-                out.push(c);
-                continue;
-            }
-            let mut new_line = |out: &mut String, depth: usize| {
-                while chars.next_if_eq(&' ').is_some() {}
-                out.push('\n');
-                out.push_str(&" ".repeat(base + 2 * depth));
-            };
-            match c {
-                '(' | '[' => round += 1,
-                ')' | ']' => round -= 1,
-                _ => {}
-            }
-            match c {
-                '{' if round == 0 => {
-                    depth += 1;
-                    out.push(c);
-                    new_line(&mut out, depth);
-                }
-                ';' if round == 0 => new_line(&mut out, depth),
-                '}' if round == 0 => {
-                    depth = depth.saturating_sub(1);
-                    let end = out.trim_end().len();
-                    out.truncate(end);
-                    out.push('\n');
-                    out.push_str(&" ".repeat(base + 2 * depth));
-                    out.push(c);
-                }
-                c => out.push(c),
-            }
-        }
-        out.push('\n');
-    }
-    out
-}
-
 /// A tree as `{:#?}` prints it, without what is empty and with small parts on one line.
 pub fn outline(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
@@ -252,6 +200,7 @@ impl Node {
 mod tests {
     use super::*;
     use crate::read;
+    use crate::report::find;
     use std::fs;
 
     /// The code of an example, and all steps from there.
@@ -278,7 +227,7 @@ mod tests {
             let _ = writeln!(out, "`{name}`\n\n```{language}\n{}\n```\n", text.trim_end());
         }
         let program = read(&[folder.to_string()]).unwrap();
-        out + &steps(&program)
+        out + &steps(&program, &find(&program))
     }
 
     /// Run with `UPDATE_EXAMPLES=1` to write the pages again after a change.
@@ -301,13 +250,5 @@ mod tests {
             assert!(old == page, "{path:?} is old, see UPDATE_EXAMPLES");
         }
         assert!(count > 3);
-    }
-
-    #[test]
-    fn a_text_is_not_split_into_lines() {
-        assert_eq!(
-            lines("  1: fn f() { let a = \"{;}\"; g(|x| { x }) }").trim_end(),
-            "  1: fn f() {\n        let a = \"{;}\"\n        g(|x| { x })\n      }"
-        );
     }
 }

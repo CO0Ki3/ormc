@@ -1,4 +1,5 @@
 use super::*;
+use crate::oir::prog::{body, listing};
 
 fn whole(text: &str) -> File {
     let file = parse("shop/a.py", text, FileId(0)).unwrap();
@@ -8,8 +9,7 @@ fn whole(text: &str) -> File {
 
 /// The body of the first function, as text.
 fn first(text: &str) -> String {
-    let function = whole(text).functions[0].to_string();
-    function[function.find(") {").unwrap() + 2..].to_string()
+    body(&whole(text).functions[0])
 }
 
 /// Statements in a function, as text.
@@ -19,7 +19,7 @@ fn python(code: &str) -> String {
 
 fn all(cases: &[(&str, &str)]) {
     for (code, want) in cases {
-        assert_eq!(python(code), format!("{{ {want} }}"), "{code}");
+        assert_eq!(python(code), *want, "{code}");
     }
 }
 
@@ -28,24 +28,24 @@ fn calls() {
     all(&[
         (
             "s.query(O).filter(O.id == i).all()",
-            "s.query(O).filter((O.id == i)).all()",
+            "do s.query(O).filter(O.id == i).all()",
         ),
-        ("f(a, *b, c=1, **d)", "f(a, ...b, c: 1, **: ...d)"),
+        ("f(a, *b, c=1, **d)", "do f(a, ...b, c = 1, ...`**` = d)"),
         // The names are known here.
-        ("f(**{'a': 1, 'b': x})", "f(a: 1, b: x)"),
+        ("f(**{'a': 1, 'b': x})", "do f(a = 1, b = x)"),
         (
             "f(**{k: 1}, **{'a': 1, **c})",
-            "f(**: ...new dict([k, 1]), **: ...new dict([\"a\", 1], ...c))",
+            r#"do f(...`**` = new dict([k, 1]), ...`**` = new dict(["a", 1], ...c))"#,
         ),
-        ("f(x)(y)", "f(x).invoke(y)"),
-        ("d['k'](y)", "d[\"k\"].invoke(y)"),
+        ("f(x)(y)", "do f(x).invoke(y)"),
+        ("d['k'](y)", r#"do d["k"].invoke(y)"#),
         // The grammar gives these stars to `a` alone.
-        ("f(*a.b(c), *a[0])", "f(...a.b(c), ...a[0])"),
+        ("f(*a.b(c), *a[0])", "do f(...a.b(c), ...a[0])"),
         (
             "x = (await s.execute(q)).all()",
             "let x = s.execute(q).all()",
         ),
-        ("isinstance(a, (B, c.D))", "((a is B) || (a is c.D))"),
+        ("isinstance(a, (B, c.D))", "do a is B or a is c.D"),
     ]);
 }
 
@@ -62,37 +62,37 @@ fn a_call_has_the_line_of_its_name() {
 #[test]
 fn truth() {
     all(&[
-        ("if a: b()", "if bool(a) { b() }"),
-        ("if not a: b()", "if !bool(a) { b() }"),
+        ("if a: b()", "if bool(a) { do b() }"),
+        ("if not a: b()", "if not bool(a) { do b() }"),
         (
             "if a and (b == 1 or not c): d()",
-            "if (bool(a) && ((b == 1) || !bool(c))) { d() }",
+            "if bool(a) and (b == 1 or not bool(c)) { do d() }",
         ),
-        ("while a in b: c()", "while (a in b) { c() }"),
+        ("while a in b: c()", "while a in b { do c() }"),
         (
             "if a is None and b is not None: c()",
-            "if (is(a, null) && !is(b, null)) { c() }",
+            "if is(a, null) and not is(b, null) { do c() }",
         ),
         // It is `a` and not true.
-        ("x = a or b", "let x = (bool(a) ? a : b)"),
-        ("x = a and b", "let x = (bool(a) ? b : a)"),
+        ("x = a or b", "let x = if bool(a) then a else b"),
+        ("x = a and b", "let x = if bool(a) then b else a"),
         (
             "x = a() or 1",
-            "let x = { let (value 2:9) = a(); (bool((value 2:9)) ? (value 2:9) : 1) }",
+            "let x = { let `(value 2:9)` = a(); do if bool(`(value 2:9)`) then `(value 2:9)` else 1 }",
         ),
         (
             "x = a is None or not b",
-            "let x = (is(a, null) || !bool(b))",
+            "let x = is(a, null) or not bool(b)",
         ),
         // For columns, `==` gives more than true or false.
         (
             "x = a == 1 and b",
-            "let x = { let (value 2:9) = (a == 1); (bool((value 2:9)) ? b : (value 2:9)) }",
+            "let x = { let `(value 2:9)` = a == 1; do if bool(`(value 2:9)`) then b else `(value 2:9)` }",
         ),
-        ("x = 1 if a else 2", "let x = (bool(a) ? 1 : 2)"),
+        ("x = 1 if a else 2", "let x = if bool(a) then 1 else 2"),
         (
             "assert a, 'no'",
-            "if !bool(a) { throw AssertionError(\"no\") }",
+            r#"if not bool(a) { throw AssertionError("no") }"#,
         ),
     ]);
 }
@@ -105,22 +105,22 @@ fn operators() {
             "let x = a.__and__(b.__invert__()).__or__(c)",
         ),
         ("x = a // 2 ** b", "let x = a.__floordiv__(2.__pow__(b))"),
-        ("x = a % 2 + -b", "let x = ((a % 2) + -b)"),
-        ("x = a not in b", "let x = (a not in b)"),
-        ("x = 1 < a <= 3", "let x = ((1 < a) && (a <= 3))"),
+        ("x = a % 2 + -b", "let x = a % 2 + -b"),
+        ("x = a not in b", "let x = a not in b"),
+        ("x = 1 < a <= 3", "let x = 1 < a and a <= 3"),
         (
             "x = 1 < f() < 3",
-            "let x = { let (value 2:13) = f(); ((1 < (value 2:13)) && ((value 2:13) < 3)) }",
+            "let x = { let `(value 2:13)` = f(); do 1 < `(value 2:13)` and `(value 2:13)` < 3 }",
         ),
-        ("a += 1", "let a; a = (a + 1)"),
-        ("a.b |= c", "a.b = a.b.__or__(c)"),
+        ("a += 1", "let a; set a = a + 1"),
+        ("a.b |= c", "set a.b = a.b.__or__(c)"),
         (
             "f().b += 1",
-            "let (object 2:5) = f(); (object 2:5).b = ((object 2:5).b + 1)",
+            "let `(object 2:5)` = f(); set `(object 2:5)`.b = `(object 2:5)`.b + 1",
         ),
         (
             "x = q[:10], q[a:], q[::2], q[1]",
-            "let x = [q[(null ..< 10)], q[(a ..< null)], q[new slice(null, null, 2)], q[1]]",
+            "let x = [q[null ..< 10], q[a ..< null], q[new slice(null, null, 2)], q[1]]",
         ),
     ]);
 }
@@ -128,42 +128,45 @@ fn operators() {
 #[test]
 fn a_name_is_declared_around_its_uses() {
     all(&[
-        ("x = 1\nx = 2", "let x = 1; x = 2"),
-        ("x: int = 1", "let x = 1"),
+        ("x = 1\nx = 2", "let x = 1; set x = 2"),
+        ("x: int = 1", "let x: int = 1"),
         (
             "if a: x = 1\nelse: x = 2\nf(x)",
-            "let x; if bool(a) { x = 1 } else { x = 2 }; f(x)",
+            "let x; if bool(a) { set x = 1 } else { set x = 2 }; do f(x)",
         ),
-        ("if a:\n  x = 1\n  f(x)", "if bool(a) { let x = 1; f(x) }"),
-        ("for x in y: f(x)", "for x in y { f(x) }"),
+        (
+            "if a:\n  x = 1\n  f(x)",
+            "if bool(a) { let x = 1; do f(x) }",
+        ),
+        ("for x in y: f(x)", "each x in y { do f(x) }"),
         (
             "for x in y: pass\nf(x)",
-            "let x; for (each 2:9) in y { x = (each 2:9) }; f(x)",
+            "let x; each `(each 2:9)` in y { set x = `(each 2:9)` }; do f(x)",
         ),
         (
             "for x in y: f(x)\nfor x in z: g(x)",
-            "for x in y { f(x) }; for x in z { g(x) }",
+            "each x in y { do f(x) }; each x in z { do g(x) }",
         ),
         // The value stays for the next round.
         (
             "for x in y:\n  if x: z = x\n  f(z)",
-            "let z; for x in y { if bool(x) { z = x }; f(z) }",
+            "let z; each x in y { if bool(x) { set z = x }; do f(z) }",
         ),
         (
             "for x in y:\n  if x: z = 1\n  else: z = 2\n  f(z)",
-            "for x in y { let z; if bool(x) { z = 1 } else { z = 2 }; f(z) }",
+            "each x in y { let z; if bool(x) { set z = 1 } else { set z = 2 }; do f(z) }",
         ),
         (
             "def g():\n  nonlocal x\n  x = 1\n  y = 2\nx = 0",
-            "let x; let g = fn || { x = 1; let y = 2 }; x = 0",
+            "let x; let g = fn() { set x = 1; let y = 2 }; set x = 0",
         ),
-        ("global x\nx = 1", "x = 1"),
+        ("global x\nx = 1", "set x = 1"),
         (
             "while (n := f()): g(n)",
-            "let n; while bool({ n = f(); n }) { g(n) }",
+            "let n; while bool({ set n = f(); do n }) { do g(n) }",
         ),
     ]);
-    assert_eq!(first("def f(x):\n  x = x + 1"), "{ x = (x + 1) }");
+    assert_eq!(first("def f(x):\n  x = x + 1"), "set x = x + 1");
 }
 
 #[test]
@@ -172,51 +175,51 @@ fn taking_apart() {
         ("a, b = 1, 2", "let a = 1; let b = 2"),
         (
             "a, b = f()",
-            "let (value 2:5) = f(); let a = (value 2:5)[0]; let b = (value 2:5)[1]",
+            "let `(value 2:5)` = f(); let a = `(value 2:5)`[0]; let b = `(value 2:5)`[1]",
         ),
         (
             "a, *b, c = d",
-            "let a = d[0]; let b = d[(1 ..< -1)]; let c = d[-1]",
+            r#"let a = d[0]; let b = d[1 ..< n"-1"]; let c = d[n"-1"]"#,
         ),
         ("a = b = 1", "let a = 1; let b = 1"),
         (
             "a = b = f()",
-            "let (value 2:5) = f(); let a = (value 2:5); let b = (value 2:5)",
+            "let `(value 2:5)` = f(); let a = `(value 2:5)`; let b = `(value 2:5)`",
         ),
         (
             "for k, v in d.items(): f(k, v)",
-            "for (each 2:9) in d.items() { let k = (each 2:9)[0]; let v = (each 2:9)[1]; f(k, v) }",
+            "each `(each 2:9)` in d.items() { let k = `(each 2:9)`[0]; let v = `(each 2:9)`[1]; do f(k, v) }",
         ),
         ("return a, b", "return [a, b]"),
     ]);
     assert_eq!(
         first("def f(a, b):\n  a, b = b, a"),
-        "{ let (value 2:10) = b; let (value 2:13) = a; a = (value 2:10); b = (value 2:13) }"
+        "let `(value 2:10)` = b; let `(value 2:13)` = a; set a = `(value 2:10)`; set b = `(value 2:13)`"
     );
 }
 
 #[test]
 fn lists() {
     all(&[
-        ("x = [1, *a, 2]", "let x = (([1] + a) + [2])"),
+        ("x = [1, *a, 2]", "let x = [1] + a + [2]"),
         ("x = {'a': 1, **b}", "let x = new dict([\"a\", 1], ...b)"),
         ("x = {1, 2}", "let x = new set(1, 2)"),
         (
             "x = [f(a) for a in b if a]",
-            "let x = { let (list 2:9) = []; for a in b { if bool(a) { (list 2:9).append(f(a)) } }; (list 2:9) }",
+            "let x = { let `(list 2:9)` = []; each a in b { if bool(a) { do `(list 2:9)`.append(f(a)) } }; do `(list 2:9)` }",
         ),
         (
             "f(a for b in c for a in b)",
-            "f({ let (list 2:6) = []; for b in c { for a in b { (list 2:6).append(a) } }; (list 2:6) })",
+            "do f({ let `(list 2:6)` = []; each b in c { each a in b { do `(list 2:6)`.append(a) } }; do `(list 2:6)` })",
         ),
         (
             "x = {k: v for k, v in b}",
-            "let x = { let (list 2:9) = new dict(); for (each 2:19) in b { let k = (each 2:19)[0]; let v = (each 2:19)[1]; (list 2:9)[k] = v }; (list 2:9) }",
+            "let x = { let `(list 2:9)` = new dict(); each `(each 2:19)` in b { let k = `(each 2:19)`[0]; let v = `(each 2:19)`[1]; set `(list 2:9)`[k] = v }; do `(list 2:9)` }",
         ),
         // The name in the brackets is another one.
         (
             "a = 1\nx = [a for a in a]",
-            "let a = 1; let x = { let (list 3:9) = []; for a in a { (list 3:9).append(a) }; (list 3:9) }",
+            "let a = 1; let x = { let `(list 3:9)` = []; each a in a { do `(list 3:9)`.append(a) }; do `(list 3:9)` }",
         ),
     ]);
 }
@@ -224,14 +227,14 @@ fn lists() {
 #[test]
 fn texts() {
     all(&[
-        ("x = f'%{a}%'", "let x = text(\"%\", a, \"%\")"),
+        ("x = f'%{a}%'", r#"let x = $("%", a, "%")"#),
         ("x = 'a' \"b\"", "let x = \"ab\""),
-        ("x = 'a' f'{b}'", "let x = text(\"a\", b)"),
+        ("x = 'a' f'{b}'", r#"let x = $("a", b)"#),
         (
             "x = f'{{{a!r:>{w}}}}'",
-            "let x = text(\"{\", a.__repr__().__format__(text(\">\", w)), \"}\")",
+            r#"let x = $("{", a.__repr__().__format__($(">", w)), "}")"#,
         ),
-        ("x = f'{a=}'", "let x = text(\"a=\", a.__repr__())"),
+        ("x = f'{a=}'", r#"let x = $("a=", a.__repr__())"#),
         (r"x = 'a\n\x41\d'", r#"let x = "a\nA\\d""#),
         (r"x = r'\n'", r#"let x = "\\n""#),
         ("x = b'a'", "let x = new bytes(\"a\")"),
@@ -243,41 +246,44 @@ fn leaving_early() {
     all(&[
         (
             "try: f()\nexcept (A, b.C) as e: g(e)\nfinally: h()",
-            "try { f() } catch { let (exception) = except(A, b.C); let e = (exception); g(e) } finally { h() }",
+            "try { do f() } catch { let `(exception)` = except(A, b.C); let e = `(exception)`; do g(e) } finally { do h() }",
         ),
         (
             "try: f()\nexcept: raise",
-            "try { f() } catch { let (exception) = except(); throw (exception) }",
+            "try { do f() } catch { let `(exception)` = except(); throw `(exception)` }",
         ),
         // What fails in `else` is not handled here.
         (
             "try: f()\nexcept A: return\nelse: g()",
-            "try { f() } catch { let (exception) = except(A); return }; g()",
+            "try { do f() } catch { let `(exception)` = except(A); return }; do g()",
         ),
         (
             "try: f()\nexcept A: h()\nelse: g()",
-            "let (failed 2:5) = false; try { f() } catch { (failed 2:5) = true; let (exception) = except(A); h() }; if !(failed 2:5) { g() }",
+            "let `(failed 2:5)` = false; try { do f() } catch { set `(failed 2:5)` = true; let `(exception)` = except(A); do h() }; if not `(failed 2:5)` { do g() }",
         ),
         (
             "for a in b:\n  if a: break\nelse: c()",
-            "let (left loop 2:5) = false; for a in b { if bool(a) { (left loop 2:5) = true; break } }; if !(left loop 2:5) { c() }",
+            "let `(left loop 2:5)` = false; each a in b { if bool(a) { set `(left loop 2:5)` = true; break } }; if not `(left loop 2:5)` { do c() }",
         ),
-        ("for a in b: c(a)\nelse: d()", "for a in b { c(a) }; d()"),
+        (
+            "for a in b: c(a)\nelse: d()",
+            "each a in b { do c(a) }; do d()",
+        ),
         (
             "with f() as s, s.begin(): s.g()",
-            "let (with 2:10) = f(); let s = (with 2:10).__enter__(); try { let (with 2:20) = s.begin(); (with 2:20).__enter__(); try { s.g() } finally { (with 2:20).__exit__() } } finally { (with 2:10).__exit__() }",
+            "let `(with 2:10)` = f(); let s = `(with 2:10)`.__enter__(); try { let `(with 2:20)` = s.begin(); do `(with 2:20)`.__enter__(); try { do s.g() } finally { do `(with 2:20)`.__exit__() } } finally { do `(with 2:10)`.__exit__() }",
         ),
         (
             "with s: a = 1\nf(a)",
-            "let a; s.__enter__(); try { a = 1 } finally { s.__exit__() }; f(a)",
+            "let a; do s.__enter__(); try { set a = 1 } finally { do s.__exit__() }; do f(a)",
         ),
         (
             "with a if b else c as d: d()",
-            "let (with 2:10) = (bool(b) ? a : c); let d = (with 2:10).__enter__(); try { d() } finally { (with 2:10).__exit__() }",
+            "let `(with 2:10)` = if bool(b) then a else c; let d = `(with 2:10)`.__enter__(); try { do d() } finally { do `(with 2:10)`.__exit__() }",
         ),
-        ("raise A() from e", "e; throw A()"),
-        ("yield a", "yield(a)"),
-        ("del a['b']", "del(a[\"b\"])"),
+        ("raise A() from e", "do e; throw A()"),
+        ("yield a", "do yield(a)"),
+        ("del a['b']", r#"do del(a["b"])"#),
     ]);
 }
 
@@ -286,19 +292,19 @@ fn matches() {
     all(&[
         (
             "match a:\n  case 1 | 'b': c()\n  case S.D: d()\n  case None: e()\n  case _: g()",
-            "if ((a == 1) || (a == \"b\")) { c() } else { if (a == S.D) { d() } else { if is(a, null) { e() } else { g() } } }",
+            r#"if a == 1 or a == "b" { do c() } elif a == S.D { do d() } elif is(a, null) { do e() } else { do g() }"#,
         ),
         (
             "match a():\n  case x if x > 1: c(x)",
-            "let x; let (match 2:5) = a(); if { x = (match 2:5); (x > 1) } { c(x) }",
+            "let x; let `(match 2:5)` = a(); if ({ set x = `(match 2:5)`; do x > 1 }) { do c(x) }",
         ),
         (
             "match a:\n  case B(c=1, d=x): e(x)",
-            "let x; if ((a is B) && (a.c == 1)) { x = a.d; e(x) }",
+            "let x; if a is B and a.c == 1 { set x = a.d; do e(x) }",
         ),
         (
             "match a:\n  case [x, _]: e(x)",
-            "let x; if <unknown: list pattern> { x = <unknown: part of a pattern>; e(x) }",
+            r#"let x; if hole("list pattern") { set x = hole("part of a pattern"); do e(x) }"#,
         ),
     ]);
 }
@@ -306,21 +312,21 @@ fn matches() {
 #[test]
 fn functions_in_functions() {
     all(&[
-        ("x = lambda a: a.b", "let x = fn |a| { return a.b }"),
+        ("x = lambda a: a.b", "let x = fn(a) { return a.b }"),
         (
             "def g(a, b=1, *c, **d): return a",
-            "let g = fn |a, b, *c, **d| { let b = (default)(b, 1); let c = *c; let d = **d; return a }",
+            "let g = fn(a, b, `*c`, `**d`) { let b = `(default)`(b, 1); let c = `*c`; let d = `**d`; return a }",
         ),
         // Computed once, outside.
         (
             "x = lambda i=i: i",
-            "let x = { let (default i 2:9) = i; fn |i| { let i = (default)(i, (default i 2:9)); return i } }",
+            "let x = { let `(default i 2:9)` = i; do fn(i) { let i = `(default)`(i, `(default i 2:9)`); return i } }",
         ),
         (
             "@wraps(h)\ndef g(): pass",
-            "let g = wraps(h).invoke(fn || {})",
+            "let g = wraps(h).invoke(fn() {})",
         ),
-        ("class A: pass", "let A = <unknown: class definition>"),
+        ("class A: pass", r#"let A = hole("class definition")"#),
     ]);
 }
 
@@ -357,7 +363,7 @@ def f():
         "shop.t.u ",
     ];
     assert_eq!(found, want);
-    assert_eq!(file.functions[0].to_string(), "fn f() { let v = other.v }");
+    assert_eq!(body(&file.functions[0]), "let v = `other.v`");
     for (path, package) in [
         ("./src/shop/models.py", "src.shop.models"),
         ("shop/__init__.py", "shop"),
@@ -426,23 +432,66 @@ fn classes() {
 ",
     );
     assert_eq!(
-        file.to_string(),
-        "file shop/a.py
-  1: class Order : Mixin, db.Model super(table: true)
-    8: fn Order(session, size = 1) { super(size); this.session = session }
-    3: field __tablename__ = \"orders\"
-    4: field id: Mapped<int> = mapped_column(primary_key: true)
-    5: field note: Mapped<str?>
-    12: field open get { return (this.status != \"done\") }
-    16: field name: str get { return this._name } set { let value = (new value); this._name = value }
-    10: field session: Session
-    18: field _name
-    14: fn open() { return (this.status != \"done\") }
-    20: fn find(...ids, ...rest) { return this.query.filter(this.id.in_(ids)) }
-    22: fn make(self) { return self }
-    23: fn copy() { let self = this; self = self.x; return self }
-    6: class Meta
-      7: field ordering = [\"-id\"]
+        listing(&file),
+        "package shop.a
+class Order {
+  extends: Mixin
+  extends: db.Model
+  super_args table = true
+  @8 constructor Order(session: Session, size = 1) {
+    @9 do super(size)
+    @10 set this.session = session
+  }
+  @3 field __tablename__ = \"orders\" {
+    static
+  }
+  @4 field id: Mapped<int> = mapped_column(primary_key = true) {
+    static
+  }
+  @5 field note: Mapped<str?> {
+    static
+  }
+  @12 field open {
+    annotation hybrid_property
+    getter {
+      return this.status != \"done\"
+    }
+  }
+  @16 field name: str {
+    annotation property
+    getter {
+      return this._name
+    }
+    setter {
+      @18 let value = `(new value)`
+      @18 set this._name = value
+    }
+  }
+  @10 field session: Session
+  @18 field _name
+  @14 fn open() {
+    annotation open.expression
+    return this.status != \"done\"
+  }
+  @20 fn find(...ids: int, ...rest: `**`) {
+    annotation classmethod
+    return this.query.filter(this.id.in_(ids))
+  }
+  @22 fn make(self) {
+    annotation staticmethod
+    return self
+  }
+  @23 fn copy() {
+    let self = this
+    @24 set self = self.x
+    @25 return self
+  }
+  @6 class Meta {
+    @7 field ordering = [\"-id\"] {
+      static
+    }
+  }
+}
 "
     );
     let order = &file.types[0];
@@ -468,14 +517,14 @@ fn enums() {
     assert_eq!(status.kind, TypeKind::Enum);
     let names: Vec<_> = status.constants.iter().map(|c| &*c.name).collect();
     assert_eq!(names, ["NEW", "DONE"]);
-    assert_eq!(status.constants[1].args[0].to_string(), "\"done\"");
+    assert_eq!(status.constants[1].args[0].value.to_string(), "\"done\"");
     assert_eq!((status.fields.len(), status.functions.len()), (1, 1));
 }
 
 #[test]
 fn modules() {
     assert_eq!(
-        whole(
+        listing(&whole(
             "'''About this.'''
 Base = declarative_base()
 tags = Table('tags', Base.metadata)
@@ -495,17 +544,47 @@ except ImportError:
 if __name__ == '__main__':
     for x in f(): print(x)
 "
-        )
-        .to_string(),
-        "file shop/a.py
-  2: field Base = declarative_base()
-  3: field tags = Table(\"tags\", Base.metadata)
-  4: field url = <unknown: has its value from other statements>
-  8: field count = <unknown: has its value from other statements>
-  12: field fast = <unknown: has its value from other statements>
-  9: fn f() { count = (count + 1) }
-  14: fn g() { return 1 }
-  4: fn (module)() { if bool(DEBUG) { url = \"a\" } else { url = \"b\" }; count = 0; try {} catch { let (exception) = except(ImportError); fast = null }; if (__name__ == \"__main__\") { for x in f() { print(x) } } }
+        )),
+        "package shop.a
+import fast
+@2 field Base = declarative_base() {
+  static
+}
+@3 field tags = Table(\"tags\", Base.metadata) {
+  static
+}
+@4 field url = hole(\"has its value from other statements\") {
+  static
+}
+@8 field count = hole(\"has its value from other statements\") {
+  static
+}
+@12 field fast = hole(\"has its value from other statements\") {
+  static
+}
+@9 fn f() {
+  @11 set count = count + 1
+}
+@14 fn g() {
+  return 1
+}
+@4 fn `(module)`() {
+  if bool(DEBUG) {
+    @5 set url = \"a\"
+  } else {
+    @7 set url = \"b\"
+  }
+  @8 set count = 0
+  @12 try {} catch {
+    @15 let `(exception)` = except(ImportError)
+    @16 set fast = null
+  }
+  @17 if __name__ == \"__main__\" {
+    @18 each x in f() {
+      do print(x)
+    }
+  }
+}
 "
     );
 }
@@ -546,7 +625,7 @@ fn the_example_is_read_in_full() {
         let text = std::fs::read_to_string(&path).unwrap();
         let file = whole(&text);
         count += file.functions.len();
-        assert!(!file.to_string().contains("<unknown"), "{}", path.display());
+        assert!(!listing(&file).contains("hole"), "{}", path.display());
     }
     assert!(count > 100, "{count}");
 }

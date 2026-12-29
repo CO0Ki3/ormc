@@ -70,34 +70,68 @@ class Search {
 
 ## 1. Program IR
 
-What the source says, in the same form for every language. The numbers are lines.
+What the source says, in the same form for every language. This is what `ormc --emit prog` writes. `@` and a number is the line in the source.
 
 ```
-file examples/querydsl/Order.java
-  6: class Order
-    11: field id: Long
-    14: field customer: Customer
-    17: field status: OrderStatus
-    19: field placedAt: LocalDateTime
-  22: class Customer
-    26: field id: Long
-    28: field email: String
-  31: enum OrderStatus
-    32: constant PLACED
-    33: constant PAID
-file examples/querydsl/Search.java
-  9: class Search
-    10: field query: JPAQueryFactory
-    12: fn find(email, status) {
-          let where = new BooleanBuilder()
-          if (email != null) {
-            where.and(order.customer.email.eq(email))
-          }
-          if (status != null) {
-            where.and(order.status.eq(status))
-          }
-          return query.selectFrom(order).where(where).orderBy(order.placedAt.desc()).fetch()
-        }
+oir 1
+use prog = 1
+
+file Order = "examples/querydsl/Order.java"
+file Search = "examples/querydsl/Search.java"
+
+@Order:1 prog.file {
+  package shop
+  import_all jakarta.persistence
+  import java.time.LocalDateTime
+  @6 class Order {
+    annotation Entity
+    annotation Table(name = @7 "orders")
+    @11 field id: Long {
+      annotation Id
+      annotation GeneratedValue(strategy = @10 GenerationType.IDENTITY)
+    }
+    @14 field customer: Customer {
+      annotation ManyToOne(fetch = @13 FetchType.LAZY)
+    }
+    @17 field status: OrderStatus {
+      annotation Enumerated(@16 EnumType.STRING)
+    }
+    @19 field placedAt: LocalDateTime
+  }
+  @22 class Customer {
+    annotation Entity
+    @26 field id: Long {
+      annotation Id
+      annotation GeneratedValue(strategy = @25 GenerationType.IDENTITY)
+    }
+    @28 field email: String
+  }
+  @31 enum OrderStatus {
+    @32 constant PLACED
+    @33 constant PAID
+  }
+}
+
+@Search:1 prog.file {
+  package shop
+  import shop.QOrder.order
+  import com.querydsl.core.BooleanBuilder
+  import com.querydsl.jpa.impl.JPAQueryFactory
+  import java.util.List
+  @9 class Search {
+    @10 field query: JPAQueryFactory
+    @12 fn find(email: String, status: OrderStatus): List<Order> {
+      @13 let where: BooleanBuilder = new BooleanBuilder()
+      @14 if email != null {
+        @15 do where.and(order.customer.email.eq(email))
+      }
+      @17 if status != null {
+        @18 do where.and(order.status.eq(status))
+      }
+      @20 return query.selectFrom(order).where(where).orderBy(order.placedAt.desc()).fetch()
+    }
+  }
+}
 ```
 
 ## `Search.find`, line 20
