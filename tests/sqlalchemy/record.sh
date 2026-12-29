@@ -11,3 +11,5 @@ fi
 for database in mysql postgresql; do
     .venv/bin/python -B record.py $database > expected.$database.sql
 done
+# When something is sent does not depend on the database.
+.venv/bin/python -B record.py mysql cases > expected.cases.sql

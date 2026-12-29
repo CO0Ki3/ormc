@@ -345,6 +345,15 @@ impl Query {
         }
     }
 
+    /// Whether it goes through the mapping. A session does not look at what it sends for
+    /// tables and texts.
+    pub fn is_mapped(&self) -> bool {
+        let of_session =
+            |c: &Rc<Clause>| matches!(c.kind, Kind::Hole(_) | Kind::Start { legacy: true, .. });
+        // An entity can be anywhere in an expression.
+        self.clauses.iter().any(of_session) || format!("{self:?}").contains("Entity(")
+    }
+
     /// Without open conditions, for one answer to each. What has no line is `at` this one.
     pub fn choose(&self, yes: &BTreeSet<Atom>, at: Span) -> Query {
         let clauses = self.clauses.iter().filter(|c| c.guard.holds(yes));

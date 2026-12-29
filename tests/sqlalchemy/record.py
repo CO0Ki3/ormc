@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy import orm
 from sqlalchemy.orm import Session
 
-from shop import changes, models, queries, repositories, selects, web
+from shop import changes, flushes, keywords, links, models, queries, repositories, selects, web
 
 SENT = []
 ANSWER_WITH_ROWS = True
@@ -76,7 +76,8 @@ class Connection:
 
 class Cursor:
     description = None
-    lastrowid = 1
+    # Not the key of any stored row.
+    lastrowid = 7
     rowcount = 1
     arraysize = 1
 
@@ -88,10 +89,10 @@ class Cursor:
         self.rows = [SETTINGS[statement]]
         self.description = [(str(i), None, None, None, None, None, None) for i in range(len(self.rows[0]))]
 
-    def answer(self, statement, columns, count):
+    def answer(self, statement, columns, count, first=1):
         # 1700 is what PostgreSQL calls a decimal number.
         self.description = [(name, 1700, None, None, None, None, None) for name, _ in columns]
-        self.rows = [tuple(value(*c, statement, i) for c in columns) for i in range(1, count + 1)]
+        self.rows = [tuple(value(*c, statement, i) for c in columns) for i in range(first, first + count)]
         self.rowcount = count
 
     def fetchone(self):
@@ -155,7 +156,8 @@ class Recorder:
             # A statement that returns what it has written returns all of it.
             writes = not statement.startswith(("SELECT", "WITH", "(SELECT", "select"))
             rows = statement.count("%(sen_counter") or statement.count("), (") + 1 if writes else 1
-            cursor.answer(statement, columns, rows if writes or ANSWER_WITH_ROWS else 0)
+            count = rows if writes or ANSWER_WITH_ROWS else 0
+            cursor.answer(statement, columns, count, 7 if statement.startswith("INSERT") else 1)
 
     def do_executemany(self, cursor, statement, parameters, context=None):
         SENT.append(plain(statement))
@@ -229,6 +231,28 @@ def call(name, function, engine, owner=None):
         print(statement)
 
 
+def cases(module, engine):
+    """What each function sends for each answer to its questions."""
+    global ANSWER_WITH_ROWS
+    ANSWER_WITH_ROWS = True
+    for name, function in sorted(vars(module).items()):
+        if getattr(function, "__module__", None) != module.__name__ or not inspect.isfunction(function):
+            continue
+        if name.startswith("_"):
+            continue
+        parameters = [p for p in inspect.signature(function).parameters if p != "session"]
+        for answers in itertools.product([False, True], repeat=len(parameters)):
+            SENT.clear()
+            try:
+                run(function, engine, None, answers)
+            except TypeError as e:
+                SENT[:] = [f"TypeError: {e}"]
+            yes = [p for p, answer in zip(parameters, answers) if answer]
+            print("--", f"{module.__name__.split('.')[1]}.{name}", *yes)
+            for statement in SENT:
+                print(statement)
+
+
 def snippet(line):
     names = {**vars(sa), **vars(orm), **vars(models), "sa": sa, "datetime": datetime, "date": date}
     exec(f"def function(session: orm.Session):\n    {line}", names | {"orm": orm}, found := {})
@@ -261,6 +285,10 @@ def main(database):
     warnings.simplefilter("ignore")
     engine = sa.create_engine(f"{database}+recorder://")
     engine.connect().close()
+    if sys.argv[2:] == ["cases"]:
+        cases(flushes, engine)
+        cases(keywords, engine)
+        return
     # Many small queries, a line of code for each.
     for number, line in enumerate(open("snippets.txt"), 1):
         if not line.startswith("#"):
@@ -270,7 +298,7 @@ def main(database):
     web.app.app_context().push()
     # Flask-SQLAlchemy would make an engine of its own.
     web.db.engines[None] = engine
-    for module in (selects, queries, changes, repositories, web):
+    for module in (selects, queries, changes, links, repositories, web):
         short = module.__name__.split(".")[1]
         for name, member in sorted(vars(module).items()):
             if getattr(member, "__module__", None) != module.__name__ or name.startswith("_"):

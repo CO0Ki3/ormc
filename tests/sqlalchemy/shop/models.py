@@ -81,6 +81,10 @@ class OrderLine(Base):
 
     order: Mapped["Order"] = relationship(back_populates="lines")
 
+    @property
+    def price(self):
+        return self.quantity * self.unit_price
+
 
 class Tag(Base):
     __tablename__ = "tags"

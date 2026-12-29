@@ -3,40 +3,18 @@
 use super::expressions::{clause, is_legacy, named, positional};
 use super::library::{Args, Part, Rows, SqlAlchemy, V, query};
 use super::query::{Expr, Kind, Load, Query, Source, Step, Verb};
+use super::work::Owner;
 use super::{Fetch, Follow, Lazy, Sql, asks};
-use crate::eval::{Interpreter, Object, Value, lower_first, symbol, unknown};
+use crate::eval::{Interpreter, Object, Value, symbol, unknown};
 use crate::guard::Guard;
-use crate::names::Callee;
-use crate::program::{Literal, Span};
+use crate::names::{Callee, last};
+use crate::program::{ExprKind, Literal, Span};
 
 /// What options load, each with its condition.
 pub type Paths = Vec<(Guard, Vec<Step>)>;
 
-/// An object that the session has to write.
-#[derive(Clone)]
-pub struct Change {
-    entity: usize,
-    /// The object, by its name.
-    text: String,
-    state: State,
-    /// Whether the session knows it.
-    added: Guard,
-    set: Vec<(Guard, Expr, Expr)>,
-    holes: Vec<String>,
-    span: Span,
-    /// Whether it is one of an unknown number.
-    in_loop: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    New,
-    Stored,
-    Deleted,
-}
-
 impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
-    fn sql(&self, query: Query, span: Span) -> Sql {
+    pub(super) fn sql(&self, query: Query, span: Span) -> Sql {
         Sql {
             model: self.library.model.clone(),
             query,
@@ -47,11 +25,13 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
     /// Sends a query, and what SQLAlchemy sends because of it.
     pub fn send_query(&mut self, q: Query, span: Span) -> V<'p> {
         // The session writes its changes first, so that the query sees them.
-        self.flush(span);
+        if self.library.work.waits() && q.is_mapped() {
+            self.autoflush(span);
+        }
         self.send_plain(q, span)
     }
 
-    fn send_plain(&mut self, q: Query, span: Span) -> V<'p> {
+    pub fn send_plain(&mut self, q: Query, span: Span) -> V<'p> {
         let verb = q.clauses.iter().find_map(|c| match c.kind {
             Kind::Start { verb, .. } => Some(verb),
             _ => None,
@@ -71,6 +51,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             entity,
             text,
             loaded,
+            owner: None,
         }))
     }
 
@@ -392,6 +373,12 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             }
             "one" | "scalar_one" | "pop" => self.single(&same, false),
             "__iter__" => same,
+            "append" | "add" | "insert" | "extend" | "update" | "remove" | "discard" | "clear"
+                if let Some(owner) = &rows.owner =>
+            {
+                self.change_list(owner, name, &args);
+                Value::Null
+            }
             _ => {
                 let text = rows.text.clone();
                 self.outside(&format!("{text}.{name}"), args, span)
@@ -451,7 +438,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
     }
 
     /// Asks for one row by its key.
-    fn send_row(
+    pub fn send_row(
         &mut self,
         entity: usize,
         id: Option<&V<'p>>,
@@ -518,19 +505,6 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
     }
 
     // ---- sessions
-
-    pub fn around(&mut self, object: V<'p>, name: &str, span: Span) -> V<'p> {
-        if name == "__enter__" {
-            return object;
-        }
-        // `with session.begin():` commits at the end.
-        if let Value::Symbol(s) = &object
-            && s.text.ends_with("begin()")
-        {
-            self.flush(span);
-        }
-        Value::Null
-    }
 
     /// A call on anything else. Whether it is a session shows in what it gets.
     pub fn session_call(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
@@ -667,6 +641,8 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                 | "delete"
                 | "merge"
                 | "refresh"
+                | "expire"
+                | "expunge"
                 | "bulk_save_objects"
                 | "bulk_insert_mappings"
                 | "bulk_update_mappings",
@@ -675,18 +651,33 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                 let value = value.clone();
                 self.unit(object, name, value, args, span)
             }
-            ("commit" | "flush", None) => {
+            ("flush", None | Some(Value::Null)) => {
                 self.flush(span);
-                if name == "commit" {
-                    self.library.expired = self.library.stored.keys().cloned().collect();
-                }
+                Value::Null
+            }
+            ("flush", Some(only)) => {
+                let only = only.clone();
+                self.flush_objects(&only, span);
+                Value::Null
+            }
+            ("commit", None) => {
+                self.commit(span);
                 Value::Null
             }
             ("rollback", None) => {
-                self.library.changes.clear();
+                self.rollback();
                 Value::Null
             }
-            ("begin" | "begin_nested", None) => symbol(format!("{}.begin()", self.text(&object))),
+            ("close" | "expunge_all" | "remove", None) if looks => {
+                self.close();
+                Value::Null
+            }
+            ("begin" | "begin_nested", None) => {
+                if name == "begin_nested" {
+                    self.flush(span);
+                }
+                symbol(format!("{}.{name}()", self.text(&object)))
+            }
             ("run_sync", Some(function @ Value::Function(_))) => {
                 let function = function.clone();
                 self.apply(&function, vec![symbol("session")])
@@ -714,7 +705,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
     }
 
     /// The elements of a list, or the values that one can be, with their conditions.
-    fn guarded_args(&mut self, value: &V<'p>) -> Vec<(Guard, V<'p>)> {
+    pub fn guarded_args(&mut self, value: &V<'p>) -> Vec<(Guard, V<'p>)> {
         match self.settle(value.clone()) {
             Value::List(id) => self.lists[id].clone(),
             Value::Choice(items) => {
@@ -810,370 +801,6 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
 
     // ---- objects
 
-    /// `Order(status=status)`
-    pub fn new_object(&mut self, entity: usize, args: Args<'p>) -> V<'p> {
-        let ty = self.type_of(entity);
-        let name = lower_first(&ty.decl.name);
-        let text = self.library.name(&format!("the new {name}"));
-        let span = Span::NOWHERE;
-        let mut change = Change {
-            entity,
-            text: text.clone(),
-            state: State::New,
-            added: Guard::NEVER,
-            set: vec![],
-            holes: vec![],
-            span,
-            in_loop: self.library.python.in_loop(),
-        };
-        let lineage = self.names.lineage(ty);
-        let own = lineage.iter().find(|t| !t.decl.constructors.is_empty());
-        let object = self.object(ty, text.clone(), false);
-        if let Some(own) = own {
-            // It gives the columns their values, as far as it does not leave that to the
-            // class above it.
-            let callee = Callee {
-                function: &own.decl.constructors[0],
-                file: own.file,
-                owner: Some(own.id),
-            };
-            self.library.changes.push(change);
-            let before = self.library.building.replace(text);
-            self.call(callee, Some(object.clone()), args);
-            self.library.building = before;
-            return object;
-        }
-        for (name, value) in args {
-            match name.as_deref() {
-                Some("**") => match self.entries(&value) {
-                    Some(entries) => {
-                        for (guard, key, value) in entries {
-                            match super::expressions::text_of(&key) {
-                                Some(key) => {
-                                    let value = self.new_value(&value, span);
-                                    change.set.push((guard, Expr::Word(key), value));
-                                }
-                                None => change.holes.push("columns with computed names".into()),
-                            }
-                        }
-                    }
-                    None => change
-                        .holes
-                        .push(format!("the values in {}", self.text(&value))),
-                },
-                Some(name) => {
-                    if let Value::Object(o) = &object {
-                        o.fields.borrow_mut().insert(name.into(), value.clone());
-                    }
-                    self.set_attribute(&mut change, Guard::ALWAYS, name, &value);
-                }
-                None => change.holes.push("values without a name".into()),
-            }
-        }
-        self.library.changes.push(change);
-        object
-    }
-
-    /// `super().__init__(...)` in the constructor of an entity.
-    pub fn build(&mut self, args: &Args<'p>) {
-        let Some(text) = self.library.building.clone() else {
-            return;
-        };
-        let known = self.library.changes.iter().position(|c| c.text == text);
-        let Some(mut change) = known.map(|at| self.library.changes[at].clone()) else {
-            return;
-        };
-        let path = self.path.clone();
-        for (name, value) in args {
-            match name.as_deref() {
-                Some("**") => match self.entries(value) {
-                    Some(entries) => {
-                        for (guard, key, value) in entries {
-                            match super::expressions::text_of(&key) {
-                                Some(key) => {
-                                    let guard = path.clone().and(guard);
-                                    self.set_attribute(&mut change, guard, &key, &value);
-                                }
-                                None => change.holes.push("columns with computed names".into()),
-                            }
-                        }
-                    }
-                    None => change
-                        .holes
-                        .push(format!("the values in {}", self.text(value))),
-                },
-                Some(name) => self.set_attribute(&mut change, path.clone(), name, value),
-                None => change.holes.push("values without a name".into()),
-            }
-        }
-        self.remember(change);
-    }
-
-    fn set_attribute(&mut self, change: &mut Change, guard: Guard, name: &str, value: &V<'p>) {
-        let model = self.library.model.clone();
-        let of = &model.entities[change.entity];
-        if of.attrs.iter().any(|(n, _)| n == name) {
-            let value = self.new_value(value, change.span);
-            for (old, column, _) in &mut change.set {
-                if matches!(column, Expr::Word(n) if n == name) {
-                    *old = old.clone().and(guard.clone().negate());
-                }
-            }
-            change.set.retain(|(guard, ..)| *guard != Guard::NEVER);
-            change.set.push((guard, Expr::Word(name.into()), value));
-        } else if name == "*" {
-            change.holes.push("which columns change".into());
-        } else if of.relations.iter().any(|r| r.name == name) {
-            change.holes.push(format!("what is stored for {name}"));
-        }
-        // Anything else is no column, and stays in memory.
-    }
-
-    /// `order.status = status`
-    pub fn change(&mut self, object: &Object<'p, Part>, entity: usize, name: &str, value: &V<'p>) {
-        if object.text == "this" {
-            return;
-        }
-        let path = self.path.clone();
-        let mut change = self.known(object, entity);
-        self.set_attribute(&mut change, path, name, value);
-        self.remember(change);
-    }
-
-    /// What the session knows of an object.
-    fn known(&mut self, object: &Object<'p, Part>, entity: usize) -> Change {
-        let known = self.library.changes.iter().find(|c| c.text == object.text);
-        known.cloned().unwrap_or_else(|| Change {
-            entity,
-            text: object.text.clone(),
-            state: State::Stored,
-            added: Guard::ALWAYS,
-            set: vec![],
-            holes: vec![],
-            span: Span::NOWHERE,
-            in_loop: false,
-        })
-    }
-
-    fn remember(&mut self, change: Change) {
-        let changes = &mut self.library.changes;
-        match changes.iter_mut().find(|c| c.text == change.text) {
-            Some(old) => *old = change,
-            None => changes.push(change),
-        }
-    }
-
-    fn unit(
-        &mut self,
-        object: V<'p>,
-        name: &str,
-        value: V<'p>,
-        args: Args<'p>,
-        span: Span,
-    ) -> V<'p> {
-        let mut all = vec![];
-        for (guard, value) in self.guarded_args(&value) {
-            all.push((guard, value));
-        }
-        let entity = |me: &Self, v: &V<'p>| match v {
-            Value::Object(o) => Some((o.clone(), me.library.model.of_type(o.ty)?)),
-            _ => None,
-        };
-        let known = all.iter().filter_map(|(guard, v)| {
-            let (object, of) = entity(self, v)?;
-            Some((guard.clone(), object, of))
-        });
-        let known: Vec<_> = known.collect();
-        let of_class = match &value {
-            Value::Part(Part::Expr(Expr::All(Source::Entity(entity)))) => Some(*entity),
-            _ => None,
-        };
-        let looks = {
-            let text = self.text(&object).to_lowercase();
-            text.contains("session") || text.ends_with("db")
-        };
-        match name {
-            "bulk_insert_mappings" if of_class.is_some() => {
-                let start = Kind::Start {
-                    verb: Verb::Insert,
-                    legacy: false,
-                };
-                let source = Source::Entity(of_class.unwrap_or_default());
-                let q = Query::default().with(Guard::ALWAYS, start, span);
-                let q = q.with(Guard::ALWAYS, Kind::Into(source), span);
-                let q = q.with(Guard::ALWAYS, Kind::Several, span);
-                let rows = args.get(1).map_or(Value::Null, |(_, v)| v.clone());
-                let q = self.values(q, &vec![(None, rows)], span);
-                self.send_query(q, span);
-                Value::Null
-            }
-            _ if known.is_empty() => {
-                if looks {
-                    let what = self.text(&value);
-                    let why = match name {
-                        "refresh" => return Value::Null,
-                        "add" | "add_all" | "bulk_save_objects" => {
-                            format!("how {what} is stored")
-                        }
-                        _ => format!("{name}() of {what}"),
-                    };
-                    self.send_unknown(&why, span);
-                    return value;
-                }
-                self.python_call(object, name, args, span)
-            }
-            "add" | "add_all" | "bulk_save_objects" => {
-                let path = self.path.clone();
-                for (guard, object, entity) in known {
-                    let mut change = self.known(&object, entity);
-                    change.added = change.added.or(path.clone().and(guard));
-                    change.span = span;
-                    if name == "bulk_save_objects" {
-                        change.span = span;
-                    }
-                    self.remember(change);
-                }
-                if name == "bulk_save_objects" {
-                    self.flush(span);
-                }
-                Value::Null
-            }
-            "delete" => {
-                for (guard, object, entity) in known {
-                    let mut change = self.known(&object, entity);
-                    change.state = State::Deleted;
-                    change.added = self.path.clone().and(guard);
-                    change.span = span;
-                    self.remember(change);
-                }
-                Value::Null
-            }
-            "refresh" => {
-                self.flush(span);
-                for (_, object, entity) in known {
-                    let model = self.library.model.clone();
-                    let of = &model.entities[entity];
-                    let keys = of.attrs.iter();
-                    let keys = keys.filter(|(_, p)| model.tables[p.0].columns[p.1].is_key);
-                    let key = keys.map(|(n, _)| format!("{}.{n}", object.text)).next();
-                    let id = symbol(key.unwrap_or_default());
-                    self.library.expired.retain(|t| *t != object.text);
-                    self.send_row(entity, Some(&id), vec![], false, span);
-                }
-                Value::Null
-            }
-            _ => {
-                let (_, _, entity) = &known[0];
-                let of = self.library.model.entities[*entity].name.clone();
-                self.send_unknown(&format!("{name}() of {of}"), span);
-                value
-            }
-        }
-    }
-
-    /// Writes all changes that the session knows.
-    pub fn flush(&mut self, now: Span) {
-        let model = self.library.model.clone();
-        let changes = std::mem::take(&mut self.library.changes);
-        let mut new = vec![];
-        for change in &changes {
-            if change.state == State::New && change.added != Guard::NEVER {
-                new.push(change.entity);
-            }
-        }
-        for mut change in changes {
-            let guard = self.path.clone().and(change.added.clone());
-            if !guard.possible()
-                || change.state != State::New
-                    && change.set.is_empty()
-                    && change.holes.is_empty()
-                    && change.state != State::Deleted
-            {
-                // Not known to the session yet, or nothing to do.
-                self.library.changes.push(change);
-                continue;
-            }
-            let span = match change.span {
-                Span::NOWHERE => now,
-                span => span,
-            };
-            let source = Source::Entity(change.entity);
-            let of = &model.entities[change.entity];
-            let verb = match change.state {
-                State::New => Verb::Insert,
-                State::Stored => Verb::Update,
-                State::Deleted => Verb::Delete,
-            };
-            let start = Kind::Start {
-                verb,
-                legacy: false,
-            };
-            let mut q = Query::default().with(Guard::ALWAYS, start, span);
-            q = q.with(Guard::ALWAYS, Kind::Into(source.clone()), span);
-            if of.joined {
-                change.holes.push(format!("the tables of {}", of.name));
-            }
-            let mut guard = guard;
-            if verb == Verb::Insert {
-                q = q.with(Guard::ALWAYS, Kind::Whole, span);
-                let same = new.iter().filter(|e| **e == change.entity);
-                if change.in_loop || same.count() > 1 {
-                    q = q.with(Guard::ALWAYS, Kind::Several, span);
-                }
-            }
-            if verb != Verb::Delete {
-                if !change.set.is_empty() {
-                    q = q.with(Guard::ALWAYS, Kind::Set(change.set.clone()), span);
-                }
-                if verb == Verb::Update && change.holes.is_empty() {
-                    // It sends nothing if nothing has changed.
-                    let any = change.set.iter();
-                    let any = any.fold(Guard::NEVER, |any, (guard, ..)| any.or(guard.clone()));
-                    guard = guard.and(any);
-                }
-            } else {
-                let linked = of.relations.iter().filter(|r| {
-                    r.through.is_some() || r.many || r.pairs.iter().any(|(.., down)| *down)
-                });
-                let names: Vec<_> = linked.map(|r| r.name.clone()).collect();
-                if !names.is_empty() {
-                    change.holes.push(format!(
-                        "what happens to {} of the deleted {}",
-                        names.join(" and "),
-                        of.name
-                    ));
-                }
-            }
-            for why in &change.holes {
-                q = q.with(Guard::ALWAYS, Kind::Hole(why.clone()), span);
-            }
-            if verb != Verb::Insert {
-                q = q.with(Guard::ALWAYS, Kind::Unsynchronized, span);
-                let keys = of.attrs.iter();
-                let keys = keys.filter(|(_, p)| model.tables[p.0].columns[p.1].is_key);
-                for (key, _) in keys {
-                    let column = Expr::Attr(source.clone(), key.clone());
-                    let value = Expr::Param(format!("{}.{key}", change.text));
-                    let test = super::lower::equals(column, value);
-                    q = q.with(Guard::ALWAYS, Kind::Where(test), span);
-                }
-            }
-            let sql = self.sql(q, span);
-            let path = self.path.clone();
-            self.path = guard;
-            self.send(Box::new(sql), span);
-            self.path = path;
-            if change.state != State::Deleted {
-                change.state = State::Stored;
-                self.library.stored.entry(change.text.clone()).or_default();
-                change.added = Guard::ALWAYS;
-                change.set.clear();
-                change.holes.clear();
-                self.library.changes.push(change);
-            }
-        }
-    }
-
     /// An attribute of an object that is in memory.
     pub fn attribute(
         &mut self,
@@ -1192,10 +819,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             return Some(self.entity_member(&Source::Entity(entity), name));
         }
         if of.attrs.iter().any(|(n, _)| n == name) {
-            if self.library.expired.contains(&object.text) {
-                self.library.expired.retain(|t| *t != object.text);
-                self.reload(object, entity, span);
-            }
+            self.reload(&object.text, entity, span);
             let known = object.fields.borrow().get(name).cloned();
             return Some(known.unwrap_or_else(|| symbol(text)));
         }
@@ -1209,8 +833,25 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             return Some(self.field_of(field, owner.file, Some(owner), this));
         }
         let relation = of.relations.iter().find(|r| r.name == name)?;
-        if let Some(known) = object.fields.borrow().get(name) {
-            return Some(known.clone());
+        let again = match relation.writes && relation.target.is_some() && span != Span::NOWHERE {
+            true => self.reload(&object.text, entity, span),
+            false => Guard::NEVER,
+        };
+        let known = object.fields.borrow().get(name).cloned();
+        if let Some(known) = known {
+            // With the object, the session has forgotten what is in its lists.
+            if relation.many && relation.load != Load::Dynamic && again != Guard::NEVER {
+                let lazy = Lazy {
+                    model: model.clone(),
+                    entity,
+                    relation: name.into(),
+                    span,
+                };
+                let path = std::mem::replace(&mut self.path, again);
+                self.send(Box::new(lazy), span);
+                self.path = path;
+            }
+            return Some(known);
         }
         if relation.load == Load::Dynamic {
             return Some(self.dynamic(object, entity, name));
@@ -1218,9 +859,13 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         let Some(target) = relation.target else {
             return Some(symbol(text));
         };
-        let loaded = self.library.stored.get(&object.text);
-        if loaded.is_some_and(|all| !all.contains(&relation.name)) && span != Span::NOWHERE {
-            let question = asks(&format!("{text} is not loaded yet"));
+        let may = self.may_load(&object.text, &relation.name);
+        if self.path.clone().and(may.clone()).possible() && span != Span::NOWHERE {
+            let question = asks(&format!("{text} is not loaded yet")).and(may);
+            let path = self.path.clone();
+            self.path = path.clone().and(question.clone());
+            self.autoflush(span);
+            self.path = path;
             let lazy = Lazy {
                 model: model.clone(),
                 entity,
@@ -1235,6 +880,11 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                 entity: Some(target),
                 text,
                 loaded: vec![],
+                owner: Some(Owner {
+                    text: object.text.clone(),
+                    entity,
+                    relation: name.into(),
+                }),
             })),
             false => {
                 let ty = self.type_of(target);
@@ -1246,6 +896,29 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         drop(fields);
 
         Some(value)
+    }
+
+    /// Whether the session of a function comes from a generator that commits at the end,
+    /// as `session = Depends(get_session)` in FastAPI.
+    pub fn session_commits(&self, callee: Callee<'p>) -> bool {
+        let params = callee.function.params.iter();
+        let mut from = params.filter_map(|param| {
+            if let Some(ExprKind::Call { name, args, .. }) = param.default.as_ref().map(|e| &e.kind)
+                && name == "Depends"
+            {
+                return super::model::reference(&args.first()?.value);
+            }
+            super::model::depends(&self.names, callee.file, param.ty.as_ref()?)
+        });
+        from.any(|name| {
+            let found = self.names.top_function(callee.file, last(&name), 0, false);
+            found.is_some_and(|c| {
+                let text = c.function.to_string();
+                text.split_once("yield(").is_some_and(|(_, rest)| {
+                    rest.contains(".commit()") || text.contains(".begin()")
+                })
+            })
+        })
     }
 
     /// A relationship that is a query, for `order.reviews.filter(...)`.
@@ -1290,17 +963,6 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             q = q.with(Guard::ALWAYS, Kind::Where(test), span);
         }
         query(q)
-    }
-
-    /// After a commit, the first look at an object reads it again.
-    fn reload(&mut self, object: &Object<'p, Part>, entity: usize, span: Span) {
-        let id = symbol(format!("{}.id", object.text));
-        let path = self.path.clone();
-        self.path = path
-            .clone()
-            .and(asks("the session expires its objects on commit"));
-        self.send_row(entity, Some(&id), vec![], true, span);
-        self.path = path;
     }
 }
 

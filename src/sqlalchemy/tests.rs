@@ -1,4 +1,6 @@
+use crate::eval::Sent;
 use crate::frontend::parse;
+use crate::guard::Test;
 use crate::program::{File, FileId, Program};
 use crate::report::{Dialect, find, variants};
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,11 +135,78 @@ fn compare(dialect: Dialect, text: &str, unsupported: &[&str]) {
         theirs.len()
     );
     // What nobody called in the recording has to need something from its caller.
-    ours.retain(|name, _| !called.contains(&&**name));
+    let elsewhere = |name: &str| name.starts_with("flushes.") || name.starts_with("keywords.");
+    ours.retain(|name, _| !called.contains(&&**name) && !elsewhere(name));
     for (name, statements) in ours {
         let known = statements.iter().any(|sql| sql.contains("/* unknown: "));
         assert!(known, "{name} was never sent: {statements:?}");
     }
+}
+
+/// What is sent for one answer to each question. The database finds what it is asked for,
+/// and nothing goes wrong.
+fn answered(sent: &[&Sent], yes: &[&str]) -> Vec<String> {
+    let mut out = vec![];
+    for one in sent {
+        let mut atoms = BTreeSet::new();
+        one.guard.atoms(&mut atoms);
+        one.query.atoms(&mut atoms);
+        atoms.retain(|atom| match &atom.test {
+            Test::Holds(text) => {
+                yes.contains(&text.as_str())
+                    || text.ends_with(" found")
+                    || text.ends_with(" is not loaded yet")
+                    || text.ends_with(" expires its objects on commit")
+            }
+            _ => false,
+        });
+        if one.guard.holds(&atoms) && one.query.exists(&atoms, Dialect::MySql) {
+            out.push(plain(&one.query.write(&atoms, Dialect::MySql).sql));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn sends_it_when_sqlalchemy_does() {
+    let program = shop();
+    let all = find(&program);
+    let text = include_str!("../../tests/sqlalchemy/expected.cases.sql");
+    let (mut wrong, mut count) = (String::new(), 0);
+    for block in text.split("-- ").skip(1) {
+        let mut lines = block.lines();
+        let title = lines.next().unwrap();
+        let (name, yes) = title.split_once(' ').unwrap_or((title, ""));
+        let name = name.split_once('.').unwrap().1;
+        let yes: Vec<_> = yes.split_whitespace().collect();
+        let mut theirs: Vec<String> = lines.map(plain).collect();
+        if title == "flushes.change_and_call a" {
+            // The function that it calls is reported on its own.
+            theirs.retain(|sql| !sql.contains("count(tags.id)"));
+        }
+        // The transaction is none of the queries.
+        theirs.retain(|sql| !sql.contains("SAVEPOINT"));
+        theirs.sort();
+        let own: Vec<_> = all.iter().filter(|s| s.function == name).collect();
+        let ours = answered(&own, &yes);
+        count += 1;
+        // It is an error, so there is no statement to compare with.
+        let fits = match theirs.iter().any(|t| t.starts_with("TypeError")) {
+            true => ours.iter().any(|sql| sql.contains(" has no attribute ")),
+            false => ours == theirs,
+        };
+        if !fits {
+            let _ = writeln!(wrong, "{title}");
+            for sql in ours {
+                let _ = writeln!(wrong, "  ormc       {sql}");
+            }
+            for sql in theirs {
+                let _ = writeln!(wrong, "  sqlalchemy {sql}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "of {count}:\n{wrong}");
 }
 
 /// Functions that only call another public one, for which ormc reports the statements.
@@ -146,10 +215,10 @@ const ELSEWHERE: [(&str, &str); 1] = [("web.by_title", "WishList.find")];
 /// What ormc does not follow: as many conditions as a list has elements, objects that are
 /// stored or deleted together with others, and a second query around the first one.
 const UNSUPPORTED: [&str; 8] = [
-    "changes.add_with_children",
     "changes.merge",
     "changes.remove_cascade",
     "changes.remove_with_table",
+    "links.replace_all",
     "selects.any_word",
     "selects.eager_subquery",
     "selects.order_by_text",
@@ -169,7 +238,11 @@ fn same_as_sqlalchemy_for_postgresql() {
     let mut snippets = include_str!("../../tests/sqlalchemy/snippets.txt").lines();
     let bulk = snippets.position(|l| l.contains("bulk_insert_mappings"));
     let bulk = format!("snippet_{}", bulk.unwrap() + 1);
-    let unsupported = [&UNSUPPORTED[..], &["changes.add_all", &bulk]].concat();
+    let unsupported = [
+        &UNSUPPORTED[..],
+        &["changes.add_all", "links.extend_stored", &bulk],
+    ]
+    .concat();
     compare(Dialect::PostgreSql, sql, &unsupported);
 }
 
@@ -268,4 +341,91 @@ fn a_model_that_nobody_wrote_is_no_value() {
     // A question of the code is one of the code.
     let ours = sent("    session.query(Order.id).filter(or_(a == 'all', Order.status == a)).all()");
     assert!(ours.iter().all(|sql| !sql.contains("unknown")), "{ours:?}");
+}
+
+/// A program that changes an order in `f`, with this in front of it.
+fn updates(before: &str, body: &str) -> Vec<String> {
+    let text = format!("{MODELS}{before}\n{body}\n");
+    let program = program(&[("shop.py".into(), text)]);
+    let all = find(&program);
+    let own: Vec<_> = all.iter().filter(|s| s.function == "f").collect();
+    let sent = answered(&own, &["a"]).into_iter();
+    sent.filter(|sql| sql.starts_with("UPDATE")).collect()
+}
+
+#[test]
+fn a_generator_commits_when_its_caller_is_done() {
+    let maker = "
+@contextmanager
+def scope():
+    session = Session(engine)
+    try:
+        yield session
+        session.commit()
+    finally:
+        session.close()
+def get_session():
+    with Session(engine) as session:
+        yield session
+        session.commit()
+def only_opens():
+    with Session(engine) as session:
+        yield session
+";
+    let update = "UPDATE orders SET total=? WHERE orders.id = ?";
+    let change = "        session.get(Order, 1).total = 1\n";
+    let within = format!("def f():\n    with scope() as session:\n{change}");
+    assert_eq!(updates(maker, &within), [update]);
+    // FastAPI runs the rest of the generator after the function.
+    let asks = |name: &str| {
+        let body = "    session.get(Order, 1).total = 1\n";
+        format!("def f(session: Session = Depends({name})):\n{body}")
+    };
+    assert_eq!(updates(maker, &asks("get_session")), [update]);
+    assert!(updates(maker, &asks("only_opens")).is_empty());
+    // What ends with an error is not committed.
+    let raises = asks("get_session") + "    if a:\n        raise ValueError()\n";
+    assert!(updates(maker, &raises).is_empty());
+}
+
+#[test]
+fn a_session_that_does_not_flush_writes_once() {
+    let body = "def f(session):
+    order = session.get(Order, 1)
+    order.total = 1
+    session.query(Order).count()
+    order.status = 'x'
+    session.commit()
+";
+    let maker = "make = sessionmaker(engine)";
+    let one = |column| format!("UPDATE orders SET {column}=? WHERE orders.id = ?");
+    assert_eq!(updates(maker, body), [one("status"), one("total")]);
+    let maker = "make = sessionmaker(engine, autoflush=False)";
+    let both = "UPDATE orders SET total=?, status=? WHERE orders.id = ?";
+    assert_eq!(updates(maker, body), [both]);
+}
+
+#[test]
+fn a_method_of_a_model_changes_its_own_row() {
+    let text = format!(
+        "{MODELS}
+class Tag(Base):
+    __tablename__ = 'tags'
+    id = Column(Integer, primary_key=True)
+    label = Column(String)
+    def rename(self, session, label):
+        self.label = label
+        session.commit()
+    def save(self, session):
+        session.add(self)
+        session.commit()
+"
+    );
+    let program = program(&[("shop.py".into(), text)]);
+    let ours = ours(&program, Dialect::MySql);
+    let update = "UPDATE tags SET label=? WHERE tags.id = ?";
+    assert!(ours["Tag.rename"].contains(update), "{ours:?}");
+    // It can be a new row as well.
+    let hole = "/* unknown: how self is stored */";
+    assert!(ours["Tag.save"].contains(hole), "{ours:?}");
 }

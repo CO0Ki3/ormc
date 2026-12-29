@@ -15,6 +15,7 @@ mod model;
 mod query;
 mod session;
 mod sql;
+mod work;
 
 use crate::eval::{Sent, Statements, interpret};
 use crate::guard::{Atom, Guard, Test};
@@ -49,7 +50,54 @@ pub fn find(program: &Program) -> Vec<Sent> {
     let files: Vec<&File> = program.files.iter().filter(|f| is_python(f)).collect();
     let names = Names::of(&files);
     let model = Rc::new(model::Model::new(&names, &files));
-    interpret(program, library::SqlAlchemy::new(&names, model))
+    let mut library = library::SqlAlchemy::new(&names, model);
+    let texts: Vec<_> = program.files.iter().filter(|f| uses(f)).collect();
+    let texts: Vec<_> = texts.iter().map(|f| f.to_string()).collect();
+    library.autoflush = setting(&texts, "autoflush").unwrap_or(true);
+    library.expires = setting(&texts, "expire_on_commit");
+    interpret(program, library)
+}
+
+/// What the sessions of a program do, if all of them do the same: this option is on unless
+/// one turns it off.
+fn setting(texts: &[String], option: &str) -> Option<bool> {
+    let makers = [
+        "sessionmaker(",
+        "Session(",
+        "SQLAlchemy(",
+        "create_session(",
+    ];
+    let off = format!("{option}: false");
+    let (mut on, mut other) = (0, 0);
+    for text in texts {
+        for maker in makers {
+            for (at, _) in text.match_indices(maker) {
+                // `Session(` is also the end of `ChatSession(`, and of `AsyncSession(`.
+                let before = text[..at]
+                    .trim_end_matches("async_")
+                    .trim_end_matches("Async");
+                if before.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let rest = &text[at + maker.len()..];
+                let mut depth = 1;
+                let end = rest.find(|c| {
+                    depth += (c == '(') as i32 - (c == ')') as i32;
+                    depth == 0
+                });
+                match rest[..end.unwrap_or(rest.len())].contains(&off) {
+                    true => other += 1,
+                    false => on += 1,
+                }
+            }
+        }
+    }
+    match (on, other) {
+        (0, 0) => None,
+        (_, 0) => Some(true),
+        (0, _) => Some(false),
+        _ => None,
+    }
 }
 
 /// A statement of SQLAlchemy.

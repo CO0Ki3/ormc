@@ -3,6 +3,7 @@
 use super::query::Load;
 use crate::names::{Names, Type, last, parent};
 use crate::program::*;
+use crate::python::import;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +91,12 @@ pub struct Relation {
     is_up: bool,
     /// Why ormc does not know how the tables are joined.
     pub problem: Option<String>,
+    /// Whether adding the object adds what is in it.
+    pub saves: bool,
+    /// Whether it changes anything, and is not `viewonly`.
+    pub writes: bool,
+    /// The name of the relationship that leads back.
+    pub back: Option<String>,
     /// Columns that belong together: of the owner, and of the target or the table
     /// between. The flag says that the second one refers to the first one.
     pub pairs: Vec<(Place, Place, bool)>,
@@ -172,7 +179,7 @@ fn text(e: &Expr) -> Option<&str> {
 }
 
 /// `Order` in `Order`, `models.Order` and `lambda: Order`.
-fn reference(e: &Expr) -> Option<String> {
+pub fn reference(e: &Expr) -> Option<String> {
     match &e.kind {
         ExprKind::Name(name) => Some(name.clone()),
         ExprKind::Member { object, name, .. } => Some(format!("{}.{name}", reference(object)?)),
@@ -782,6 +789,11 @@ impl Model {
             keys: vec![],
             is_up: false,
             problem: None,
+            saves: cascades(args),
+            writes: !is_true(named(args, "viewonly")),
+            back: named(args, "back_populates")
+                .and_then(text)
+                .map(String::from),
             pairs: vec![],
             far: vec![],
         };
@@ -895,15 +907,23 @@ impl Model {
                         keys: own.keys.clone(),
                         is_up: !own.is_up,
                         problem: own.problem.clone(),
+                        saves: cascades(inner),
+                        writes: own.writes,
+                        back: Some(own.name.clone()),
                         pairs: vec![],
                         far: vec![],
                     };
+                    let (other_name, at) = (other.name.clone(), field.name.clone());
                     self.loading(inner, &mut other);
                     if let Some(order) = named(inner, "order_by") {
                         match orders(order) {
                             Some(all) => other.order.extend(all),
                             None => other.problem = Some(format!("the order_by of {name}")),
                         }
+                    }
+                    let own = self.entities[index].relations.iter_mut();
+                    for own in own.filter(|r| r.name == at) {
+                        own.back = Some(other_name.clone());
                     }
                     new.push((target, other));
                 }
@@ -1101,6 +1121,57 @@ fn annotated<'p>(names: &Names<'p>, file: &File, name: &str) -> Option<(TypeRef,
         nullable: false,
     };
     Some((ty, args))
+}
+
+/// `Annotated[Session, Depends(get_session)]`, or a name for it.
+pub fn depends(names: &Names, file: &File, ty: &TypeRef) -> Option<String> {
+    for arg in &ty.args {
+        if let Some(rest) = arg.name.strip_prefix("Depends(") {
+            return Some(rest.trim_end_matches(')').into());
+        }
+    }
+    let (field, _) = names.top_field(file, &ty.name)?;
+    let ExprKind::Index { index, .. } = &field.init.as_ref()?.kind else {
+        return None;
+    };
+    let ExprKind::Array(parts) = &index.kind else {
+        return None;
+    };
+    let (_, args) = parts
+        .iter()
+        .filter_map(call)
+        .find(|(n, _)| *n == "Depends")?;
+    reference(&args.first()?.value)
+}
+
+/// Whether a relationship has the cascade that comes with `session.add()`.
+fn cascades(args: &[Arg]) -> bool {
+    let Some(cascade) = named(args, "cascade") else {
+        return true;
+    };
+    match text(cascade) {
+        Some(all) => all
+            .split(',')
+            .any(|c| matches!(c.trim(), "all" | "save-update")),
+        // `False` turns it off. Of anything else, the default is the best guess.
+        None => !matches!(cascade.kind, ExprKind::Literal(Literal::Bool(false))),
+    }
+}
+
+/// Whether a base class is known to have nothing that a model could take over: another
+/// class of the program, or one that SQLAlchemy makes models with.
+pub fn is_plain_base(names: &Names, file: &File, name: &str) -> bool {
+    let plain = ["object", "Generic", "ABC", "AsyncAttrs", "Protocol"];
+    let init = names.top_field(file, last(name));
+    let init = init.and_then(|(f, from)| Some((call(f.init.as_ref()?)?, from)));
+    let made = init.is_some_and(|((name, args), from)| {
+        // `from ... import declarative_base as base`
+        let name = import(from, name).map_or(name, |i| last(&i.path));
+        matches!(name, "declarative_base" | "generate_base") && named(args, "cls").is_none()
+    });
+    made || names.type_named(file, name).is_some()
+        || BASES.contains(&last(name)) && last(name) != "AutomapBase"
+        || plain.contains(&last(name))
 }
 
 /// `func.now()`

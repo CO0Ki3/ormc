@@ -997,6 +997,84 @@ UPDATE orders SET status=?, updated_at=now() WHERE orders.id = ?
 -- changes.update_where
 UPDATE orders SET status=?, total=(orders.total + ?), updated_at=now() WHERE orders.id = ?
 UPDATE orders SET status=?, total=(orders.total + ?), updated_at=now() WHERE orders.id = ? AND orders.status = ?
+-- links.append_after_add
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+-- links.append_to_new
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+-- links.append_to_stored
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+-- links.children_not_added
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags WHERE tags.id = ?
+-- links.extend_stored
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) SELECT p0::INTEGER, p1::VARCHAR, p2::INTEGER, p3::NUMERIC(10, 2) FROM (VALUES (?, ?, ?, ?, 0), (?, ?, ?, ?, 1)) AS imp_sen(p0, p1, p2, p3, sen_counter) ORDER BY sen_counter RETURNING order_lines.id, order_lines.id AS id__1
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+-- links.grandchildren
+INSERT INTO customers (full_name, email, active, updated_at) VALUES (?, ?, ?, ?) RETURNING customers.id, customers.created_at
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+-- links.in_constructor
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+-- links.leave_order
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE order_lines.id = ?
+UPDATE order_lines SET order_id=? WHERE order_lines.id = ?
+-- links.move_in
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE order_lines.id = ?
+UPDATE order_lines SET order_id=? WHERE order_lines.id = ?
+-- links.move_line
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE order_lines.id = ?
+UPDATE order_lines SET order_id=? WHERE order_lines.id = ?
+-- links.names_of_lines
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE ? = order_lines.order_id ORDER BY order_lines.id
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+-- links.one_to_one
+INSERT INTO customers (full_name, email, active, updated_at) VALUES (?, ?, ?, ?) RETURNING customers.id, customers.created_at
+INSERT INTO profiles (customer_id, motto) VALUES (?, ?)
+-- links.parent_attribute
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+-- links.parent_from_database
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+-- links.parent_in_constructor
+INSERT INTO order_lines (order_id, sku, quantity, unit_price) VALUES (?, ?, ?, ?) RETURNING order_lines.id
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+-- links.parent_of_nobody
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+-- links.replace_all
+DELETE FROM order_tags WHERE order_tags.order_id = ? AND order_tags.tag_id = ?
+INSERT INTO order_tags (order_id, tag_id) VALUES (?, ?)
+INSERT INTO tags (label) VALUES (?) RETURNING tags.id
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags, order_tags WHERE ? = order_tags.order_id AND tags.id = order_tags.tag_id
+-- links.set_after_commit
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE order_lines.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE order_lines.id = ?
+UPDATE order_lines SET sku=? WHERE order_lines.id = ?
+-- links.set_new_after_commit
+INSERT INTO tags (label) VALUES (?) RETURNING tags.id
+SELECT tags.id AS tags_id FROM tags WHERE tags.id = ?
+UPDATE tags SET label=? WHERE tags.id = ?
+-- links.set_twice_after_commit
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.sku AS order_lines_sku, order_lines.quantity AS order_lines_quantity, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE order_lines.id = ?
+SELECT order_lines.id AS order_lines_id, order_lines.order_id AS order_lines_order_id, order_lines.unit_price AS order_lines_unit_price FROM order_lines WHERE order_lines.id = ?
+UPDATE order_lines SET sku=?, quantity=? WHERE order_lines.id = ?
+-- links.tag_new
+INSERT INTO order_tags (order_id, tag_id) VALUES (?, ?)
+INSERT INTO orders (buyer_id, status, total, note, placed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING orders.id, orders.created_at
+INSERT INTO tags (label) VALUES (?) RETURNING tags.id
+-- links.tag_with_stored
+INSERT INTO order_tags (order_id, tag_id) VALUES (?, ?)
+SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags WHERE tags.id = ?
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags, order_tags WHERE ? = order_tags.order_id AND tags.id = order_tags.tag_id
 -- CustomerRepository.active_count
 SELECT count(*) AS count_1 FROM customers WHERE customers.active IS true AND customers.email IS NOT NULL
 -- CustomerRepository.by_email

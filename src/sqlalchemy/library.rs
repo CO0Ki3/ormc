@@ -3,6 +3,7 @@
 use super::expressions::{is_foreign, truth};
 use super::model::{Data, Model};
 use super::query::{Derived, Eager, Expr, Kind, Query, Source, Verb};
+use super::work::{Owner, Work};
 use crate::eval::{
     self, Interpreter, Library, Object, Statements, Value, choice, lower_first, symbol, unknown,
 };
@@ -12,7 +13,7 @@ use crate::program::{
     BinaryOp, ExprKind, File, Function, Literal, Param, Span, TypeKind, TypeRef, UnaryOp,
 };
 use crate::python::{Python, State, import, missing};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 pub struct SqlAlchemy<'p> {
@@ -29,13 +30,15 @@ pub struct SqlAlchemy<'p> {
     /// How often each name for a result was used.
     names: HashMap<String, usize>,
     /// Objects from the database, and the relationships that came with them.
-    pub stored: HashMap<String, Vec<String>>,
-    /// Those that a commit has forgotten.
-    pub expired: Vec<String>,
+    pub stored: BTreeMap<String, Vec<String>>,
     /// The object whose constructor runs.
     pub building: Option<String>,
-    /// Objects whose changes the session writes.
-    pub changes: Vec<super::session::Change>,
+    /// What the session has not written yet.
+    pub work: Work,
+    /// Whether a query writes it first.
+    pub autoflush: bool,
+    /// Whether a commit makes the session read its objects again, if that is known.
+    pub expires: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -66,6 +69,8 @@ pub struct Rows {
     pub text: String,
     /// The relationships that are loaded as well.
     pub loaded: Vec<String>,
+    /// The relationship that the rows are, if they are one.
+    pub owner: Option<Owner>,
 }
 
 pub type V<'p> = Value<'p, Part>;
@@ -91,10 +96,11 @@ impl<'p> SqlAlchemy<'p> {
             next: 1,
             hops: 0,
             names: HashMap::new(),
-            stored: HashMap::new(),
-            expired: vec![],
+            stored: BTreeMap::new(),
             building: None,
-            changes: vec![],
+            work: Work::default(),
+            autoflush: true,
+            expires: None,
         }
     }
 
@@ -384,9 +390,8 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
         self.python.reset();
         self.names.clear();
         self.stored.clear();
-        self.expired.clear();
         self.building = None;
-        self.changes.clear();
+        self.work = Work::default();
     }
 
     fn enter_loop(&mut self) {
@@ -699,6 +704,10 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
             }
             None => {}
         }
+        if name == "yield" {
+            // What comes next runs when the caller is done.
+            me.library.work.yielded = true;
+        }
         if name == "super" {
             me.build(&args);
             return Value::Null;
@@ -808,6 +817,24 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
     fn assigned(me: &mut Me<'p>, object: &Object<'p, Part>, name: &str, value: &V<'p>) {
         if let Some(entity) = me.library.model.of_type(object.ty) {
             me.change(object, entity, name, value);
+        }
+    }
+
+    fn gave_up(me: &mut Me<'p>, callee: Callee<'p>) {
+        // Only of a function that says itself that it leaves something for others to write.
+        let text = callee.function.to_string();
+        let leaves = ["session.add", "db.add", "Session.add"]
+            .iter()
+            .any(|c| text.contains(c));
+        let ends = ["commit()", "flush(", "__enter__()"];
+        if leaves && !ends.iter().any(|c| text.contains(c)) {
+            me.lose(&callee.function.name);
+        }
+    }
+
+    fn finish(me: &mut Me<'p>, callee: Callee<'p>) {
+        if me.session_commits(callee) {
+            me.commit_for_caller(callee.function.span);
         }
     }
 
