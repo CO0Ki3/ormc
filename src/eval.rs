@@ -726,6 +726,10 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// `steps` must not go beyond this.
     limit: usize,
     pub muted: usize,
+    /// The fields that each file changes, by its address.
+    changed: HashMap<*const File, HashSet<&'p str>>,
+    /// Failures after which nothing goes on, since the handler throws again.
+    rethrown: Vec<Atom>,
     /// When the function that is followed has ended with an error, if loops are `CAREFUL`.
     pub thrown: Guard,
 }
@@ -750,6 +754,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         limit: STEPS,
         muted: 0,
         thrown: Guard::NEVER,
+        changed: HashMap::new(),
+        rethrown: vec![],
     };
     let types = interpreter.names.types.clone();
     let direct = |f: &&'p File| L::relevant(&interpreter, f);
@@ -944,6 +950,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.path = Guard::ALWAYS;
         self.given = Guard::ALWAYS;
         self.thrown = Guard::NEVER;
+        self.rethrown.clear();
         self.steps = 0;
         self.limit = STEPS;
         self.function = function;
@@ -951,6 +958,15 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     /// Says why, if a function was not followed to its end, and frees what nobody needs.
     fn end(&mut self, sent: usize, conditions: usize, span: Span) {
+        // Whatever is sent after such a `try` is only reached if it did not fail.
+        for atom in &self.rethrown {
+            for one in &mut self.sent[sent..] {
+                let guard = one.guard.answered(atom, false);
+                if guard != Guard::NEVER {
+                    one.guard = guard;
+                }
+            }
+        }
         let tangled = exhausted();
         if tangled && !L::LEFTOVERS {
             self.sent.truncate(sent);
@@ -1376,17 +1392,18 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
             StmtKind::Try { body, handlers, .. } if handlers.iter().all(|h| only_throws(h)) => {
                 let inner = self.nested(scope, Kind::Plain);
-                self.block_value(body, &inner)
+                let before = self.left(&inner);
+                let value = self.block_value(body, &inner);
+                self.before_throw(body, handlers, last.span, scope, before);
+                value
             }
             StmtKind::Try { body, handlers, .. } => {
-                let fails = Guard::atom(
-                    format!("line {}", last.span.line),
-                    Test::Holds(format!("line {} throws", last.span.line)),
-                );
+                let fails = Guard::from(throws(last.span));
                 let normal = self.under(fails.clone().negate(), |me| {
                     let inner = me.nested(scope, Kind::Plain);
                     me.block_value(body, &inner)
                 });
+                self.stopped(body, last.span, scope, None);
                 let failed = self.under(fails.clone(), |me| {
                     let inner = me.nested(scope, Kind::Plain);
                     me.block_value(&handlers[0], &inner)
@@ -1400,6 +1417,87 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         };
         self.path = path;
         value
+    }
+
+    /// What handlers do that throw at the end, such as to write down a failure. Nothing
+    /// goes on after them, so the code after the `try` does not depend on it. They run
+    /// although the code in it has returned, so they start from what had ended `before`.
+    fn before_throw(
+        &mut self,
+        body: &'p [Stmt],
+        handlers: &'p [Vec<Stmt>],
+        span: Span,
+        scope: &Rc<Scope<'p, L::Part>>,
+        before: Vec<Guard>,
+    ) {
+        if handlers.iter().all(|h| h.len() == 1) {
+            return;
+        }
+        let around = self.nested(scope, Kind::Plain);
+        let after = self.left(&around);
+        self.set_left(&around, before);
+        self.rethrown.push(throws(span));
+        for handler in handlers.iter().filter(|h| h.len() > 1) {
+            let inner = self.nested(scope, Kind::Plain);
+            self.stopped(body, span, scope, Some(&inner));
+            // What it assigns is gone with it.
+            let mut names = BTreeSet::new();
+            assigned(handler, &mut names);
+            for name in names {
+                let old = scope
+                    .chain()
+                    .find_map(|s| s.vars.borrow().get(name).cloned());
+                if let Some(old) = old {
+                    let mut own = inner.vars.borrow_mut();
+                    own.entry(name.into()).or_insert(old);
+                }
+            }
+            self.under(Guard::from(throws(span)), |me| {
+                me.stmts(&handler[..handler.len() - 1], &inner);
+                Value::Unit
+            });
+        }
+        self.set_left(&around, after);
+    }
+
+    /// A `try` can stop at any of its statements. So in the handler, and after it, nobody
+    /// knows which of its values a variable has that it gives one. They go into `inside`
+    /// if they only count there.
+    fn stopped(
+        &mut self,
+        body: &'p [Stmt],
+        span: Span,
+        scope: &Rc<Scope<'p, L::Part>>,
+        inside: Option<&Rc<Scope<'p, L::Part>>>,
+    ) {
+        // If the last statement throws, it has given no value.
+        let certain = match body.split_last() {
+            Some((last, rest)) if matches!(last.kind, StmtKind::Assign { .. }) => rest,
+            _ => body,
+        };
+        let mut names = BTreeSet::new();
+        assigned(certain, &mut names);
+        for name in names {
+            for s in scope.chain() {
+                let Some(now) = s.vars.borrow().get(name).cloned() else {
+                    continue;
+                };
+                let text = format!("{name} where line {} throws", span.line);
+                let any = match &now {
+                    now if self.is_part(now) => unknown(text),
+                    Value::Object(o) => self.object(o.ty, text, true),
+                    _ => symbol(text),
+                };
+                match inside {
+                    Some(inside) => inside.vars.borrow_mut().insert(name.into(), any),
+                    None => {
+                        let value = choice(Guard::from(throws(span)), any, now);
+                        s.vars.borrow_mut().insert(name.into(), value)
+                    }
+                };
+                break;
+            }
+        }
     }
 
     fn nested(&self, outer: &Rc<Scope<'p, L::Part>>, kind: Kind) -> Rc<Scope<'p, L::Part>> {
@@ -1553,15 +1651,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let before = self.left(&inner);
                 if handlers.iter().all(|h| only_throws(h)) {
                     self.stmts(body, &inner);
+                    self.before_throw(body, handlers, stmt.span, scope, before.clone());
                 } else {
-                    let fails = Guard::atom(
-                        format!("line {}", stmt.span.line),
-                        Test::Holds(format!("line {} throws", stmt.span.line)),
-                    );
+                    let fails = Guard::from(throws(stmt.span));
                     self.under(fails.clone().negate(), |me| {
                         me.stmts(body, &inner);
                         Value::Unit
                     });
+                    self.stopped(body, stmt.span, scope, None);
                     self.under(fails, |me| {
                         for handler in handlers {
                             let inner = me.nested(scope, Kind::Plain);
@@ -2401,14 +2498,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 return Value::Constant(name.into(), Some(ty));
             }
             if let Some((field, owner)) = self.names.field(ty, name) {
-                return self.field_value(field, owner.file, Some(owner), name);
+                return self.kept_value(field, owner.file, Some(owner), name);
             }
             around = ty.outer.map(|id| self.names.types[id]);
         }
         if let Some((field, file)) = self.names.top_field(scope.file, name)
             && field.receiver.is_none()
         {
-            return self.field_value(field, file, None, name);
+            return self.kept_value(field, file, None, name);
         }
         if let Some(value) = self.imported(name, scope.file) {
             return value;
@@ -2465,7 +2562,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     return Some(Value::Constant(member.into(), Some(ty)));
                 }
                 if let Some((field, owner)) = self.names.field(ty, member) {
-                    return Some(self.field_value(field, owner.file, Some(owner), member));
+                    return Some(self.kept_value(field, owner.file, Some(owner), member));
                 }
             }
         }
@@ -2491,6 +2588,32 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             };
         }
         self.typed(file, field.ty.as_ref(), text)
+    }
+
+    /// The value of a field that was there before the function began. Its first value says
+    /// little then if other functions change it.
+    pub fn kept_value(
+        &mut self,
+        field: &'p Field,
+        file: &'p File,
+        ty: Option<Type<'p>>,
+        text: &str,
+    ) -> Value<'p, L::Part> {
+        // Go has variables of its own for that.
+        let changes = field.init.is_some()
+            && field.getter.is_none()
+            && !file.path.ends_with(".go")
+            && self.is_changed(field, file);
+        match changes {
+            true => self.typed(file, field.ty.as_ref(), text),
+            false => self.field_value(field, file, ty, text),
+        }
+    }
+
+    /// Whether code in the file gives a field another value, or changes a list in it.
+    fn is_changed(&mut self, field: &Field, file: &'p File) -> bool {
+        let known = self.changed.entry(file).or_insert_with(|| changed(file));
+        known.contains(field.name.as_str())
     }
 
     /// What a field with a value or a getter gives if `this` is something else than an
@@ -2557,7 +2680,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     Some((field, owner)) if o.text != "this" && field.getter.is_none() => {
                         self.typed(owner.file, field.ty.as_ref(), &text)
                     }
-                    Some((field, owner)) => self.field_value(field, owner.file, Some(owner), &text),
+                    Some((field, owner)) => self.kept_value(field, owner.file, Some(owner), &text),
                     None => symbol(text),
                 }
             }
@@ -2615,7 +2738,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 return Value::Constant(name.into(), Some(found));
             }
             if let Some((field, owner)) = self.names.field(found, name) {
-                return self.field_value(field, owner.file, Some(owner), &format!("{ty}.{name}"));
+                return self.kept_value(field, owner.file, Some(owner), &format!("{ty}.{name}"));
             }
         }
         if name.starts_with(char::is_uppercase) {
@@ -2962,6 +3085,77 @@ fn assigned_by<'s>(e: &'s Expr, out: &mut BTreeSet<&'s str>) {
             .for_each(|e| assigned_by(e, out)),
         _ => {}
     }
+}
+
+/// The question whether the `try` in this line fails.
+fn throws(span: Span) -> Atom {
+    Atom {
+        subject: format!("line {}", span.line),
+        test: Test::Holds(format!("line {} throws", span.line)),
+    }
+}
+
+/// The names of fields that the code of a file changes: with another value, or by adding
+/// to a list or taking from it.
+fn changed(file: &File) -> HashSet<&str> {
+    const CHANGES: [&str; 26] = [
+        "add",
+        "addAll",
+        "addFirst",
+        "addLast",
+        "append",
+        "clear",
+        "computeIfAbsent",
+        "extend",
+        "insert",
+        "offer",
+        "poll",
+        "pop",
+        "push",
+        "put",
+        "putAll",
+        "putIfAbsent",
+        "remove",
+        "removeAll",
+        "removeFirst",
+        "removeIf",
+        "removeLast",
+        "retainAll",
+        "setdefault",
+        "shift",
+        "unshift",
+        "splice",
+    ];
+    fn own(e: &Expr) -> Option<&str> {
+        match &e.kind {
+            ExprKind::Name(name) => Some(name),
+            ExprKind::Member { object, name, .. } => {
+                matches!(object.kind, ExprKind::This(_)).then_some(name)
+            }
+            ExprKind::Index { object, .. } => own(object),
+            _ => None,
+        }
+    }
+    let mut names = HashSet::new();
+    file.each(&mut |node| match node {
+        Node::Stmt(s) => {
+            if let StmtKind::Assign { target, .. } = &s.kind {
+                names.extend(own(target));
+            }
+        }
+        Node::Expr(e) => {
+            if let ExprKind::Call {
+                object: Some(object),
+                name,
+                ..
+            } = &e.kind
+                && CHANGES.contains(&name.as_str())
+            {
+                names.extend(own(object));
+            }
+        }
+    });
+    names
 }
 
 /// Whether nothing goes on after the handler.

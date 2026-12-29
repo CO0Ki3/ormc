@@ -351,3 +351,41 @@ fn a_loop_can_make_a_checked_value_null() {
     );
     assert!(found.iter().any(|sql| sql.ends_with("ITEM")), "{found:?}");
 }
+
+#[test]
+fn a_try_can_stop_after_a_value_was_given() {
+    let delete = "query.delete(item).where(item.id.eq(job)).execute();";
+    let found = java(&format!(
+        "void f() {{ Long job = null; try {{ job = next(); work(); }} catch (Exception e) {{ if (job != null) {{ {delete} }} }} }}"
+    ));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("job where line 2 throws != null"),
+        "{found:?}"
+    );
+    // If the only statement throws, it has given no value.
+    let found = java(&format!(
+        "void f() {{ Long job = null; try {{ job = next(); }} catch (Exception e) {{ if (job != null) {{ {delete} }} }} }}"
+    ));
+    assert_eq!(found, [""; 0]);
+}
+
+#[test]
+fn a_handler_that_throws_again_is_followed() {
+    let found = java(
+        "void f() { try { work(); } catch (Exception e) { query.delete(item).execute(); throw e; }
+            query.selectFrom(item).fetch(); }",
+    );
+    assert_eq!(found, ["line 2 throws: delete i1_0 from item i1_0", "ITEM"]);
+}
+
+#[test]
+fn a_list_in_a_field_is_not_empty_if_others_fill_it() {
+    let flush = "void flush() { if (!queue.isEmpty()) { query.selectFrom(item).where(item.id.in(queue)).fetch(); } }";
+    let filled = java(&format!(
+        "List<Long> queue = new ArrayList<>(); void add(Long id) {{ queue.add(id); }} {flush}"
+    ));
+    assert_eq!(filled, ["!queue.isEmpty(): ITEM where i1_0.id in (?)"]);
+    let never = java(&format!("List<Long> queue = new ArrayList<>(); {flush}"));
+    assert_eq!(never, [""; 0]);
+}

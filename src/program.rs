@@ -361,3 +361,153 @@ pub enum BinaryOp {
     /// Without its upper bound.
     RangeUntil,
 }
+
+pub enum Node<'e> {
+    Stmt(&'e Stmt),
+    Expr(&'e Expr),
+}
+
+/// Every statement and every expression in a body.
+pub fn each_stmt<'e>(body: &'e [Stmt], visit: &mut dyn FnMut(Node<'e>)) {
+    for s in body {
+        visit(Node::Stmt(s));
+        match &s.kind {
+            StmtKind::Let { init, .. } => {
+                init.iter().for_each(|e| each_expr(e, visit));
+            }
+            StmtKind::Assign { target, value } => {
+                each_expr(target, visit);
+                each_expr(value, visit);
+            }
+            StmtKind::Expr(e) | StmtKind::Throw(e) => each_expr(e, visit),
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                each_expr(cond, visit);
+                each_stmt(then, visit);
+                each_stmt(otherwise, visit);
+            }
+            StmtKind::Each { values, body, .. } => {
+                each_expr(values, visit);
+                each_stmt(body, visit);
+            }
+            StmtKind::While { test, body, .. } => {
+                test.iter().for_each(|e| each_expr(e, visit));
+                each_stmt(body, visit);
+            }
+            StmtKind::Return { value, .. } => {
+                value.iter().for_each(|e| each_expr(e, visit));
+            }
+            StmtKind::Try {
+                body,
+                handlers,
+                finally,
+            } => {
+                each_stmt(body, visit);
+                handlers.iter().for_each(|h| each_stmt(h, visit));
+                each_stmt(finally, visit);
+            }
+            StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Unknown(_) => {}
+        }
+    }
+}
+
+pub fn each_expr<'e>(e: &'e Expr, visit: &mut dyn FnMut(Node<'e>)) {
+    visit(Node::Expr(e));
+    match &e.kind {
+        ExprKind::Name(_)
+        | ExprKind::This(_)
+        | ExprKind::Super(_)
+        | ExprKind::Literal(_)
+        | ExprKind::TypeLiteral(_)
+        | ExprKind::Unknown(_) => {}
+        ExprKind::Member { object, .. } => each_expr(object, visit),
+        ExprKind::Call { object, args, .. } => {
+            object.iter().for_each(|e| each_expr(e, visit));
+            args.iter().for_each(|a| each_expr(&a.value, visit));
+        }
+        ExprKind::New { args, .. } => {
+            args.iter().for_each(|a| each_expr(&a.value, visit));
+        }
+        ExprKind::Index { object, index } => {
+            each_expr(object, visit);
+            each_expr(index, visit);
+        }
+        ExprKind::Unary { value, .. }
+        | ExprKind::Cast { value, .. }
+        | ExprKind::IsType { value, .. } => each_expr(value, visit),
+        ExprKind::Binary { left, right, .. } => {
+            each_expr(left, visit);
+            each_expr(right, visit);
+        }
+        ExprKind::Coalesce(a, b) => {
+            each_expr(a, visit);
+            each_expr(b, visit);
+        }
+        ExprKind::Cond {
+            cond,
+            then,
+            otherwise,
+        } => {
+            each_expr(cond, visit);
+            each_expr(then, visit);
+            each_expr(otherwise, visit);
+        }
+        ExprKind::Block(body) => each_stmt(body, visit),
+        ExprKind::Lambda(lambda) => each_stmt(&lambda.body, visit),
+        ExprKind::MethodRef { object, .. } => {
+            object.iter().for_each(|e| each_expr(e, visit));
+        }
+        ExprKind::Template(parts) | ExprKind::Array(parts) => {
+            parts.iter().for_each(|e| each_expr(e, visit));
+        }
+        ExprKind::Diverge(s) => each_stmt(std::slice::from_ref(s), visit),
+    }
+}
+
+impl File {
+    /// All functions in it, with those that make an instance.
+    pub fn all_functions(&self) -> Vec<&Function> {
+        fn of<'e>(decl: &'e TypeDecl, out: &mut Vec<&'e Function>) {
+            out.extend(decl.constants.iter().flat_map(|c| &c.functions));
+            out.extend(decl.constructors.iter().chain(&decl.functions));
+            decl.types.iter().for_each(|t| of(t, out));
+        }
+        let mut out: Vec<_> = self.functions.iter().collect();
+        self.types.iter().for_each(|t| of(t, &mut out));
+        out
+    }
+
+    /// Every statement and every expression in it, but not what annotations say.
+    pub fn each<'e>(&'e self, visit: &mut dyn FnMut(Node<'e>)) {
+        fn field<'e>(field: &'e Field, visit: &mut dyn FnMut(Node<'e>)) {
+            field.init.iter().for_each(|e| each_expr(e, visit));
+            let bodies = field.getter.iter().chain(&field.setter);
+            bodies.for_each(|body| each_stmt(body, visit));
+        }
+        fn decl<'e>(ty: &'e TypeDecl, visit: &mut dyn FnMut(Node<'e>)) {
+            let given = ty.constants.iter().flat_map(|c| &c.args);
+            let given = given.chain(&ty.super_args);
+            given.for_each(|a| each_expr(&a.value, visit));
+            each_stmt(&ty.init, visit);
+            let own = ty.constants.iter().flat_map(|c| &c.fields);
+            own.chain(&ty.fields).for_each(|f| field(f, visit));
+            ty.types.iter().for_each(|t| decl(t, visit));
+        }
+        self.fields.iter().for_each(|f| field(f, visit));
+        self.types.iter().for_each(|t| decl(t, visit));
+        let functions = self.all_functions().into_iter();
+        functions.for_each(|f| f.each(visit));
+    }
+}
+
+impl Function {
+    /// Every statement and every expression in it, in the order of the code.
+    pub fn each<'e>(&'e self, visit: &mut dyn FnMut(Node<'e>)) {
+        let defaults = self.params.iter().filter_map(|p| p.default.as_ref());
+        defaults.for_each(|e| each_expr(e, visit));
+        self.body.iter().for_each(|b| each_stmt(b, visit));
+    }
+}
