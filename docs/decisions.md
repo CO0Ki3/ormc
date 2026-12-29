@@ -240,16 +240,21 @@ rows for 143 queries, and a recording of its own.
   even if it is `EAGER`, unless the graph has the type `LOAD`.
 - **`mappedBy` has no batches.** One row after the other is asked for, whatever the setting.
 
-In the 522 repositories 2,441 of 27,195 queries got something that follows them, and no
-statement from before changed. For 475 of the 2,441 there is only something because the
-classes of Kotlin are final. 163 queries that were understood have a hole now, most of them
-for a formula, for one kind of inheritance, or because nobody knows whether a class is open.
-Without the tests, 85.9% of the queries are understood, after 86.5%. The new ones were
-silent before.
+In the 522 repositories 2,443 of 27,195 queries got something that follows them. For about
+475 of them there is only something because the classes of Kotlin are final. 154 queries that
+were understood have a hole now, most of them for a formula, for one kind of inheritance, or
+because nobody knows whether a class is open. Without the tests, 86.0% of the queries are
+understood, after 86.6%. The new ones were silent before.
 
 Twelve of them, drawn at random with at most one per repository, were compared with their
 source, and all were right. One of them has a hole. The one who wrote the code did it, so it
 says less than the check of another reader.
+
+The rows also brought mistakes to light in what a query fetches itself, since the recording
+before had no required association, no order of a collection and no graph next to `@Query`.
+Fixing them changed 1,128 statements in 582 queries, two thirds of them for the key of a
+required association that Hibernate selects as well. Ten were compared with their source, and
+all were right.
 
 ## SQLAlchemy
 
