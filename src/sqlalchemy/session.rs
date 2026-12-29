@@ -913,9 +913,14 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         from.any(|name| {
             let found = self.names.top_function(callee.file, last(&name), 0, false);
             found.is_some_and(|c| {
-                let text = c.function.to_string();
-                text.split_once("yield(").is_some_and(|(_, rest)| {
-                    rest.contains(".commit()") || text.contains(".begin()")
+                let calls = c.function.calls();
+                let of_something = |wanted| {
+                    move |(of, name): &(Option<&str>, &str)| of.is_some() && *name == wanted
+                };
+                let start = calls.iter().position(|(_, name)| *name == "yield");
+                start.is_some_and(|at| {
+                    calls[at..].iter().any(of_something("commit"))
+                        || calls.iter().any(of_something("begin"))
                 })
             })
         })

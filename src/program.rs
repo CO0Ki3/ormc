@@ -510,4 +510,21 @@ impl Function {
         defaults.for_each(|e| each_expr(e, visit));
         self.body.iter().for_each(|b| each_stmt(b, visit));
     }
+
+    /// The calls in it, with the last name of what each is a call of.
+    pub fn calls(&self) -> Vec<(Option<&str>, &str)> {
+        let mut out = vec![];
+        self.each(&mut |node| {
+            if let Node::Expr(e) = node
+                && let ExprKind::Call { object, name, .. } = &e.kind
+            {
+                let of = object.as_ref().map(|object| match &object.kind {
+                    ExprKind::Name(name) | ExprKind::Member { name, .. } => &**name,
+                    _ => "",
+                });
+                out.push((of, name.as_str()));
+            }
+        });
+        out
+    }
 }

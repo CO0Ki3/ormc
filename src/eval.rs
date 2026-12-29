@@ -792,7 +792,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
                     let known = L::is_called(&interpreter, file, function);
                     let is_called = known.unwrap_or_else(|| {
                         let called = called.get_or_insert_with(|| called_names(file));
-                        called.contains(&function.name)
+                        called.contains(function.name.as_str())
                     });
                     if is_called {
                         let owner = owner.map(|ty| ty.id);
@@ -837,28 +837,16 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
     interpreter.sent
 }
 
-fn called_names(file: &File) -> HashSet<String> {
-    // The printed form has every call as `name(` and every reference as `::name`.
-    let text = file.to_string();
+/// What a file calls, and what it hands on as a value.
+fn called_names(file: &File) -> HashSet<&str> {
     let mut names = HashSet::new();
-    for line in text.lines() {
-        let body = line.split_once("fn ").map_or(line, |(_, rest)| {
-            rest.split_once(") ").map_or("", |(_, body)| body)
-        });
-        let mut word = String::new();
-        let mut reference = false;
-        for c in body.chars().chain([' ']) {
-            if c.is_alphanumeric() || c == '_' {
-                word.push(c);
-            } else {
-                if !word.is_empty() && (c == '(' || reference) {
-                    names.insert(std::mem::take(&mut word));
-                }
-                reference = c == ':';
-                word.clear();
-            }
+    file.each(&mut |node| {
+        if let Node::Expr(e) = node
+            && let ExprKind::Call { name, .. } | ExprKind::MethodRef { name, .. } = &e.kind
+        {
+            names.insert(name.as_str());
         }
-    }
+    });
     names
 }
 

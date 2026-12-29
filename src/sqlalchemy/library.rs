@@ -822,13 +822,15 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
 
     fn gave_up(me: &mut Me<'p>, callee: Callee<'p>) {
         // Only of a function that says itself that it leaves something for others to write.
-        let text = callee.function.to_string();
-        let adds = ["session.add", "db.add", "Session.add"];
-        let last = |all: &[&str]| all.iter().filter_map(|c| text.rfind(c)).max();
-        let ends = ["commit()", "__enter__()"];
+        let calls = callee.function.calls();
+        let is_session = |of: &str| ["session", "Session", "db"].iter().any(|s| of.ends_with(s));
+        let adds = calls
+            .iter()
+            .rposition(|(of, name)| name.starts_with("add") && of.is_some_and(is_session));
+        let flushes = calls.iter().rposition(|(_, name)| name.ends_with("flush"));
+        let ends = |name: &str| name.ends_with("commit") || name == "__enter__";
         // What it adds after a `flush()` still waits.
-        let leaves = last(&adds) > last(&["flush("]) && last(&ends).is_none();
-        if leaves {
+        if adds > flushes && !calls.iter().any(|(_, name)| ends(name)) {
             me.lose(&callee.function.name);
         }
     }

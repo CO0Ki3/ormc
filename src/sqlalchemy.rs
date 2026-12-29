@@ -20,7 +20,7 @@ mod work;
 use crate::eval::{Sent, Statements, interpret};
 use crate::guard::{Atom, Guard, Test};
 use crate::names::Names;
-use crate::program::{File, Program, Span};
+use crate::program::{Expr, ExprKind, File, Literal, Node, Program, Span, each_expr};
 use crate::report::{Dialect, Statement};
 use query::{Query, Step};
 use std::collections::BTreeSet;
@@ -51,46 +51,54 @@ pub fn find(program: &Program) -> Vec<Sent> {
     let names = Names::of(&files);
     let model = Rc::new(model::Model::new(&names, &files));
     let mut library = library::SqlAlchemy::new(&names, model);
-    let texts: Vec<_> = program.files.iter().filter(|f| uses(f)).collect();
-    let texts: Vec<_> = texts.iter().map(|f| f.to_string()).collect();
-    library.autoflush = setting(&texts, "autoflush").unwrap_or(true);
-    library.expires = setting(&texts, "expire_on_commit");
+    let users: Vec<_> = program.files.iter().filter(|f| uses(f)).collect();
+    library.autoflush = setting(&users, "autoflush").unwrap_or(true);
+    library.expires = setting(&users, "expire_on_commit");
     interpret(program, library)
 }
 
 /// What the sessions of a program do, if all of them do the same: this option is on unless
 /// one turns it off.
-fn setting(texts: &[String], option: &str) -> Option<bool> {
-    let makers = [
-        "sessionmaker(",
-        "Session(",
-        "SQLAlchemy(",
-        "create_session(",
-    ];
-    let off = format!("{option}: false");
-    let (mut on, mut other) = (0, 0);
-    for text in texts {
-        for maker in makers {
-            for (at, _) in text.match_indices(maker) {
-                // `Session(` is also the end of `ChatSession(`, and of `AsyncSession(`.
-                let before = text[..at]
-                    .trim_end_matches("async_")
-                    .trim_end_matches("Async");
-                if before.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
-                    continue;
-                }
-                let rest = &text[at + maker.len()..];
-                let mut depth = 1;
-                let end = rest.find(|c| {
-                    depth += (c == '(') as i32 - (c == ')') as i32;
-                    depth == 0
+fn setting(files: &[&File], option: &str) -> Option<bool> {
+    let makes = |name: &str| {
+        let name = name
+            .trim_start_matches("async_")
+            .trim_start_matches("Async");
+        ["sessionmaker", "Session", "SQLAlchemy", "create_session"].contains(&name)
+    };
+    let turns_off = |e: &Expr| {
+        let mut off = false;
+        each_expr(e, &mut |node| {
+            if let Node::Expr(e) = node
+                && let ExprKind::Call { args, .. } = &e.kind
+            {
+                off |= args.iter().any(|a| {
+                    a.name.as_deref() == Some(option)
+                        && matches!(a.value.kind, ExprKind::Literal(Literal::Bool(false)))
                 });
-                match rest[..end.unwrap_or(rest.len())].contains(&off) {
+            }
+        });
+        off
+    };
+    let (mut on, mut other) = (0, 0);
+    for file in files {
+        file.each(&mut |node| {
+            if let Node::Expr(e) = node
+                && let ExprKind::Call { name, .. } = &e.kind
+                && makes(name)
+            {
+                match turns_off(e) {
                     true => other += 1,
                     false => on += 1,
                 }
             }
-        }
+        });
+        // Its callers get sessions as well, and do not say which.
+        on += file
+            .all_functions()
+            .iter()
+            .filter(|f| makes(&f.name))
+            .count();
     }
     match (on, other) {
         (0, 0) => None,

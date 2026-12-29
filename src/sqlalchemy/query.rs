@@ -326,23 +326,11 @@ impl Query {
     }
 
     pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        for clause in &self.clauses {
-            clause.guard.atoms(out);
-            each_kind(&clause.kind, &mut |e| e.atoms(out), &mut |_| {});
-            if let Kind::Conflict { set, filter, .. } = &clause.kind {
-                for (guard, _, value) in set.iter().flatten() {
-                    guard.atoms(out);
-                    value.atoms(out);
-                }
-                filter.iter().for_each(|e| e.atoms(out));
+        self.visit(&mut |seen| {
+            if let Seen::Guard(guard) = seen {
+                guard.atoms(out);
             }
-            if let Kind::Set(items) = &clause.kind {
-                items.iter().for_each(|(guard, ..)| guard.atoms(out));
-            }
-            for query in kind_queries(&clause.kind) {
-                query.atoms(out);
-            }
-        }
+        });
     }
 
     /// Whether it goes through the mapping. A session does not look at what it sends for
@@ -350,8 +338,16 @@ impl Query {
     pub fn is_mapped(&self) -> bool {
         let of_session =
             |c: &Rc<Clause>| matches!(c.kind, Kind::Hole(_) | Kind::Start { legacy: true, .. });
-        // An entity can be anywhere in an expression.
-        self.clauses.iter().any(of_session) || format!("{self:?}").contains("Entity(")
+        let mut found = self.clauses.iter().any(of_session);
+        self.visit(&mut |seen| found |= matches!(seen, Seen::Source(Source::Entity(_))));
+        found
+    }
+
+    fn visit(&self, see: &mut dyn FnMut(Seen)) {
+        for clause in &self.clauses {
+            see(Seen::Guard(&clause.guard));
+            clause.kind.visit(see);
+        }
     }
 
     /// Without open conditions, for one answer to each. What has no line is `at` this one.
@@ -371,54 +367,58 @@ impl Query {
     }
 }
 
-/// Every expression in a clause, and every source that stands alone.
-fn each_kind(kind: &Kind, expr: &mut dyn FnMut(&Expr), source: &mut dyn FnMut(&Source)) {
-    match kind {
-        Kind::Columns(all)
-        | Kind::OnlyColumns(all)
-        | Kind::From(all)
-        | Kind::Group(all)
-        | Kind::Order(all)
-        | Kind::Distinct(all)
-        | Kind::Returning(all) => all.iter().for_each(expr),
-        Kind::Join { target, on, .. } => {
-            expr(target);
-            on.iter().for_each(expr);
-        }
-        Kind::Where(e) | Kind::Having(e) | Kind::Limit(e) | Kind::Offset(e) => expr(e),
-        Kind::WhereNamed(all) => all.iter().for_each(|(_, e)| expr(e)),
-        Kind::Set(all) => all.iter().for_each(|(_, a, b)| {
-            expr(a);
-            expr(b);
-        }),
-        Kind::Into(of) => source(of),
-        Kind::Lock { of, .. } => of.iter().for_each(source),
-        Kind::Start { .. }
-        | Kind::Mark(_)
-        | Kind::NoOrder
-        | Kind::Options(_)
-        | Kind::Rows(..)
-        | Kind::Many(_)
-        | Kind::Compound(..)
-        | Kind::Count
-        | Kind::Whole
-        | Kind::Several
-        | Kind::Conflict { .. }
-        | Kind::Fetched
-        | Kind::Unsynchronized
-        | Kind::Hole(_) => {}
-    }
+/// What is somewhere in a query: every condition, and everything that has columns.
+enum Seen<'q> {
+    Guard(&'q Guard),
+    Source(&'q Source),
 }
 
-fn kind_queries(kind: &Kind) -> Vec<&Query> {
-    match kind {
-        Kind::Rows(_, query) => vec![query],
-        Kind::Compound(_, queries) => queries.iter().collect(),
-        _ => vec![],
-    }
+fn visit_all<'q>(all: impl IntoIterator<Item = &'q Expr>, see: &mut dyn FnMut(Seen)) {
+    all.into_iter().for_each(|e| e.visit(see));
 }
 
 impl Kind {
+    fn visit(&self, see: &mut dyn FnMut(Seen)) {
+        let values = |all: &[(Guard, Expr, Expr)], see: &mut dyn FnMut(Seen)| {
+            for (guard, column, value) in all {
+                see(Seen::Guard(guard));
+                visit_all([column, value], see);
+            }
+        };
+        match self {
+            Kind::Columns(all)
+            | Kind::OnlyColumns(all)
+            | Kind::From(all)
+            | Kind::Group(all)
+            | Kind::Order(all)
+            | Kind::Distinct(all)
+            | Kind::Returning(all) => visit_all(all, see),
+            Kind::Join { target, on, .. } => visit_all([target].into_iter().chain(on), see),
+            Kind::Where(e) | Kind::Having(e) | Kind::Limit(e) | Kind::Offset(e) => e.visit(see),
+            Kind::WhereNamed(all) => visit_all(all.iter().map(|(_, e)| e), see),
+            Kind::Set(all) => values(all, see),
+            Kind::Conflict { set, filter, .. } => {
+                set.iter().for_each(|all| values(all, see));
+                visit_all(filter, see);
+            }
+            Kind::Into(source) => source.visit(see),
+            Kind::Lock { of, .. } => of.iter().for_each(|source| source.visit(see)),
+            Kind::Options(eager) => eager.root.iter().for_each(|root| root.visit(see)),
+            Kind::Rows(_, query) => query.visit(see),
+            Kind::Compound(_, queries) => queries.iter().for_each(|q| q.visit(see)),
+            Kind::Start { .. }
+            | Kind::Mark(_)
+            | Kind::NoOrder
+            | Kind::Many(_)
+            | Kind::Count
+            | Kind::Whole
+            | Kind::Several
+            | Kind::Fetched
+            | Kind::Unsynchronized
+            | Kind::Hole(_) => {}
+        }
+    }
+
     fn choose(&self, yes: &BTreeSet<Atom>, at: Span) -> Kind {
         let all = |list: &[Expr]| list.iter().map(|e| e.choose(yes, at)).collect::<Vec<_>>();
         match self {
@@ -480,10 +480,11 @@ impl Kind {
 }
 
 impl Source {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    fn visit(&self, see: &mut dyn FnMut(Seen)) {
+        see(Seen::Source(self));
         match self {
-            Source::Alias { of, .. } => of.atoms(out),
-            Source::Derived(derived) => derived.query.atoms(out),
+            Source::Alias { of, .. } => of.visit(see),
+            Source::Derived(derived) => derived.query.visit(see),
             Source::Entity(_) | Source::Table(_) => {}
         }
     }
@@ -511,15 +512,15 @@ impl Expr {
         Box::new(self)
     }
 
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        let guarded = |items: &Guarded, out: &mut BTreeSet<Atom>| {
+    fn visit(&self, see: &mut dyn FnMut(Seen)) {
+        let guarded = |items: &Guarded, see: &mut dyn FnMut(Seen)| {
             for (guard, item) in items {
-                guard.atoms(out);
-                item.atoms(out);
+                see(Seen::Guard(guard));
+                item.visit(see);
             }
         };
         match self {
-            Expr::All(source) | Expr::Attr(source, _) => source.atoms(out),
+            Expr::All(source) | Expr::Attr(source, _) => source.visit(see),
             Expr::Param(_)
             | Expr::Params(_)
             | Expr::Null
@@ -531,56 +532,45 @@ impl Expr {
             Expr::Binary(_, a, b)
             | Expr::Custom(_, a, b)
             | Expr::Regex(a, b)
-            | Expr::Filter(a, b) => {
-                a.atoms(out);
-                b.atoms(out);
-            }
+            | Expr::Filter(a, b) => visit_all([&**a, b], see),
             Expr::Not(e)
             | Expr::Minus(e)
             | Expr::Cast(e, ..)
             | Expr::Extract(_, e)
             | Expr::Label(_, e)
-            | Expr::Modified(_, e) => e.atoms(out),
-            Expr::And(items) | Expr::Or(items) | Expr::Choice(items) => guarded(items, out),
+            | Expr::Modified(_, e) => e.visit(see),
+            Expr::And(items) | Expr::Or(items) | Expr::Choice(items) => guarded(items, see),
             Expr::In { value, items, .. } => {
-                value.atoms(out);
-                guarded(items, out);
+                value.visit(see);
+                guarded(items, see);
             }
             Expr::InQuery { value, query, .. } => {
-                value.atoms(out);
-                query.atoms(out);
+                value.visit(see);
+                query.visit(see);
             }
-            Expr::Between(a, b, c) => [a, b, c].iter().for_each(|e| e.atoms(out)),
-            Expr::Like { value, pattern, .. } => {
-                value.atoms(out);
-                pattern.atoms(out);
-            }
-            Expr::Call(_, args) | Expr::Tuple(args) => args.iter().for_each(|e| e.atoms(out)),
+            Expr::Between(a, b, c) => visit_all([&**a, b, c], see),
+            Expr::Like { value, pattern, .. } => visit_all([&**value, pattern], see),
+            Expr::Call(_, args) | Expr::Tuple(args) => visit_all(args, see),
             Expr::Over {
                 call,
                 partition,
                 order,
-            } => {
-                call.atoms(out);
-                partition.iter().chain(order).for_each(|e| e.atoms(out));
-            }
+            } => visit_all([&**call].into_iter().chain(partition).chain(order), see),
             Expr::Case {
                 value,
                 whens,
                 otherwise,
             } => {
-                value.iter().chain(otherwise).for_each(|e| e.atoms(out));
-                for (when, then) in whens {
-                    when.atoms(out);
-                    then.atoms(out);
-                }
+                visit_all(value.iter().chain(otherwise).map(|e| &**e), see);
+                visit_all(whens.iter().flat_map(|(when, then)| [when, then]), see);
             }
-            Expr::Exists(query) | Expr::Scalar(query) => query.atoms(out),
-            Expr::Any { filter, by, .. } => {
-                filter.iter().for_each(|e| e.atoms(out));
-                by.iter().for_each(|(_, e)| e.atoms(out));
+            Expr::Exists(query) | Expr::Scalar(query) => query.visit(see),
+            Expr::Any { of, filter, by, .. } => {
+                of.visit(see);
+                visit_all(filter.as_deref(), see);
+                visit_all(by.iter().map(|(_, e)| e), see);
             }
-            Expr::Related { of, .. } => of.atoms(out),
+            Expr::Related { of, .. } => of.visit(see),
         }
     }
 
