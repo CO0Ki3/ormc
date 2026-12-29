@@ -283,4 +283,24 @@ public class Entities {
         delete.where(cb.equal(line.get("sku"), "a"));
         return em.createQuery(delete).executeUpdate();
     }
+
+    public List<?> nativeFirst() {
+        return em.createNativeQuery("select id from orders").setMaxResults(5).getResultList();
+    }
+
+    public List<?> nativeMiddle() {
+        return em.createNativeQuery("select id from orders;").setFirstResult(3).setMaxResults(5).getResultList();
+    }
+
+    public List<?> nativeRest() {
+        return em.createNativeQuery("select id from orders").setFirstResult(3).getResultList();
+    }
+
+    public List<?> nativeLimited(boolean few) {
+        var query = em.createNativeQuery("select id from orders where status = 'PAID' for update");
+        if (few) {
+            query.setMaxResults(5);
+        }
+        return query.getResultList();
+    }
 }

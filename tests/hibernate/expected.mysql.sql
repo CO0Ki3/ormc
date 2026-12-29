@@ -548,6 +548,15 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 limit ?
 -- Entities.locked
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 for update
+-- Entities.nativeFirst
+select id from orders limit ?
+-- Entities.nativeLimited
+select id from orders where status = 'PAID' for update
+select id from orders where status = 'PAID' limit ? for update
+-- Entities.nativeMiddle
+select id from orders limit ?,?;
+-- Entities.nativeRest
+select id from orders limit ?,2147483647
 -- Entities.page
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by o1_0.id desc limit ?,?
 -- Entities.sql
@@ -654,6 +663,27 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where o1_0.id>? order by o1_0.id,o1_0.placed_at limit ?,?
 -- SortedOrders.joined_same
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where o1_0.id>? order by o1_0.id,o1_0.id limit ?,?
+-- SortedOrders.nativeCounted_none
+select count(*) from orders where status = ?
+select o.* from orders o where o.status = ? order by o.id limit ?
+select o.* from orders o where o.status = ? order by o.id limit ?,?
+-- SortedOrders.nativeCounted_sorted
+select count(*) from orders where status = ?
+select o.* from orders o where o.status = ? order by o.id, o.status asc limit ?,?
+-- SortedOrders.nativeGroups_none
+select count(1) from orders group by status
+select status, count(*) from orders group by status limit ?
+select status, count(*) from orders group by status limit ?,?
+-- SortedOrders.nativeLocked_none
+select * from orders where status = ? limit ? for update
+select * from orders where status = ? limit ?,? for update
+-- SortedOrders.nativePage_none
+select * from orders o where o.status = ? limit ?
+select * from orders o where o.status = ? limit ?,?
+select count(1) from orders o where o.status = ?
+-- SortedOrders.nativePage_sorted
+select * from orders o where o.status = ? order by o.placed_at desc, o.id asc limit ?,?
+select count(1) from orders o where o.status = ?
 -- SortedOrders.readByStatus_association
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null order by o1_0.buyer_id
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? order by o1_0.buyer_id

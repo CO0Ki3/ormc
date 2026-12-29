@@ -116,4 +116,28 @@ public class SortedOrders {
     public Object findByIdLessThan_first() {
         return orders.findByIdLessThan(1L, Pageable.ofSize(10));
     }
+
+    public Object nativePage_none(boolean first) {
+        return orders.nativePage("PAID", PageRequest.of(first ? 0 : 1, 10));
+    }
+
+    public Object nativePage_sorted() {
+        return orders.nativePage("PAID", PageRequest.of(1, 10, Sort.by("placed_at").descending().and(Sort.by("id"))));
+    }
+
+    public Object nativeCounted_none(boolean first) {
+        return orders.nativeCounted("PAID", PageRequest.of(first ? 0 : 1, 10));
+    }
+
+    public Object nativeCounted_sorted() {
+        return orders.nativeCounted("PAID", PageRequest.of(1, 10, Sort.by("status")));
+    }
+
+    public Object nativeLocked_none(boolean first) {
+        return orders.nativeLocked("PAID", PageRequest.of(first ? 0 : 1, 10));
+    }
+
+    public Object nativeGroups_none(boolean first) {
+        return orders.nativeGroups(PageRequest.of(first ? 0 : 1, 10));
+    }
 }

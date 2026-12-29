@@ -2,9 +2,11 @@
 
 use super::jpql;
 use super::mapping::{Entity, Model, Property, PropertyKind};
+use super::native;
 use super::orders::{self, Callers, Item, Order, Orders};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use super::querydsl::{counting, statements};
+use super::text::{Piece, Written};
 use crate::eval::{Sent, Statements, lower_first};
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
@@ -250,19 +252,12 @@ impl<'p> Repository<'_, 'p> {
         let query = query.replace("#{#entityName}", &entity.name);
         let paged = self.paging(function);
         if native {
-            let sql = query.split_whitespace().collect::<Vec<_>>().join(" ");
-            let page = (paged.page.is_some() || paged.sort.is_some())
-                .then(|| "a page of a native query".to_string());
-            return sent.push(Sent {
-                function: String::new(),
-                span,
-                guard: Guard::ALWAYS,
-                query: Box::new(Native {
-                    sql,
-                    hole: page,
-                    span,
-                }),
-            });
+            let count = match text("countQuery") {
+                Some(Some(count)) => Ok(count),
+                Some(None) => Err("a query text that is not constant".into()),
+                None => native::count(&query),
+            };
+            return self.native(function, query, count, paged, sent);
         }
         let find = |name: &str| self.model.find_named(self.ty.file, name).cloned();
         let text_of = query.clone();
@@ -290,6 +285,60 @@ impl<'p> Repository<'_, 'p> {
             match count {
                 Ok(count) => self.send(count, needed(), sent),
                 Err(why) => self.hole(why, span, sent),
+            }
+        }
+    }
+
+    fn native(
+        &self,
+        function: &Function,
+        query: String,
+        count: Result<String, String>,
+        paged: Paging,
+        sent: &mut Vec<Sent>,
+    ) {
+        let span = function.span;
+        // Only a place for what the page adds.
+        let mut more = Query {
+            verb: Verb::Select,
+            jpql: false,
+            clauses: vec![],
+        };
+        // Another library writes the order and the count if it is there.
+        let has_parser = self.program.builds.iter().any(|b| b.contains("jsqlparser"));
+        let parsed = "what JSqlParser makes of the query";
+        let mut find = |item: &Item| match has_parser {
+            true => Err(parsed.into()),
+            false => Ok((vec![], Expr::Constant(native::property(&query, item)?))),
+        };
+        let among = "by columns of the query";
+        let guard = paged.add(&mut more, First::HasNone, among, span, &mut find);
+        let mut send = |text: String, more: Vec<Clause>, guard: Guard| {
+            let written = Written {
+                model: self.model.clone(),
+                entities: Default::default(),
+                text: vec![(Guard::ALWAYS, Piece::Text(text))],
+                native: true,
+                more,
+                span,
+            };
+            sent.push(Sent {
+                function: String::new(),
+                span,
+                guard,
+                query: Box::new(written),
+            });
+        };
+        let count = match has_parser {
+            true => Err(parsed.into()),
+            false => count,
+        };
+        send(query.clone(), more.clauses, guard);
+        if returned(function).page {
+            let hole = |why| vec![clause(ClauseKind::Hole(why), span)];
+            match count {
+                Ok(count) => send(count, vec![], needed()),
+                Err(why) => send("select".into(), hole(why), needed()),
             }
         }
     }

@@ -548,6 +548,15 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 fetch first ? rows only
 -- Entities.locked
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 for no key update
+-- Entities.nativeFirst
+select id from orders fetch first ? rows only
+-- Entities.nativeLimited
+select id from orders where status = 'PAID' fetch first ? rows only for update
+select id from orders where status = 'PAID' for update
+-- Entities.nativeMiddle
+select id from orders offset ? rows fetch next ? rows only;
+-- Entities.nativeRest
+select id from orders offset ? rows
 -- Entities.page
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by o1_0.id desc offset ? rows fetch first ? rows only
 -- Entities.sql
@@ -654,6 +663,27 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where o1_0.id>? order by o1_0.id,o1_0.placed_at offset ? rows fetch first ? rows only
 -- SortedOrders.joined_same
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where o1_0.id>? order by o1_0.id,o1_0.id offset ? rows fetch first ? rows only
+-- SortedOrders.nativeCounted_none
+select count(*) from orders where status = ?
+select o.* from orders o where o.status = ? order by o.id fetch first ? rows only
+select o.* from orders o where o.status = ? order by o.id offset ? rows fetch next ? rows only
+-- SortedOrders.nativeCounted_sorted
+select count(*) from orders where status = ?
+select o.* from orders o where o.status = ? order by o.id, o.status asc offset ? rows fetch next ? rows only
+-- SortedOrders.nativeGroups_none
+select count(1) from orders group by status
+select status, count(*) from orders group by status fetch first ? rows only
+select status, count(*) from orders group by status offset ? rows fetch next ? rows only
+-- SortedOrders.nativeLocked_none
+select * from orders where status = ? fetch first ? rows only for update
+select * from orders where status = ? offset ? rows fetch next ? rows only for update
+-- SortedOrders.nativePage_none
+select * from orders o where o.status = ? fetch first ? rows only
+select * from orders o where o.status = ? offset ? rows fetch next ? rows only
+select count(1) from orders o where o.status = ?
+-- SortedOrders.nativePage_sorted
+select * from orders o where o.status = ? order by o.placed_at desc, o.id asc offset ? rows fetch next ? rows only
+select count(1) from orders o where o.status = ?
 -- SortedOrders.readByStatus_association
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status is null order by o1_0.buyer_id
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? order by o1_0.buyer_id

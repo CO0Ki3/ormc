@@ -47,7 +47,7 @@ release yet: build it with `cargo build --release`.
 
 Hibernate:
 
-- [tests/hibernate](tests/hibernate) calls 386 queries with all combinations of
+- [tests/hibernate](tests/hibernate) calls 396 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
 - In 522 public repositories it finds about 26,000 queries and understands 87% of

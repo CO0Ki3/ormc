@@ -2,12 +2,13 @@
 
 use super::jpql;
 use super::mapping::Model;
-use super::query::{Clause, ClauseKind, Query, Verb};
+use super::native;
+use super::query::{Clause, ClauseKind, Expr, Query, Verb};
 use super::querydsl::statements;
 use super::spring::Native;
 use crate::eval::Statements;
 use crate::guard::{Atom, Guard};
-use crate::program::Span;
+use crate::program::{Literal, Span};
 use crate::report::{Dialect, Statement};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -66,6 +67,86 @@ impl Written {
     }
 }
 
+/// A query in SQL with what the code adds to it.
+struct Added {
+    sql: String,
+    /// Of the page, which comes last.
+    params: Vec<String>,
+    hole: Option<String>,
+    /// Those that have their place in the text.
+    inside: Vec<String>,
+}
+
+fn added<'c>(
+    sql: String,
+    more: impl Iterator<Item = &'c Clause>,
+    is_known: bool,
+    dialect: Dialect,
+) -> Added {
+    let (mut orders, mut limit, mut offset, mut hole) = (vec![], None, None, None);
+    for clause in more {
+        match &clause.kind {
+            ClauseKind::Limit(e) => limit = Some(e),
+            ClauseKind::Offset(e) => offset = Some(e),
+            ClauseKind::OrderBy(items) => orders.extend(items),
+            // Hibernate adds no lock to such a query.
+            ClauseKind::Lock(_) => hole = Some("a lock of a native query".into()),
+            ClauseKind::Hole(why) => hole = Some(why.clone()),
+            _ => hole = Some("what is added to a native query".into()),
+        }
+    }
+    // An offset of 0 counts as none.
+    let is_zero = |e: &&Expr| matches!(e, Expr::Literal(Literal::Number(n)) if n == "0");
+    let offset = offset.filter(|e| !is_zero(e));
+    let (mut names, mut inside) = (vec![], vec![]);
+    for e in orders {
+        match e {
+            Expr::Order {
+                value, descending, ..
+            } if matches!(**value, Expr::Constant(_)) => {
+                let way = if *descending { "desc" } else { "asc" };
+                names.push(format!("{value} {way}"));
+            }
+            // It stands in the text, so it is a place of its own there.
+            Expr::Hole(why) => {
+                names.push(format!("/* unknown: {why} */"));
+                inside.push(why.clone());
+            }
+            _ => hole = Some("the order of a native query".into()),
+        }
+    }
+    let is_added = !names.is_empty() || limit.is_some() || offset.is_some();
+    let ordered = match names.is_empty() {
+        true => Ok(sql.clone()),
+        false => native::order(&sql, &names.join(", ")),
+    };
+    let done = ordered
+        .and_then(|sql| native::page(&sql, limit.is_some(), offset.is_some(), dialect))
+        .and_then(|done| match is_known || !is_added {
+            true => Ok(done),
+            false => Err("where a page goes in this query".into()),
+        });
+    let params = offset.into_iter().chain(limit);
+    let params = params.map(|e| match e {
+        Expr::Param(text) => text.clone(),
+        e => e.to_string(),
+    });
+    match done {
+        Ok(sql) => Added {
+            sql,
+            params: params.collect(),
+            hole,
+            inside,
+        },
+        Err(why) => Added {
+            sql,
+            params: vec![],
+            hole: Some(why),
+            inside: vec![],
+        },
+    }
+}
+
 impl Statements for Written {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         self.text.iter().for_each(|(guard, _)| guard.atoms(out));
@@ -78,17 +159,20 @@ impl Statements for Written {
         if self.native {
             let text = text.unwrap_or_default();
             let sql = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let hole = more.map(|clause| match &clause.kind {
-                ClauseKind::Hole(why) => why.clone(),
-                _ => "a page of a native query".into(),
-            });
-            let hole = hole.reduce(|_, last| last);
+            let open = |(guard, piece): &(Guard, Piece)| {
+                matches!(piece, Piece::Open(_)) && guard.holds(yes)
+            };
+            let is_known = !self.text.iter().any(open);
+            let added = added(sql, more, is_known, dialect);
             let mut statement = Native {
-                sql,
-                hole,
+                sql: added.sql,
+                hole: added.hole,
                 span: self.span,
             }
             .write(yes, dialect);
+            statement.params.extend(added.params);
+            let inside = added.inside.into_iter().map(|why| (why, self.span));
+            statement.holes.extend(inside);
             for (guard, piece) in &self.text {
                 if let (true, Piece::Open(what)) = (guard.holds(yes), piece) {
                     statement.holes.push((what.clone(), self.span));

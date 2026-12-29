@@ -334,7 +334,7 @@ mod tests {
             let method = format!("SortedOrderRepository.{method}");
             from_callers.entry(method).or_default().extend(sql);
         }
-        assert_eq!(from_callers.len(), 7);
+        assert_eq!(from_callers.len(), 11);
         theirs.extend(from_callers);
         let mut wrong = String::new();
         let mut count = 0;

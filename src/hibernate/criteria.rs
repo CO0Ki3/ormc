@@ -7,7 +7,7 @@ use super::querydsl::{Args, Part, QueryDsl, V, counting, statements};
 use super::spring::{First, Paging, repository_entity};
 use super::text::{Entities, Piece, Rope, Written};
 use crate::eval::{Interpreter, Value, symbol, unknown};
-use crate::guard::Guard;
+use crate::guard::{Guard, Test};
 use crate::names::last;
 use crate::program::{File, Literal, Span};
 use std::rc::Rc;
@@ -256,6 +256,17 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     })
                     .collect();
                 let Some(fixed) = fixed.filter(|_| !native) else {
+                    // In SQL, an offset of 0 counts as none.
+                    let mut more = more;
+                    for clause in &mut more {
+                        if let (true, ClauseKind::Offset(Expr::Param(text))) =
+                            (native, &clause.kind)
+                        {
+                            let text = format!("{text} > 0");
+                            let some = Guard::atom(&text, Test::Holds(text.clone()));
+                            clause.guard = clause.guard.clone().and(some);
+                        }
+                    }
                     let written = Written {
                         model,
                         entities,

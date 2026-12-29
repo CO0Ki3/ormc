@@ -25,4 +25,17 @@ public interface SortedOrderRepository extends JpaRepository<Order, Long> {
     List<Order> joined(@Param("id") Long id, Pageable pageable);
 
     List<Order> findByIdLessThan(Long id, Pageable pageable);
+
+    @Query(value = "select * from orders o where o.status = :status", nativeQuery = true)
+    Page<Order> nativePage(@Param("status") String status, Pageable pageable);
+
+    @Query(value = "select o.* from orders o where o.status = :status order by o.id",
+        countQuery = "select count(*) from orders where status = :status", nativeQuery = true)
+    Page<Order> nativeCounted(@Param("status") String status, Pageable pageable);
+
+    @Query(value = "select * from orders where status = :status for update", nativeQuery = true)
+    List<Order> nativeLocked(@Param("status") String status, Pageable pageable);
+
+    @Query(value = "select status, count(*) from orders group by status", nativeQuery = true)
+    Page<Object[]> nativeGroups(Pageable pageable);
 }
