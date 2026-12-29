@@ -2,6 +2,7 @@
 
 use super::mapping::Model;
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
+use super::sql;
 use crate::eval::{
     self, Interpreter, Library, Statements, Value, choice, lower_first, symbol, unknown,
 };
@@ -59,7 +60,8 @@ impl Statements for Hibernate {
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
-        super::sql::write(&self.query.choose(yes), &self.model, dialect)
+        let query = super::lower::lower(&self.query.choose(yes), &self.model);
+        super::print(&query, dialect)
     }
 }
 
@@ -84,18 +86,32 @@ impl Statements for Cleanup {
             kind: ClauseKind::Select(vec![self.id.clone()]),
             span: Span::NOWHERE,
         });
-        let mut statement = super::sql::write(&rows, &self.of.model, dialect);
+        let sql::Query::Select(rows) = super::lower::lower(&rows, &self.of.model) else {
+            unreachable!("a select stays one");
+        };
         let alias = "to_delete_";
-        let of = match dialect {
-            Dialect::MySql => format!("{alias} "),
-            Dialect::PostgreSql => String::new(),
+        let filter = rows.filter.is_some().then(|| sql::Expr::InQuery {
+            value: Box::new(sql::Expr::column(alias, &self.key)),
+            not: false,
+            query: rows,
+        });
+        let table = sql::Table {
+            name: sql::TableName {
+                name: self.table.clone(),
+                ..sql::TableName::default()
+            },
+            alias: alias.into(),
+            only: None,
         };
-        let start = format!("delete {of}from {} {alias}", self.table);
-        statement.sql = match statement.sql.contains(" where ") {
-            true => format!("{start} where {alias}.{} in ({})", self.key, statement.sql),
-            false => start,
+        let delete = sql::Query::Delete {
+            from: vec![sql::From {
+                table,
+                joins: vec![],
+            }],
+            filter,
+            holes: vec![],
         };
-        statement
+        super::print(&delete, dialect)
     }
 }
 
@@ -110,7 +126,7 @@ pub fn statements(model: &Rc<Model>, query: Query) -> Vec<Box<dyn Statements>> {
         && let Some((root, entity)) = root
         && let Some(id) = entity.id()
     {
-        for (table, key) in super::sql::links(model, entity) {
+        for (table, key) in super::lower::links(model, entity) {
             out.push(Box::new(Cleanup {
                 of: Hibernate {
                     model: model.clone(),

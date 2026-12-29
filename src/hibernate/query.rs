@@ -4,6 +4,7 @@
 //! condition under which it is there and the line it comes from, so choosing one
 //! answer for every condition leaves one finished query.
 
+pub use super::sql::JoinKind;
 use crate::guard::{Atom, Guard};
 use crate::program::{Literal, Span};
 use std::collections::BTreeSet;
@@ -28,13 +29,6 @@ pub struct Clause {
     pub guard: Guard,
     pub kind: ClauseKind,
     pub span: Span,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JoinKind {
-    Inner,
-    Left,
-    Right,
 }
 
 #[derive(Clone, Debug)]
@@ -230,93 +224,121 @@ impl ClauseKind {
 }
 
 impl Expr {
-    pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    /// The expressions right inside of this one. Queries have clauses instead.
+    fn parts(&self) -> Vec<&Expr> {
         match self {
-            Expr::Path(e, _) | Expr::Order { value: e, .. } => e.atoms(out),
+            Expr::Path(e, _) | Expr::Order { value: e, .. } => vec![e],
             Expr::Call(_, items) | Expr::Function(_, items) | Expr::Tuple(items) => {
-                items.iter().for_each(|e| e.atoms(out));
+                items.iter().collect()
             }
+            Expr::Choice(items) => items.iter().map(|(_, e)| e).collect(),
             Expr::Case {
                 branches,
                 waiting,
                 otherwise,
                 ..
             } => {
-                for (cond, value) in branches {
-                    cond.atoms(out);
-                    value.atoms(out);
-                }
-                let rest = waiting.iter().chain(otherwise);
-                rest.for_each(|e| e.atoms(out));
+                let branches = branches.iter().flat_map(|(a, b)| [a, b]);
+                let rest = waiting.iter().chain(otherwise).map(|e| &**e);
+                branches.chain(rest).collect()
             }
-            Expr::Query(query) => query.atoms(out),
-            Expr::Choice(items) => items.iter().for_each(|(guard, e)| {
-                guard.atoms(out);
-                e.atoms(out);
-            }),
-            Expr::Var(_)
+            Expr::Query(_)
+            | Expr::Var(_)
             | Expr::Param(_)
             | Expr::Literal(_)
             | Expr::Inline(_)
             | Expr::Constant(_)
             | Expr::Nothing
-            | Expr::Hole(_) => {}
+            | Expr::Hole(_) => vec![],
         }
     }
 
-    /// `and`, `or` and `not` go on without an operand that is not there.
-    pub fn choose(&self, yes: &BTreeSet<Atom>) -> Expr {
-        let all = |items: &[Expr]| items.iter().map(|e| e.choose(yes)).collect::<Vec<_>>();
+    /// The same with other expressions right inside of it.
+    fn map(&self, change: &dyn Fn(&Expr) -> Expr) -> Expr {
+        let all = |items: &[Expr]| items.iter().map(change).collect();
+        let one = |e: &Option<Box<Expr>>| e.as_ref().map(|e| Box::new(change(e)));
         match self {
-            Expr::Choice(items) => items
-                .iter()
-                .find(|(guard, _)| guard.holds(yes))
-                .map_or(Expr::Nothing, |(_, e)| e.choose(yes)),
-            Expr::Path(e, name) => Expr::Path(Box::new(e.choose(yes)), name.clone()),
+            Expr::Path(e, name) => Expr::Path(Box::new(change(e)), name.clone()),
             Expr::Order {
                 value,
                 descending,
                 nulls_first,
-            } => match value.choose(yes) {
-                Expr::Nothing => Expr::Nothing,
-                value => Expr::Order {
-                    value: Box::new(value),
-                    descending: *descending,
-                    nulls_first: *nulls_first,
-                },
+            } => Expr::Order {
+                value: Box::new(change(value)),
+                descending: *descending,
+                nulls_first: *nulls_first,
             },
-            Expr::Call(op @ (Op::And | Op::Or | Op::Not), items) => {
-                let mut items = all(items);
-                items.retain(|e| !matches!(e, Expr::Nothing));
-                match (items.len(), op) {
-                    (0, _) => Expr::Nothing,
-                    (1, Op::And | Op::Or) => items.remove(0),
-                    _ => Expr::Call(*op, items),
-                }
-            }
-            // `a.in(null)` and the like would fail before anything is sent.
             Expr::Call(op, items) => Expr::Call(*op, all(items)),
             Expr::Function(name, items) => Expr::Function(name.clone(), all(items)),
             Expr::Tuple(items) => Expr::Tuple(all(items)),
+            Expr::Choice(items) => {
+                let items = items.iter().map(|(guard, e)| (guard.clone(), change(e)));
+                Expr::Choice(items.collect())
+            }
             Expr::Case {
                 of_value,
                 branches,
                 waiting,
                 otherwise,
             } => {
-                let one = |e: &Option<Box<Expr>>| e.as_ref().map(|e| Box::new(e.choose(yes)));
-                let branches = branches.iter();
+                let branches = branches.iter().map(|(a, b)| (change(a), change(b)));
                 Expr::Case {
                     of_value: *of_value,
-                    branches: branches
-                        .map(|(c, v)| (c.choose(yes), v.choose(yes)))
-                        .collect(),
+                    branches: branches.collect(),
                     waiting: one(waiting),
                     otherwise: one(otherwise),
                 }
             }
-            Expr::Query(query) => Expr::Query(Box::new(query.choose(yes))),
             other => other.clone(),
+        }
+    }
+
+    /// The first expression inside that is wanted, which can be this one.
+    pub fn find(&self, wanted: &dyn Fn(&Expr) -> bool) -> Option<&Expr> {
+        if wanted(self) {
+            return Some(self);
+        }
+        self.parts().into_iter().find_map(|e| e.find(wanted))
+    }
+
+    /// The same with another expression in place of every one that is wanted.
+    pub fn replace(&self, wanted: &dyn Fn(&Expr) -> bool, by: &Expr) -> Expr {
+        match wanted(self) {
+            true => by.clone(),
+            false => self.map(&|e| e.replace(wanted, by)),
+        }
+    }
+
+    pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
+        match self {
+            Expr::Query(query) => query.atoms(out),
+            Expr::Choice(items) => items.iter().for_each(|(guard, _)| guard.atoms(out)),
+            _ => {}
+        }
+        self.parts().into_iter().for_each(|e| e.atoms(out));
+    }
+
+    /// `and`, `or` and `not` go on without an operand that is not there.
+    pub fn choose(&self, yes: &BTreeSet<Atom>) -> Expr {
+        match self {
+            Expr::Choice(items) => {
+                let chosen = items.iter().find(|(guard, _)| guard.holds(yes));
+                return chosen.map_or(Expr::Nothing, |(_, e)| e.choose(yes));
+            }
+            Expr::Query(query) => return Expr::Query(Box::new(query.choose(yes))),
+            _ => {}
+        }
+        match self.map(&|e| e.choose(yes)) {
+            Expr::Order { value, .. } if matches!(*value, Expr::Nothing) => Expr::Nothing,
+            Expr::Call(op @ (Op::And | Op::Or | Op::Not), mut items) => {
+                items.retain(|e| !matches!(e, Expr::Nothing));
+                match (items.len(), op) {
+                    (0, _) => Expr::Nothing,
+                    (1, Op::And | Op::Or) => items.remove(0),
+                    _ => Expr::Call(op, items),
+                }
+            }
+            e => e,
         }
     }
 }

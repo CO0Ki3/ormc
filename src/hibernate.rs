@@ -1,6 +1,14 @@
-//! What goes through Hibernate: the mapping, queries in terms of entities, and their SQL.
+//! What goes through Hibernate, in the passes of a compiler:
+//!
+//! - `mapping` reads the entities.
+//! - `querydsl`, `jpql` and `spring` read queries into the IR of `query`, which has
+//!   entities and open conditions.
+//! - `lower` turns a query without open conditions into a tree of SQL, with tables, joins
+//!   and columns.
+//! - `sql` writes the tree for a database.
 
 mod jpql;
+mod lower;
 pub mod mapping;
 mod query;
 mod querydsl;
@@ -10,6 +18,7 @@ mod template;
 
 use crate::eval::{Sent, interpret};
 use crate::program::Program;
+use crate::report::{Dialect, Statement};
 use std::rc::Rc;
 
 pub fn find(program: &Program) -> Vec<Sent> {
@@ -17,4 +26,14 @@ pub fn find(program: &Program) -> Vec<Sent> {
     let mut sent = interpret(program, querydsl::QueryDsl::new(model.clone()));
     sent.extend(spring::find(program, &model));
     sent
+}
+
+fn print(query: &sql::Query, dialect: Dialect) -> Statement {
+    sql::print(
+        query,
+        match dialect {
+            Dialect::MySql => &sql::MySql,
+            Dialect::PostgreSql => &sql::PostgreSql,
+        },
+    )
 }

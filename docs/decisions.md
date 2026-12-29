@@ -87,6 +87,21 @@ statements itself, so an ORM that writes SQL in another way does not have to fit
 the query IR of Hibernate. Functions of a language that its ORMs share have their own
 file, such as `jvm.rs`.
 
+## Passes inside of Hibernate
+
+A query goes through passes like in any compiler: it is read into an IR of entities with
+open conditions, one answer is chosen for every condition, `lower.rs` turns the rest into
+a tree of SQL, and only then text is written. What databases spell differently is in one
+`Dialect` for each.
+
+At first the text was put together right away. The step to a tree was made with the
+output for 25,000 queries as the test, and it found a mistake that no example had: a
+condition with `or` in `on` stood without parentheses.
+
+The tree and the dialects are those of Hibernate and not of ormc. For the same database
+Hibernate writes `fetch first ? rows only` and GORM `LIMIT ?`, and most conditions of GORM
+are pieces of text that no tree would hold.
+
 ## The first gate
 
 Before going further, one number had to be good enough: how many queries of public
