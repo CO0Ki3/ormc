@@ -1,27 +1,40 @@
 //! What the calls of QueryDSL mean, and those of the libraries around it.
 
+use super::criteria::{Spec, Typed};
 use super::mapping::Model;
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use super::sql;
+use super::text::{Entities, Piece, Rope};
 use crate::eval::{
     self, Interpreter, Library, Statements, Value, choice, lower_first, symbol, unknown,
 };
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
 use crate::names::{Type, last, parent};
-use crate::program::{BinaryOp, File, Literal, Span, TypeRef, UnaryOp};
+use crate::program::{BinaryOp, File, FileId, Literal, Span, TypeRef, UnaryOp};
 use crate::report::{Dialect, Statement};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// What QueryDSL makes while the code is followed.
-pub struct QueryDsl {
-    model: Rc<Model>,
-    queries: Vec<Query>,
+pub struct QueryDsl<'p> {
+    pub model: Rc<Model>,
+    pub queries: Vec<Query>,
+    /// Which of them come from the criteria API, and which one each root belongs to.
+    pub criteria: Vec<usize>,
+    pub roots: Vec<usize>,
+    /// Texts that are being put together.
+    pub texts: Vec<Rope>,
+    pub typed: Vec<Typed>,
+    pub specs: Vec<V<'p>>,
+    /// The texts of `@NamedQuery`, and whether they are SQL.
+    pub named: HashMap<String, (String, bool)>,
+    /// The entities by their names in the file of the last text.
+    pub entities: Option<(FileId, Entities)>,
     /// `BooleanBuilder`s
     builders: Vec<Expr>,
-    /// How many of both there were before each loop.
-    loops: Vec<(usize, usize)>,
+    /// How many queries, builders and texts there were before each loop.
+    loops: Vec<(usize, usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -34,10 +47,22 @@ pub enum Part {
     /// By their numbers in the library.
     Query(usize),
     Builder(usize),
+    /// An `EntityManager` or a `Session`.
+    Manager,
+    /// A `CriteriaBuilder`
+    Criteria,
+    /// What an entity manager makes, by its number.
+    Typed(usize),
+    /// A text with pieces that depend on conditions, and one that is still growing.
+    Text(Rc<Rope>),
+    Building(usize),
+    Spec(Rc<Spec>),
+    /// A value with the number of the list that it is looked for in.
+    In(Rc<Expr>, usize),
 }
 
-type V<'p> = Value<'p, Part>;
-type Args<'p> = eval::Args<'p, Part>;
+pub type V<'p> = Value<'p, Part>;
+pub type Args<'p> = eval::Args<'p, Part>;
 
 /// A query that Hibernate turns into a statement.
 pub struct Hibernate {
@@ -303,10 +328,22 @@ const EXPR: [&str; 102] = [
     "asString",
 ];
 
-impl QueryDsl {
-    pub fn new(model: Rc<Model>) -> QueryDsl {
+impl<'p> QueryDsl<'p> {
+    /// Whether a text is older than a loop that is being followed.
+    pub fn is_old_text(&self, id: usize) -> bool {
+        self.loops.last().is_some_and(|(.., texts)| id < *texts)
+    }
+
+    pub fn new(model: Rc<Model>, named: HashMap<String, (String, bool)>) -> QueryDsl<'p> {
         QueryDsl {
             model,
+            named,
+            criteria: vec![],
+            roots: vec![],
+            texts: vec![],
+            typed: vec![],
+            specs: vec![],
+            entities: None,
             queries: vec![],
             builders: vec![],
             loops: vec![],
@@ -314,25 +351,42 @@ impl QueryDsl {
     }
 }
 
-impl<'p> Library<'p> for QueryDsl {
+impl<'p> Library<'p> for QueryDsl<'p> {
     type Part = Part;
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
         file.imports.iter().any(|i| {
             let (of, name) = (last(parent(&i.path)), last(&i.path));
             let q_type = me.q_type(file, of).or(me.q_type(file, name));
-            i.path.starts_with("com.querydsl") || q_type.is_some()
+            let others = [
+                "com.querydsl",
+                "jakarta.persistence.EntityManager",
+                "javax.persistence.EntityManager",
+                "jakarta.persistence.PersistenceContext",
+                "javax.persistence.PersistenceContext",
+                "jakarta.persistence.criteria",
+                "javax.persistence.criteria",
+                "org.hibernate.Session",
+                "org.springframework.data.jpa.domain",
+            ];
+            others.iter().any(|o| i.path.starts_with(o)) || q_type.is_some()
         })
     }
 
     fn reset(&mut self) {
         self.queries.clear();
         self.builders.clear();
+        self.criteria.clear();
+        self.roots.clear();
+        self.texts.clear();
+        self.typed.clear();
+        self.specs.clear();
         self.loops.clear();
     }
 
     fn enter_loop(&mut self) {
-        self.loops.push((self.queries.len(), self.builders.len()));
+        let sizes = (self.queries.len(), self.builders.len(), self.texts.len());
+        self.loops.push(sizes);
     }
 
     fn leave_loop(&mut self) {
@@ -341,8 +395,13 @@ impl<'p> Library<'p> for QueryDsl {
 
     fn typed(me: &Interpreter<'p, Self>, file: &File, ty: &TypeRef, text: &str) -> Option<V<'p>> {
         let name = last(&ty.name);
-        if name == "JPAQueryFactory" || name == "JPQLQueryFactory" {
-            return Some(Value::Part(Part::Factory));
+        match name {
+            "JPAQueryFactory" | "JPQLQueryFactory" => return Some(Value::Part(Part::Factory)),
+            "EntityManager" | "Session" | "TestEntityManager" => {
+                return Some(Value::Part(Part::Manager));
+            }
+            "CriteriaBuilder" => return Some(Value::Part(Part::Criteria)),
+            _ => {}
         }
         if let Some(entity) = me.q_type(file, name) {
             let name = text.into();
@@ -358,7 +417,7 @@ impl<'p> Library<'p> for QueryDsl {
         jvm::nullable(file, ty)
     }
 
-    fn text(_me: &Interpreter<'p, Self>, part: &Part) -> String {
+    fn text(me: &Interpreter<'p, Self>, part: &Part) -> String {
         match part {
             Part::Expr(Expr::Param(text)) => text.clone(),
             Part::Expr(_) => "an expression".into(),
@@ -366,11 +425,30 @@ impl<'p> Library<'p> for QueryDsl {
             Part::Generated(entity) => format!("the type of {entity}"),
             Part::Query(_) => "a query".into(),
             Part::Builder(_) => "a builder".into(),
+            Part::Manager => "the entity manager".into(),
+            Part::Criteria => "the criteria builder".into(),
+            Part::Typed(_) => "a query".into(),
+            Part::Text(rope) => rope_text(rope),
+            Part::Building(id) => rope_text(&me.library.texts[*id]),
+            Part::Spec(_) => "a specification".into(),
+            Part::In(..) => "a condition".into(),
         }
     }
 
     fn is_part(part: &Part) -> bool {
-        !matches!(part, Part::Factory | Part::Generated(_))
+        matches!(
+            part,
+            Part::Expr(_)
+                | Part::Query(_)
+                | Part::Builder(_)
+                | Part::Spec(_)
+                | Part::Typed(_)
+                | Part::In(..)
+        )
+    }
+
+    fn concat(me: &Interpreter<'p, Self>, parts: &[V<'p>]) -> Option<V<'p>> {
+        me.joined_text(parts)
     }
 
     /// `path + 1` in Kotlin.
@@ -412,8 +490,12 @@ impl<'p> Library<'p> for QueryDsl {
             return Some(Value::Part(Part::Generated(entity)));
         }
         // A superclass without source has it.
-        let factory = name.to_lowercase().ends_with("queryfactory");
-        factory.then_some(Value::Part(Part::Factory))
+        let lower = name.to_lowercase();
+        if lower.ends_with("queryfactory") {
+            return Some(Value::Part(Part::Factory));
+        }
+        let manager = lower.ends_with("entitymanager") || lower == "em";
+        manager.then_some(Value::Part(Part::Manager))
     }
 
     fn imported(
@@ -459,6 +541,9 @@ impl<'p> Library<'p> for QueryDsl {
                 me.call_member(same(), name, vec![], Span::NOWHERE)
             }
             Part::Expr(e) => expr(Expr::Path(Box::new(e.clone()), name.into())),
+            Part::Manager if name == "criteriaBuilder" => Value::Part(Part::Criteria),
+            // `query.resultList` in Kotlin.
+            Part::Typed(_) => me.call_member(same(), name, vec![], Span::NOWHERE),
             _ if name == "value" => me.call_member(same(), "getValue", vec![], Span::NOWHERE),
             _ => symbol(format!("{}.{name}", Self::text(me, part))),
         }
@@ -594,7 +679,7 @@ impl<'p> Library<'p> for QueryDsl {
     }
 }
 
-impl<'p> Interpreter<'p, QueryDsl> {
+impl<'p> Interpreter<'p, QueryDsl<'p>> {
     /// Whether the library gives the value a method of this name.
     pub fn has_member(&self, object: &V<'p>, name: &str) -> bool {
         if jvm::SCOPE.contains(&name) {
@@ -602,6 +687,7 @@ impl<'p> Interpreter<'p, QueryDsl> {
         }
         match object {
             Value::Part(Part::Query(_)) => QUERY.contains(&name),
+            Value::Part(Part::Building(_)) => name == "append",
             Value::Part(Part::Builder(_)) => {
                 EXPR.contains(&name) || matches!(name, "getValue" | "hasValue")
             }
@@ -635,14 +721,19 @@ impl<'p> Interpreter<'p, QueryDsl> {
                 let items = items.iter().map(|(g, v)| (g.clone(), self.to_expr(v)));
                 Expr::Choice(items.collect())
             }
-            Value::Part(Part::Factory | Part::Generated(_))
-            | Value::Type(_)
-            | Value::Function(_) => Expr::Hole(format!("{} as a value", self.text(value))),
+            Value::Part(Part::Text(_) | Part::Building(_)) => Expr::Param(self.text(value)),
+            Value::Part(Part::In(path, values)) => {
+                let values = self.to_expr(&Value::List(*values));
+                Expr::Call(Op::In, vec![(**path).clone(), values])
+            }
+            Value::Part(_) | Value::Type(_) | Value::Function(_) => {
+                Expr::Hole(format!("{} as a value", self.text(value)))
+            }
             Value::Unknown(why) => Expr::Hole(why.clone()),
         }
     }
 
-    fn exprs(&self, args: &Args<'p>) -> Vec<Expr> {
+    pub fn exprs(&self, args: &Args<'p>) -> Vec<Expr> {
         let flat = args.iter().flat_map(|(_, v)| match v {
             Value::List(id) => {
                 let items = self.lists[*id].iter();
@@ -667,9 +758,32 @@ impl<'p> Interpreter<'p, QueryDsl> {
             Value::Part(Part::Generated(entity)) => {
                 unknown(format!("{name}() of the type of {entity}"))
             }
+            Value::Part(Part::Query(id)) if self.library.criteria.contains(&id) => {
+                self.criteria_query_call(id, name, args, span)
+            }
             Value::Part(Part::Query(id)) => self.query_call(id, name, args, span),
+            Value::Part(Part::Manager) => self.manager_call(name, args, span),
+            Value::Part(Part::Typed(id)) => self.typed_call(id, name, args, span),
+            Value::Part(Part::Criteria) => self.builder_method(name, &args, span),
+            Value::Part(Part::Building(id)) => self.building_call(id, name, args),
+            Value::Part(Part::Text(ref rope)) => match name {
+                "toString" | "trim" | "trimIndent" | "strip" | "intern" => object,
+                _ => symbol(format!("{}.{name}()", rope_text(rope))),
+            },
+            Value::Part(Part::In(_, values)) => self.in_call(object, values, name, &args),
+            Value::Part(Part::Spec(spec)) => self.spec_call((*spec).clone(), name, &args),
+            Value::Function(_) if matches!(name, "and" | "or") => {
+                let Some(spec) = self.spec(&object) else {
+                    return unknown(format!("{name}() of a function"));
+                };
+                self.spec_call(spec, name, &args)
+            }
             Value::Part(Part::Builder(id)) => self.builder_call(id, name, args, span),
-            Value::Part(Part::Expr(e)) => self.expr_call(e, name, &args),
+            Value::Part(Part::Expr(e)) => match self.path_call(&e, name, &args, span) {
+                Some(value) => value,
+                None => self.expr_call(e, name, &args),
+            },
+            Value::Type(ty) if ty == "Specification" => self.spec_static(name, &args),
             Value::Type(ty) => self.static_call(&ty, name, args, span),
             Value::Unknown(why) => {
                 // Other libraries have few methods of these names.
@@ -688,7 +802,10 @@ impl<'p> Interpreter<'p, QueryDsl> {
             Value::Symbol(_) if name == "applyPagination" && args.len() == 2 => {
                 self.paginate(&args, span)
             }
-            object => self.jvm_call(object, name, args, span),
+            object => match self.executor_call(&object, name, &args, span) {
+                Some(value) => value,
+                None => self.jvm_call(object, name, args, span),
+            },
         }
     }
 
@@ -915,7 +1032,7 @@ impl<'p> Interpreter<'p, QueryDsl> {
             .library
             .loops
             .last()
-            .is_some_and(|(queries, _)| id < *queries)
+            .is_some_and(|(queries, ..)| id < *queries)
         {
             kind = ClauseKind::Hole("a loop adds to it".into());
         }
@@ -971,7 +1088,7 @@ impl<'p> Interpreter<'p, QueryDsl> {
             .library
             .loops
             .last()
-            .is_some_and(|(_, builders)| id < *builders)
+            .is_some_and(|(_, builders, _)| id < *builders)
         {
             new = Expr::Hole("a loop adds to it".into());
         }
@@ -981,7 +1098,7 @@ impl<'p> Interpreter<'p, QueryDsl> {
 
     // ---- expressions
 
-    fn expr_call(&mut self, e: Expr, name: &str, args: &Args<'p>) -> V<'p> {
+    pub fn expr_call(&mut self, e: Expr, name: &str, args: &Args<'p>) -> V<'p> {
         if let Expr::Hole(_) = e {
             return Value::Part(Part::Expr(e));
         }
@@ -1327,6 +1444,19 @@ impl<'p> Interpreter<'p, QueryDsl> {
                 Value::Part(Part::Builder(self.library.builders.len() - 1))
             }
             "JPAQueryFactory" | "JPQLQueryFactory" => Value::Part(Part::Factory),
+            "StringBuilder" | "StringBuffer" => {
+                let start = args.first().and_then(|(_, v)| self.rope(v));
+                self.library.texts.push(start.unwrap_or_default());
+                Value::Part(Part::Building(self.library.texts.len() - 1))
+            }
+            // `Specification { root, query, cb -> ... }` in Kotlin.
+            "Specification" => match args.first().cloned() {
+                Some((_, value)) => match self.spec(&value) {
+                    Some(spec) => Value::Part(Part::Spec(Rc::new(spec))),
+                    None => unknown("a specification"),
+                },
+                None => unknown("a specification"),
+            },
             "JPAQuery" => Value::Part(Part::Query(self.new_query(Verb::Select))),
             "JPAUpdateClause"
             | "JPADeleteClause"
@@ -1389,6 +1519,14 @@ impl<'p> Interpreter<'p, QueryDsl> {
 }
 
 /// Types whose values are parts of a query.
+fn rope_text(rope: &Rope) -> String {
+    let pieces = rope.iter().map(|(_, piece)| match piece {
+        Piece::Text(text) => text.clone(),
+        Piece::Open(what) => format!("{{{what}}}"),
+    });
+    pieces.collect()
+}
+
 fn is_query_type(name: &str) -> bool {
     matches!(
         name,

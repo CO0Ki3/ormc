@@ -3,14 +3,21 @@
 use super::mapping::{Model, Property, PropertyKind};
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use crate::guard::Guard;
-use crate::program::{File, Literal, Span};
+use crate::program::{Literal, Span};
 
 /// `Err` has the reason if there is something without a counterpart.
-pub fn parse(text: &str, model: &Model, file: &File, span: Span) -> Result<Query, String> {
+///
+/// `find` gives the entity that a name means where the query stands.
+pub fn parse(
+    text: &str,
+    model: &Model,
+    find: &dyn Fn(&str) -> Option<String>,
+    span: Span,
+) -> Result<Query, String> {
     let tokens = tokens(text)?;
     let mut parser = Parser {
         model,
-        file,
+        find,
         tokens,
         at: 0,
         span,
@@ -113,8 +120,7 @@ pub fn target(kind: &PropertyKind) -> Option<&String> {
 
 struct Parser<'m> {
     model: &'m Model,
-    /// Where the query is.
-    file: &'m File,
+    find: &'m dyn Fn(&str) -> Option<String>,
     tokens: Vec<Token>,
     at: usize,
     span: Span,
@@ -262,7 +268,7 @@ impl Parser<'_> {
         while self.sign(".") {
             entity = self.name()?;
         }
-        let Some(key) = self.model.find_named(self.file, &entity).cloned() else {
+        let Some(key) = (self.find)(&entity) else {
             return Err(format!("the entity {entity}"));
         };
         const NEXT: [&str; 14] = [

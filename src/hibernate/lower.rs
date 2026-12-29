@@ -1099,6 +1099,20 @@ impl<'m> Lowering<'m> {
                 Some(self.empty(items.first()?, true))
             }
             Expr::Function(name, items) if name == "like" => Some(self.like(items, false)),
+            // Of the criteria API, which writes something even for no condition.
+            Expr::Function(name, items) if name == "all of these" => {
+                let all = items.iter().filter_map(|e| self.condition(e)).collect();
+                Some(flat(all).unwrap_or_else(|| Sql::word("1=1")))
+            }
+            Expr::Function(name, items) if name == "any of these" => {
+                let any = self.condition(&Expr::Call(Op::Or, items.clone()));
+                Some(match any {
+                    None => Sql::word("1<>1"),
+                    Some(any @ Sql::Or(_)) => any,
+                    // Hibernate keeps the parentheses around a single one.
+                    Some(one) => Sql::Pieces(vec![Sql::word("("), one, Sql::word(")")]),
+                })
+            }
             e => Some(self.value(e)),
         }
     }
@@ -1447,7 +1461,9 @@ impl<'m> Lowering<'m> {
         };
         match values.len() {
             0 => Sql::word(if not { "1=1" } else { "1=2" }),
-            1 => Sql::compare(value, if not { "<>" } else { "=" }, values.remove(0)),
+            1 if !matches!(values[0], Sql::Query(_)) => {
+                Sql::compare(value, if not { "<>" } else { "=" }, values.remove(0))
+            }
             _ => Sql::In {
                 value: Box::new(value),
                 not,

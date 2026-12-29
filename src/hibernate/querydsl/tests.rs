@@ -239,3 +239,50 @@ fn entities_of_the_same_name_keep_their_variables() {
         assert_eq!(found, ["ITEM"]);
     }
 }
+
+fn manager(members: &str) -> Vec<String> {
+    let text = format!(
+        "package shop; import jakarta.persistence.EntityManager;
+         @NamedQueries({{ @NamedQuery(name = \"cheap\", query = \"select i from Item i where i.price < 5\") }})
+         class Items {{ EntityManager em; {members} }}"
+    );
+    statements(&[("Items.java", &text)])
+}
+
+#[test]
+fn texts_with_pieces_that_are_not_known() {
+    assert_eq!(
+        manager(
+            "void f(String s) { em.createQuery(\"select i from Item i order by i.\" + s).getResultList(); }"
+        ),
+        ["select  /* unknown: s in the text of a query */"]
+    );
+    assert_eq!(
+        manager(
+            "void f(String s) { em.createNativeQuery(\"select id from item order by \" + s).getResultList(); }"
+        ),
+        ["select id from item order by /* unknown: s */"]
+    );
+}
+
+#[test]
+fn named_queries() {
+    assert_eq!(
+        manager("void f() { em.createNamedQuery(\"cheap\", Item.class).getResultList(); }"),
+        ["ITEM where i1_0.price<5"]
+    );
+}
+
+#[test]
+fn java_does_not_call_functions_of_kotlin_by_name() {
+    let kotlin = "package shop\nimport shop.QItem.item\nfun cheap() = item.price.lt(5)";
+    let java = "package shop; import static shop.QItem.item; import static shop.Other.cheap;
+        class Items { JPAQueryFactory query; void f() { query.selectFrom(item).where(cheap()).fetch(); } }";
+    let other = "package shop; class Other { static BooleanExpression cheap() { return QItem.item.price.lt(9); } }";
+    let files = [
+        ("Cheap.kt", kotlin),
+        ("Items.java", java),
+        ("Other.java", other),
+    ];
+    assert_eq!(statements(&files), ["ITEM where i1_0.price<?"]);
+}

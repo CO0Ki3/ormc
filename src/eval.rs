@@ -96,6 +96,11 @@ pub trait Library<'p>: Sized {
         right: &Val<'p, Self>,
     ) -> Option<Val<'p, Self>>;
 
+    /// A text that is put together from others, if the library cares for its pieces.
+    fn concat(_me: &Interpreter<'p, Self>, _parts: &[Val<'p, Self>]) -> Option<Val<'p, Self>> {
+        None
+    }
+
     /// `-x` and `!x`
     fn unary(
         me: &mut Interpreter<'p, Self>,
@@ -300,6 +305,7 @@ const TEXT: usize = 200;
 
 pub struct Interpreter<'p, L: Library<'p>> {
     pub library: L,
+    pub program: &'p Program,
     pub names: Names<'p>,
     pub lists: Vec<Vec<(Guard, Val<'p, L>)>>,
     pub sent: Vec<Sent>,
@@ -322,6 +328,7 @@ pub struct Interpreter<'p, L: Library<'p>> {
 pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Sent> {
     let mut interpreter = Interpreter {
         library,
+        program,
         names: Names::new(program),
         lists: vec![],
         sent: vec![],
@@ -1349,6 +1356,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 {
                     return value.clone();
                 }
+                if let Value::Part(_) = &object {
+                    // `root["name"]` in Kotlin.
+                    return L::call(self, object, "get", vec![(None, index)], expr.span);
+                }
                 symbol(format!("{}[{}]", self.text(&object), self.text(&index)))
             }
             ExprKind::Unary { op, value } => {
@@ -1413,10 +1424,15 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 Value::Function(Closure::Method(object, name.clone()))
             }
             ExprKind::Template(parts) => {
+                let parts: Vec<_> = parts.iter().map(|part| self.eval(part, scope)).collect();
+                let parts: Vec<_> = parts.into_iter().map(|part| self.settle(part)).collect();
+                if let Some(value) = L::concat(self, &parts) {
+                    return value;
+                }
                 let mut text = String::new();
                 let mut fixed = true;
                 for part in parts {
-                    match self.eval(part, scope) {
+                    match part {
                         Value::Literal(Literal::Text(t)) => text.push_str(&t),
                         value => {
                             fixed = false;
@@ -1549,6 +1565,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             (&left, &right, sign)
         {
             return Value::Literal(Literal::Text(format!("{a}{b}")));
+        }
+        if op == BinaryOp::Add
+            && let Some(value) = L::concat(self, &[left.clone(), right.clone()])
+        {
+            return value;
         }
         if let (BinaryOp::In | BinaryOp::NotIn, Value::List(id)) = (op, &right) {
             let items = self.lists[*id].clone();

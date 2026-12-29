@@ -252,6 +252,10 @@ impl<'p> Names<'p> {
         args: usize,
         extends: bool,
     ) -> Option<Callee<'p>> {
+        // Java has no functions outside of types, and reaches those of Kotlin by a class.
+        if file.path.ends_with(".java") {
+            return None;
+        }
         let alias = file
             .imports
             .iter()
@@ -267,6 +271,9 @@ impl<'p> Names<'p> {
     }
 
     pub fn top_field(&self, file: &File, name: &str) -> Option<(&'p Field, &'p File)> {
+        if file.path.ends_with(".java") {
+            return None;
+        }
         self.fields
             .get(name)?
             .iter()

@@ -104,6 +104,10 @@ fn entity_of<'p>(names: &Names<'p>, ty: Type<'p>, depth: usize) -> Option<(Strin
     None
 }
 
+pub fn repository_entity<'p>(names: &Names<'p>, ty: Type<'p>) -> Option<(String, &'p File)> {
+    entity_of(names, ty, 0)
+}
+
 struct Repository<'a, 'p> {
     names: &'a Names<'p>,
     model: &'a Rc<Model>,
@@ -241,7 +245,8 @@ impl Repository<'_, '_> {
                 }),
             });
         }
-        let read = match jpql::parse(&query, self.model, self.ty.file, span) {
+        let find = |name: &str| self.model.find_named(self.ty.file, name).cloned();
+        let read = match jpql::parse(&query, self.model, &find, span) {
             Ok(read) => read,
             Err(why) => return self.hole(why, span, sent),
         };
@@ -249,7 +254,7 @@ impl Repository<'_, '_> {
         let count = match text("countQuery") {
             Some(Some(count)) => {
                 let count = count.replace("#{#entityName}", &entity.name);
-                jpql::parse(&count, self.model, self.ty.file, span)
+                jpql::parse(&count, self.model, &find, span)
             }
             Some(None) => Err("a query text that is not constant".into()),
             None => Ok(self.count(&read, span)),
@@ -489,7 +494,7 @@ fn clause(kind: ClauseKind, span: Span) -> Clause {
 }
 
 /// Spring counts unless the page itself tells how many there are.
-fn needed() -> Guard {
+pub fn needed() -> Guard {
     let text = "the page does not tell the total";
     Guard::atom(text, Test::Holds(text.into()))
 }
@@ -510,13 +515,27 @@ fn is_special(param: &Param) -> bool {
         .is_some_and(|t| special.contains(&last(&t.name)))
 }
 
-struct Paging {
-    page: Option<String>,
+pub struct Paging {
+    pub page: Option<String>,
     sort: Option<String>,
     limit: Option<String>,
 }
 
 impl Paging {
+    /// Of an argument that is a `Sort`, or a `Pageable`.
+    pub fn named(text: String, is_sort: bool) -> Paging {
+        let (page, sort) = if is_sort {
+            (None, Some(text))
+        } else {
+            (Some(text), None)
+        };
+        Paging {
+            page,
+            sort,
+            limit: None,
+        }
+    }
+
     fn of(function: &Function) -> Paging {
         let named = |names: &[&str]| {
             let is = |p: &&Param| {
@@ -532,7 +551,7 @@ impl Paging {
         }
     }
 
-    fn add(&self, query: &mut Query, span: Span) {
+    pub fn add(&self, query: &mut Query, span: Span) {
         let mut kinds = vec![];
         if let Some(page) = &self.page {
             kinds.push(ClauseKind::Offset(Expr::Param(format!("{page}.offset"))));
@@ -558,10 +577,10 @@ impl Paging {
 }
 
 /// A query in the SQL of the database.
-struct Native {
-    sql: String,
-    hole: Option<String>,
-    span: Span,
+pub struct Native {
+    pub sql: String,
+    pub hole: Option<String>,
+    pub span: Span,
 }
 
 impl Statements for Native {

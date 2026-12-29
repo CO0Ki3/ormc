@@ -35,17 +35,17 @@ if (status != null) {
 return queryFactory.selectFrom(order).where(where).fetch();
 ```
 
-**Status:** early. It reads QueryDSL (JPA) and the repositories of Spring Data in
-Java and Kotlin and writes what Hibernate 6 sends to MySQL, or to PostgreSQL with `--database postgresql`. Go,
+**Status:** early. It reads QueryDSL (JPA), the repositories and specifications of
+Spring Data, and JPQL, SQL and criteria given to an entity manager in Java and Kotlin and writes what Hibernate 6 sends to MySQL, or to PostgreSQL with `--database postgresql`. Go,
 Python and JavaScript ORMs are meant to follow. There is no release yet: build it
 with `cargo build --release`.
 
 ## How far to trust it
 
-- [tests/hibernate](tests/hibernate) calls 324 queries with all combinations of
+- [tests/hibernate](tests/hibernate) calls 360 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
-- In 522 public repositories it finds about 25,000 queries and understands 87% of
+- In 522 public repositories it finds about 26,000 queries and understands 85% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.
 - Understood does not have to mean right. Of 120 such queries drawn at random and

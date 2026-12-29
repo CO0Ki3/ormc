@@ -3,7 +3,7 @@
 use crate::names::{Names, Type, rank};
 use crate::program::*;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Default)]
 pub struct Model {
@@ -146,6 +146,41 @@ pub enum PropertyKind {
     },
     Embedded(Vec<Property>),
     Hole(String),
+}
+
+/// `@NamedQuery` and `@NamedNativeQuery`, alone or in lists, with whether they are SQL.
+pub fn named_queries(program: &Program) -> HashMap<String, (String, bool)> {
+    let names = Names::new(program);
+    let mut out = HashMap::new();
+    for ty in &names.types {
+        let constant = |e: Option<&Arg>| names.constant(*ty, &e?.value);
+        let mut add = |name: &str, args: &[Arg]| {
+            let named = |n: &str| args.iter().find(|a| a.name.as_deref() == Some(n));
+            if let (Some(key), Some(text)) = (constant(named("name")), constant(named("query"))) {
+                out.insert(key, (text, short(name) == "NamedNativeQuery"));
+            }
+        };
+        for one in &ty.decl.annotations {
+            match short(&one.name) {
+                "NamedQuery" | "NamedNativeQuery" => add(&one.name, &one.args),
+                "NamedQueries" | "NamedNativeQueries" => {
+                    let items = one.args.iter().flat_map(|a| match &a.value.kind {
+                        ExprKind::Array(items) => items.iter().collect(),
+                        _ => vec![&a.value],
+                    });
+                    for item in items {
+                        match &item.kind {
+                            ExprKind::New { ty, args } => add(&ty.name, args),
+                            ExprKind::Call { name, args, .. } => add(name, args),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 /// Properties with `@MapsId`, and the part of the id they stand for.
@@ -358,6 +393,14 @@ impl Model {
         });
         let best = |p: &&Place| rank(file, &p.package, &p.path, name);
         Some(&places.max_by_key(best)?.key)
+    }
+
+    /// What every name in JPQL means in a file.
+    pub fn names_in(&self, file: &File) -> HashMap<String, String> {
+        let named = self.entities.values().map(|e| &e.name);
+        let names = self.index.places.keys().chain(named);
+        let found = names.filter_map(|n| Some((n.clone(), self.find_named(file, n)?.clone())));
+        found.collect()
     }
 
     pub fn new(program: &Program) -> Model {
