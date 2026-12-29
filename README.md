@@ -39,9 +39,10 @@ return queryFactory.selectFrom(order).where(where).fetch();
 Spring Data, and JPQL, SQL and criteria given to an entity manager in Java and Kotlin and writes what
 Hibernate 6 sends. In Python it reads SQLAlchemy and writes what version 2.0 sends:
 `select()`, `session.query()` and `Model.query` of Flask-SQLAlchemy, with models in any
-of the usual styles and SQLModel. All of it is for MySQL, or for PostgreSQL with
-`--database postgresql`. ORMs for Go and JavaScript are meant to follow. There is no
-release yet: build it with `cargo build --release`.
+of the usual styles and SQLModel. In Go it reads GORM and writes what version 1.31 sends.
+All of it is for MySQL, or for PostgreSQL with `--database postgresql`. ORMs for
+JavaScript are meant to follow. There is no release yet: build it with
+`cargo build --release`.
 
 ## How far to trust it
 
@@ -77,6 +78,20 @@ SQLAlchemy:
   sample had no `UPDATE`, no joins and no eager loading, and next to it an `UPDATE` was
   missing without a word. These are fixed, except for code that fails before it sends the
   statement, which ormc does not notice. Others will be there.
+
+GORM:
+
+- [tests/gorm](tests/gorm) calls 196 functions with all combinations of arguments on a
+  real GORM 1.31.2. For both databases ormc predicts the same statements for 195 of them.
+  The other one adds a condition for every element of a list, which it reports as not
+  understood.
+- In 248 public repositories it finds about 75,500 queries and understands 87% of them
+  in full, or 83% if every repository counts the same. The work was based on these
+  repositories, so expect less from others.
+- Of 20 understood queries drawn at random and compared with their source, 1 was wrong. It
+  showed a second statement that can never be sent. That is fixed.
+- A script with regular expressions found about 22,200 functions in these repositories that
+  send something. For 2% of them ormc reports nothing.
 
 Please open an issue for a statement that differs from what your application sends.
 
@@ -131,6 +146,18 @@ It does not report, and gives no hole for:
 
 It assumes that a new value differs from the old one, and that an object is not in the
 session yet when `get()` asks for it. If neither is so, SQLAlchemy sends less.
+
+For GORM it reads models with their tags and associations, chains that are built step by
+step or in scopes, preloads, joins, subqueries, transactions, associations that are
+saved with a row, soft delete and raw SQL. A `*gorm.DB` that is used twice keeps the
+conditions of the first query, like in GORM.
+
+It assumes that a `*gorm.DB` from outside of the code has no conditions, and that a limit
+from outside is not negative. It does not report, and gives no hole for:
+
+- what `AutoMigrate` and the `Migrator` send, and what plugins and callbacks do,
+- associations below the first level of a structure from outside that is saved,
+- queries of the code that `gorm.io/gen` makes, and those in tests.
 
 ## How it works
 

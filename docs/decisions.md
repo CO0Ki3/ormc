@@ -343,3 +343,46 @@ before. Ten of the changed statements, drawn at random, were compared with their
 ten were right, but two of them left out conditions: `continue` did not end the round of a
 loop whose values are known. That is fixed. The condition of a third one was too long to
 check by hand.
+
+## GORM
+
+GORM has no query language. A chain of calls changes a `*gorm.DB`, and the text comes
+out of what it holds in the end. So GORM is a `Library` of its own, and shares neither the
+query IR nor the tree of SQL with Hibernate.
+
+- **The IR is the list of calls.** Each has its condition and its line. The last pass
+  does with them what GORM does, function by function after its source, because the order
+  of the calls decides what the text looks like.
+- **A `*gorm.DB` is shared.** `query.Where(...)` changes `query` if it is already part of
+  a chain, and makes a new one if it is not. The IR keeps for every value whether it copies,
+  so a condition that leaks into the next query comes out like in GORM, and needs no
+  rule.
+- **Text stays text.** GORM looks into a condition for `AND`, `OR`, `?` and `@`, and for
+  nothing else, and so does ormc.
+- **An error is one question.** A function that calls five others can fail in five ways,
+  and its caller only asks whether it did. With all the ways most functions had too many
+  conditions.
+- **Go itself is apart.** `golang.rs` has values that start as zero, pointers,
+  errors, maps and `fmt.Sprintf`, and knows no ORM.
+
+What GORM does was asked from GORM and not remembered: `tests/gorm` records it on a
+connection that answers every query with one row or with none.
+
+The first 300 code search results for `"gorm.io/gorm"` in Go gave 249 repositories, and
+248 could be fetched. The first measurement understood 84% of the queries. Later
+it was 50,782 of 57,246 (89%), but the number hid something: it only counts queries that
+ormc reports. A script with regular expressions looked for functions that send
+something, and ormc reported nothing at all for 12% of them. Most of what was missing
+stood after a condition that ormc took for impossible, such as `ctx.Err() == nil`, a
+variable of a package that is set somewhere else, or `old, _ := find(name)`, or in a
+function that is given to another one. Now it has a query for 98% of these functions. It finds 75,548 queries and understands
+65,532 of them (87%), or 83% if every repository counts the same. The most common reasons left are
+functions with too many conditions, which are in few and large repositories, text that
+is only known when the code runs, and types and tables that depend on the caller.
+
+As with Hibernate, these are the repositories that the work was based on.
+
+At the end 20 understood queries were drawn from repositories without an earlier check,
+at most one from each and half of them with conditions, and compared with their source
+by the same model that wrote the code. 19 were right. The other one showed a statement for a key that is never
+there, since the query before it had found nothing. The number is from before the fix.
