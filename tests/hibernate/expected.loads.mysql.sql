@@ -383,10 +383,30 @@ select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from pu
 select r1_0.id,r1_0.name from region r1_0 where r1_0.id=?
 -- PurchaseRepository.existsByIdLessThanEqual
 select p1_0.id from purchase p1_0 where p1_0.id<=? limit ?
+-- PurchaseRepository.findByBuyerCityNameIsNullAndIdLessThanEqual
+select p1_0.id,b2_0.id,b2_0.city_id,b2_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join city c1_0 on c1_0.id=b1_0.city_id left join buyer b2_0 on b2_0.id=p1_0.buyer_id where c1_0.name is null and p1_0.id<=?
+-- PurchaseRepository.findByBuyerIdLessThanEqual
+select p1_0.id,b2_0.id,b2_0.city_id,b2_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join buyer b2_0 on b2_0.id=p1_0.buyer_id where b1_0.id<=?
+-- PurchaseRepository.findByBuyerIsNotNullAndIdLessThanEqual
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.buyer_id is not null and p1_0.id<=?
+-- PurchaseRepository.findByBuyerIsNotNullAndIdLessThanEqualOrderByBuyerNameAsc
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where b1_0.id is not null and p1_0.id<=? order by b1_0.name
+-- PurchaseRepository.findByBuyerNameIsNullAndIdLessThanEqual
+select p1_0.id,b2_0.id,b2_0.city_id,b2_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join buyer b2_0 on b2_0.id=p1_0.buyer_id where b1_0.name is null and p1_0.id<=?
+-- PurchaseRepository.findByBuyerNameIsNullAndIdLessThanEqualOrderByBuyerNameAsc
+select p1_0.id,b2_0.id,b2_0.city_id,b2_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join buyer b2_0 on b2_0.id=p1_0.buyer_id where b1_0.name is null and p1_0.id<=? order by b1_0.name
 -- PurchaseRepository.findByIdLessThanEqual
 select b1_0.id,c1_0.id,c2_0.id,c2_0.name,c2_0.region_id,c1_0.name,b1_0.name from buyer b1_0 left join city c1_0 on c1_0.id=b1_0.city_id left join country c2_0 on c2_0.id=c1_0.country_id where b1_0.id=?
 select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 where p1_0.id<=?
 select r1_0.id,r1_0.name from region r1_0 where r1_0.id=?
+-- PurchaseRepository.findByIdLessThanEqualOrderByBuyerCityNameAsc
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join city c1_0 on c1_0.id=b1_0.city_id where p1_0.id<=? order by c1_0.name
+-- PurchaseRepository.findByIdLessThanEqualOrderByBuyerIdAsc
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=? order by b1_0.id
+-- PurchaseRepository.findByIdLessThanEqualOrderByBuyerNameAsc
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=? order by b1_0.name
+-- PurchaseRepository.findByIdLessThanEqualOrderByGiftForNameAsc
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=? order by gf1_0.name
 -- PurchaseRepository.findDeepGraphByIdLessThanEqual
 select c1_0.id,c1_0.name,r1_0.id,r1_0.name from country c1_0 left join region r1_0 on r1_0.id=c1_0.region_id where c1_0.id=?
 select p1_0.id,b1_0.id,c1_0.id,c1_0.country_id,c1_0.name,b1_0.name,gf1_0.id,c3_0.id,c3_0.country_id,c3_0.name,gf1_0.name,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id left join city c1_0 on c1_0.id=b1_0.city_id left join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id left join city c3_0 on c3_0.id=gf1_0.city_id where p1_0.id<=?
@@ -408,10 +428,26 @@ select p1_0.id,p1_0.buyer_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from pu
 select r1_0.id,r1_0.name from region r1_0 where r1_0.id=?
 -- PurchaseRepository.graphAndFetch
 select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,gf1_0.id,gf1_0.city_id,gf1_0.name,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer b1_0 on b1_0.id=p1_0.buyer_id left join buyer gf1_0 on gf1_0.id=p1_0.gift_for_id where b1_0.name is null and p1_0.id<=?
+-- PurchaseRepository.graphAndInnerJoinForOrder
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=? order by b1_0.name
 -- PurchaseRepository.graphAndJoin
 select p1_0.id,b2_0.id,b2_0.city_id,b2_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer b1_0 on b1_0.id=p1_0.buyer_id left join buyer b2_0 on b2_0.id=p1_0.buyer_id where b1_0.name is null and p1_0.id<=? order by b1_0.id
+-- PurchaseRepository.graphAndJoinForOrder
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=? order by b1_0.name
+-- PurchaseRepository.graphAndJoinSelectedFirst
+select b1_0.name,p1_0.id,b1_0.id,b1_0.city_id,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=?
+-- PurchaseRepository.graphAndJoinWithCondition
+select p1_0.id,b2_0.id,b2_0.city_id,b2_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id and b1_0.name is null left join buyer b2_0 on b2_0.id=p1_0.buyer_id where p1_0.id<=? order by b1_0.name
+-- PurchaseRepository.graphAndKey
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.buyer_id<=? and p1_0.buyer_id is not null
 -- PurchaseRepository.graphAndPath
 select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer b1_0 on b1_0.id=p1_0.buyer_id where b1_0.name is null and p1_0.id<=?
+-- PurchaseRepository.graphAndSelectedJoin
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=?
+-- PurchaseRepository.graphAndUnusedJoin
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=?
+-- PurchaseRepository.graphAndUnusedLeftJoin
+select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 left join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=?
 -- PurchaseRepository.graphBeyondFetch
 select p1_0.id,b1_0.id,b1_0.city_id,b1_0.name,p1_0.gift_for_id,p1_0.sent_to_id,p1_0.total from purchase p1_0 join buyer b1_0 on b1_0.id=p1_0.buyer_id where p1_0.id<=?
 -- PurchaseRepository.graphOfEntityAndValue

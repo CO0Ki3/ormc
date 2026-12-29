@@ -24,6 +24,44 @@ public interface PurchaseRepository extends JpaRepository<Purchase, Long> {
     @EntityGraph(attributePaths = {"total", "giftFor.city.country", "buyer.city"})
     List<Purchase> findDeepGraphByIdLessThanEqual(long most);
 
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByBuyerIdLessThanEqual(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByBuyerIsNotNullAndIdLessThanEqualOrderByBuyerNameAsc(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByIdLessThanEqualOrderByBuyerNameAsc(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByBuyerIsNotNullAndIdLessThanEqual(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByBuyerNameIsNullAndIdLessThanEqual(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByBuyerNameIsNullAndIdLessThanEqualOrderByBuyerNameAsc(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByIdLessThanEqualOrderByBuyerCityNameAsc(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByIdLessThanEqualOrderByBuyerIdAsc(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByIdLessThanEqualOrderByGiftForNameAsc(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    List<Purchase> findByBuyerCityNameIsNullAndIdLessThanEqual(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select p from Purchase p left join p.buyer b where p.id <= ?1 order by b.name")
+    List<Purchase> graphAndJoinForOrder(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select p from Purchase p where p.buyer.id <= ?1 and p.buyer is not null")
+    List<Purchase> graphAndKey(long most);
+
     @EntityGraph(attributePaths = "buyer.city")
     @Query("select p from Purchase p join fetch p.buyer where p.id <= ?1")
     List<Purchase> graphBeyondFetch(long most);
@@ -46,6 +84,30 @@ public interface PurchaseRepository extends JpaRepository<Purchase, Long> {
     @EntityGraph(attributePaths = "buyer")
     @Query("select p from Purchase p join p.buyer b where b.name is null and p.id <= ?1 order by b.id")
     List<Purchase> graphAndJoin(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select p from Purchase p join p.buyer b where p.id <= ?1 order by b.name")
+    List<Purchase> graphAndInnerJoinForOrder(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select p from Purchase p join p.buyer b where p.id <= ?1")
+    List<Purchase> graphAndUnusedJoin(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select p from Purchase p left join p.buyer b where p.id <= ?1")
+    List<Purchase> graphAndUnusedLeftJoin(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select p from Purchase p left join p.buyer b on b.name is null where p.id <= ?1 order by b.name")
+    List<Purchase> graphAndJoinWithCondition(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select p, b.name from Purchase p left join p.buyer b where p.id <= ?1")
+    List<Object[]> graphAndSelectedJoin(long most);
+
+    @EntityGraph(attributePaths = "buyer")
+    @Query("select b.name, p from Purchase p left join p.buyer b where p.id <= ?1")
+    List<Object[]> graphAndJoinSelectedFirst(long most);
 
     @EntityGraph(attributePaths = {"buyer", "giftFor"})
     @Query("select p from Purchase p join fetch p.buyer b where b.name is null and p.id <= ?1")

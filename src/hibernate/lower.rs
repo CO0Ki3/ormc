@@ -41,7 +41,13 @@ impl Source {
     /// Hibernate leaves it out.
     fn is_idle(&self) -> bool {
         let left = self.join == Some(JoinKind::Left) && self.on.len() == 1;
-        left && self.single && !self.used && !self.fetched
+        left && self.single && !self.used && !self.has_key && !self.fetched
+    }
+
+    /// A plain join that no condition is about, so that an entity graph can use it as well.
+    fn is_free(&self) -> bool {
+        let conditions = 1 + self.restriction.is_some() as usize;
+        !self.tested && self.on.len() == conditions
     }
 }
 
@@ -76,6 +82,10 @@ struct Source {
     single: bool,
     /// What `@OrderBy` asks for, if this is a collection.
     order: Option<String>,
+    /// Only its id is asked for, which is the key that leads here as well.
+    has_key: bool,
+    /// A condition of the query is about it, or about something that it leads to.
+    tested: bool,
     /// An entity graph asked for it, and not the query itself.
     by_graph: bool,
     /// Associations that an entity graph names, too far away for a join.
@@ -179,6 +189,11 @@ impl<'m> Lowering<'m> {
             .iter()
             .any(|c| matches!(c.kind, ClauseKind::Distinct));
         select.columns = self.selected(query);
+        let used: Vec<bool> = self
+            .sources()
+            .iter_mut()
+            .map(|s| std::mem::take(&mut s.used))
+            .collect();
         let filter = self.filters(query, |kind| match kind {
             ClauseKind::Where(e) => Some(e),
             _ => None,
@@ -193,6 +208,20 @@ impl<'m> Lowering<'m> {
             ClauseKind::Having(e) => Some(e),
             _ => None,
         });
+        for (index, source) in self.sources().iter_mut().enumerate() {
+            source.tested = source.used;
+            source.used |= used.get(index).is_some_and(|used| *used);
+        }
+        // What is on the way to it comes before it.
+        for index in (0..self.sources().len()).rev() {
+            let source = &self.sources()[index];
+            if let (true, Some((alias, _))) = (source.tested, source.from.clone()) {
+                let mut before = self.sources().iter_mut();
+                if let Some(before) = before.find(|s| s.alias == alias) {
+                    before.tested = true;
+                }
+            }
+        }
         self.optional = !query.jpql;
         for clause in &query.clauses {
             self.span = clause.span;
@@ -295,7 +324,7 @@ impl<'m> Lowering<'m> {
             let there = self.levels[0].iter();
             let there = there
                 .enumerate()
-                .find(|(_, s)| s.from == from && (s.fetched || s.implicit));
+                .find(|(_, s)| s.from == from && (s.fetched || s.implicit || s.is_free()));
             let found = match there {
                 // The query says all about what it fetches itself.
                 Some((_, source)) if source.fetched => continue,
@@ -1941,8 +1970,11 @@ impl<'m> Lowering<'m> {
             && !self.levels[level][joined].implicit
             && let Some(id) = self.entity(entity).and_then(Entity::id)
         {
+            let used = self.levels[level][joined].used;
             let alias = self.levels[level][joined].alias.clone();
             let alias = self.reach(&alias, 0);
+            self.levels[level][joined].used = used;
+            self.levels[level][joined].has_key = true;
             return self.column(&alias, id);
         }
         let mut owner = object;

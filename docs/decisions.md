@@ -217,7 +217,7 @@ orders open again.
 About one in five to-one associations of the 522 repositories is `EAGER`, mostly because
 that is the default. A query does not join it, so Hibernate loads it right after the query.
 What that looks like was not taken from a manual, but asked: `tests/hibernate/loads` has
-rows for 125 queries, and a recording of its own.
+rows for 143 queries, and a recording of its own.
 
 - **A load is no query.** It joins what the loaded entity wants at once, and what that
   wants, until an association comes again or, for MySQL, until two in a row. One list is
