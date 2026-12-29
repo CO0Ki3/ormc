@@ -343,12 +343,20 @@ pub fn transactional(names: &Names) -> HashMap<*const Function, bool> {
     };
     let mut out = HashMap::new();
     for ty in &names.types {
-        let mut lineage = names.lineage(*ty).into_iter();
-        let all = lineage.find_map(|t| of(&t.decl.annotations));
+        let lineage = names.lineage(*ty);
         for function in &ty.decl.functions {
-            // What a function says itself counts first.
-            let all = all.filter(|_| !function.is_private);
-            if let Some(only_reads) = of(&function.annotations).or(all) {
+            // The function counts first, then its type, and then the same of an interface.
+            let is_same =
+                |f: &&Function| f.name == function.name && f.params.len() == function.params.len();
+            let above = lineage.iter().filter(|_| !function.is_private);
+            let mut above = above.map(|t| {
+                let same = t.decl.functions.iter().find(is_same);
+                let same = same.filter(|_| t.id != ty.id);
+                same.and_then(|f| of(&f.annotations))
+                    .or_else(|| of(&t.decl.annotations))
+            });
+            let own = of(&function.annotations);
+            if let Some(only_reads) = own.or_else(|| above.find_map(|one| one)) {
                 out.insert(function as *const Function, only_reads);
             }
         }

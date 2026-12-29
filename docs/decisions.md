@@ -338,7 +338,7 @@ they send. It follows from the mapping and from the object.
   in all of them if there is no condition. 885 of 1,120 calls were right at once. Most of the
   others had a few common reasons that no single example had shown.
 
-In the 522 repositories it takes 15% more time than without the calls. No place in main code has
+In the 522 repositories it takes 12% more time than without the calls. No place in main code has
 lost its query. An independent reader compared 30 random calls and found 24 right. The six others
 were an id of two columns, a missing insert, a subclass, an alias, a condition in a helper and a
 primitive id. The reader also wrote a service with 44 functions, and it is in the recording now.
@@ -356,6 +356,12 @@ not have shown most of the mistakes, since its code was too plain. What they tau
 - **An id that cannot be null is new at 0.** In Kotlin and with `long` in Java, `== null` is a
   condition that never holds.
 - **Two columns are one id.** Items that leave a list are found by both of them.
+
+One more gap came to light when ormc stopped searching in printed code. A change that nobody
+saves only had a note if the function also had a call such as `findById`. After
+`findByEmail(email)`, or a function of another service, there was nothing. About 670 more
+functions have that note now. Those in a transaction that only reads have none, since
+Hibernate writes nothing there.
 
 ## SQLAlchemy
 

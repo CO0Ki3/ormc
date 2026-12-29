@@ -1078,3 +1078,23 @@ fn a_change_has_a_note_however_the_object_was_found() {
         assert_eq!(text.contains(note), is_there, "{annotation} {code} {text}");
     }
 }
+
+#[test]
+fn an_interface_can_say_which_methods_only_read() {
+    let model = "package shop;
+        @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; String name;
+            void setName(String name) { this.name = name; } }
+        interface Carts extends JpaRepository<Cart, Long> {}
+        @Transactional(readOnly = true) interface Shop { @Transactional void write(Long id); void read(Long id); }";
+    let change = "{ carts.findById(id).orElseThrow().setName(\"b\"); }";
+    let shop = format!(
+        "package shop; class ShopImpl implements Shop {{ Carts carts;
+             public void write(Long id) {change} public void read(Long id) {change} }}"
+    );
+    let text = report(&[("Cart.java", model), ("ShopImpl.java", &shop)]);
+    assert!(
+        text.contains("ShopImpl.write\n  note: it changes name"),
+        "{text}"
+    );
+    assert!(!text.contains("ShopImpl.read\n  note:"), "{text}");
+}
