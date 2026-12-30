@@ -122,8 +122,15 @@ impl Reader<'_> {
                         .into_iter()
                         .flat_map(|n| names(s, n))
                         .map(|name| {
-                            let (ty, init) = (None, None);
-                            s.stmt(handler, StmtKind::Let { name, ty, init })
+                            let init = Some(s.expr(handler, word("catch", vec![])));
+                            s.stmt(
+                                handler,
+                                StmtKind::Let {
+                                    name,
+                                    ty: None,
+                                    init,
+                                },
+                            )
                         })
                         .collect();
                     body.extend(self.field_block(handler, "body"));

@@ -1,7 +1,7 @@
 //! The text of a file, before and after the grammar has read it.
 
 use super::*;
-use tree_sitter::Tree;
+use tree_sitter::{InputEdit, Point, Tree};
 
 /// The text with what the grammar cannot read taken out, and its tree. All the rest of
 /// the text stays in its place.
@@ -15,20 +15,34 @@ pub fn readable(text: &str, parser: &mut Parser) -> (String, Tree) {
     // One that was read wrongly can hide another one.
     for _ in 0..4 {
         let root = tree.root_node();
+        // Most files have none of it, and looking at every node takes long.
+        if !root.has_error() && !has_type_args(text.as_bytes()) {
+            break;
+        }
         let mut bytes = text.into_bytes();
-        let mut found = false;
+        let mut changed = vec![];
         if root.has_error() {
             for at in starts_with_in(&bytes) {
                 if !is_text(root, at) {
                     bytes[at - 1] = b';';
-                    found = true;
+                    changed.push(at - 1..at);
                 }
             }
         }
-        let mut nodes = vec![root];
-        while let Some(node) = nodes.pop() {
+        let (is_whole, language) = (!root.has_error(), root.language());
+        let id = |kind, is_named| language.id_for_node_kind(kind, is_named);
+        let worth = [
+            id("template_string", true),
+            id("call_expression", true),
+            id("&", false),
+        ];
+        each_node(root, &mut |node| {
+            if !worth.contains(&node.kind_id()) {
+                return;
+            }
             let start = node.start_byte();
             let useless = match node.kind() {
+                "&" if is_whole => None,
                 "template_string" => type_args_before(&bytes, start).map(|from| from..start),
                 "&" if node.parent().is_some_and(|n| n.is_error())
                     && bytes.get(start + 1) == Some(&b' ')
@@ -50,20 +64,53 @@ pub fn readable(text: &str, parser: &mut Parser) -> (String, Tree) {
                 _ => None,
             };
             if let Some(range) = useless {
-                for b in bytes[range].iter_mut().filter(|b| **b != b'\n') {
+                for b in bytes[range.clone()].iter_mut().filter(|b| **b != b'\n') {
                     *b = b' ';
                 }
-                found = true;
+                changed.push(range);
             }
-            nodes.extend(all_children(node));
-        }
+        });
         text = String::from_utf8(bytes).expect("whole characters were replaced");
-        if !found {
+        if changed.is_empty() {
             break;
         }
-        tree = parser.parse(&text, None).expect("no limit was set");
+        // Only what is around the changes is read again.
+        for range in changed {
+            let place = |at: usize| {
+                let before = &text.as_bytes()[..at];
+                let line = before
+                    .iter()
+                    .rposition(|b| *b == b'\n')
+                    .map_or(0, |i| i + 1);
+                let row = before.iter().filter(|b| **b == b'\n').count();
+                Point::new(row, at - line)
+            };
+            tree.edit(&InputEdit {
+                start_byte: range.start,
+                old_end_byte: range.end,
+                new_end_byte: range.end,
+                start_position: place(range.start),
+                old_end_position: place(range.end),
+                new_end_position: place(range.end),
+            });
+        }
+        let new = parser.parse(&text, Some(&tree));
+        tree = new.expect("no limit was set");
     }
     (text, tree)
+}
+
+/// Whether type arguments may stand in front of a text or of the arguments of a call.
+fn has_type_args(text: &[u8]) -> bool {
+    let mut last = b' ';
+    let mut before = b' ';
+    text.iter().any(|b| {
+        let found = last == b'>' && before != b'=' && matches!(b, b'`' | b'(');
+        if !b.is_ascii_whitespace() {
+            (before, last) = (last, *b);
+        }
+        found
+    })
 }
 
 /// Where a line starts with a name such as `in_year`, which the grammar takes for the

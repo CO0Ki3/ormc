@@ -19,6 +19,8 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
         (tree_sitter_go::LANGUAGE.into(), go::file)
     } else if path.ends_with(".py") {
         (tree_sitter_python::LANGUAGE.into(), python::file)
+    } else if typescript::is_packed(text) {
+        return None;
     } else {
         (typescript::language(path)?, typescript::file)
     };
@@ -145,6 +147,22 @@ impl<'a> Source<'a> {
 
 fn all_children(node: Node) -> Vec<Node> {
     node.children(&mut node.walk()).collect()
+}
+
+/// A node and all below it. One cursor for all is much faster than one for each node.
+fn each_node<'t>(root: Node<'t>, visit: &mut dyn FnMut(Node<'t>)) {
+    let mut cursor = root.walk();
+    loop {
+        visit(cursor.node());
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return;
+            }
+        }
+    }
 }
 
 /// Named children without comments.

@@ -261,7 +261,8 @@ impl Reader<'_> {
     }
 
     pub(super) fn is_private(&self, node: Node) -> bool {
-        child(node, "accessibility_modifier").is_some_and(|n| self.s.text(n) == "private")
+        child(node, "accessibility_modifier")
+            .is_some_and(|n| matches!(self.s.text(n), "private" | "protected"))
             || node
                 .child_by_field_name("name")
                 .is_some_and(|n| n.kind() == "private_property_identifier")

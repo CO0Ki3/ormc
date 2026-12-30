@@ -148,7 +148,7 @@ fn objects_and_arrays() {
         ),
         (
             "x = { f() { return this.a }, get b() { return 1 } }",
-            r#"set x = new Object(f = fn() { return hole("this of a function").a }, b = hole("accessor of an object"))"#,
+            r#"set x = new Object(f = fn() { return hole("this of a function").a }, b = fn() { return 1 }.invoke())"#,
         ),
         ("x = [a, , b]", "set x = [a, undefined, b]"),
         ("x = [...a, b]", "set x = Array.of(...a, b)"),
@@ -222,10 +222,7 @@ fn closures() {
             "x = (a = 1) => a",
             "set x = fn(a) { if a == undefined { set a = 1 }; return a }",
         ),
-        (
-            "x = (...a) => a",
-            r#"set x = fn(a) { let a = hole("rest parameter of a closure"); return a }"#,
-        ),
+        ("x = (...a) => a", r#"set x = fn(`...a`) { return a }"#),
         // It is there before its line.
         ("g(); function g() {}", "let g = fn() {}; do g()"),
     ]);
@@ -362,7 +359,7 @@ fn other_statements() {
         ),
         (
             "try { f() } catch ({ a }) { g() } finally { h() }",
-            "try { do f() } catch { let a; do g() } finally { do h() }",
+            "try { do f() } catch { let a = catch(); do g() } finally { do h() }",
         ),
         (
             "a: for (const b of c) { break a }",
@@ -451,7 +448,7 @@ fn what_a_module_has() {
 @7 field d: string {
   static
 }
-@2 fn find(id: number?, `(1)`: `(type 2:60)` = new Object()) {
+@2 fn find(id: number? = undefined, `(1)`: `(type 2:60)` = new Object()) {
   let a = `(1)`.a
   return await(db.query(id))
 }
@@ -480,6 +477,28 @@ fn `(module)`() {
 }
 "
     );
+}
+
+#[test]
+fn what_changes_has_no_fixed_value() {
+    let code = "let a: A | null = null; let b = 1; export const f = () => (a ??= g());";
+    let want = "field a: A? {
+  static
+}
+field b = 1 {
+  static
+}
+fn f() {
+  return ({
+    set a = a ?? g()
+    do a
+  })
+}
+fn `(module)`() {
+  set a = null
+}
+";
+    assert_eq!(prog::listing(&whole("a.ts", code)), want);
 }
 
 #[test]

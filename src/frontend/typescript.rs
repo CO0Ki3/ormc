@@ -16,6 +16,9 @@
 //! | `/a/g` | `new RegExp("a", "g")` |
 //! | `<A b={c}>d</A>` | `React.createElement(A, new Object(b: c), "d")` |
 //! | `f?.(a)`, `a?.[b]` | a conditional expression |
+//! | `(...a) => b` | a parameter with the name `...a` |
+//! | `{ get a() { return b } }` | `new Object(a: (() => b)())` |
+//! | `catch (e)` | `let e = catch()` |
 //! | `delete a.b` | `a.b = undefined` |
 //! | `const { a, ...b } = c` | `b` is `new Object(...c, a: undefined)` |
 //!
@@ -62,16 +65,27 @@ pub fn language(path: &str) -> Option<tree_sitter::Language> {
     }
 }
 
+/// Whether a tool has packed the text of many files into few lines. That is no source, and
+/// takes long to read.
+pub fn is_packed(text: &str) -> bool {
+    text.len() > 100_000 && text.len() / text.lines().count().max(1) > 1000
+}
+
 /// What the parts of a file add to it.
 #[derive(Default)]
 struct Found {
     imports: RefCell<Vec<Import>>,
     /// Those that have no name of their own, or are declared inside of a function.
     types: RefCell<Vec<TypeDecl>>,
+    /// Names that get another value somewhere in the file.
+    changed: HashSet<String>,
 }
 
 pub fn file(s: &Source, root: Node) -> File {
-    let found = Found::default();
+    let found = Found {
+        changed: changed(s, root),
+        ..Found::default()
+    };
     let reader = Reader {
         s,
         found: &found,
@@ -118,6 +132,25 @@ pub fn file(s: &Source, root: Node) -> File {
         fields: module.fields,
         errors: vec![],
     }
+}
+
+fn changed(s: &Source, root: Node) -> HashSet<String> {
+    let language = root.language();
+    let id = |kind| language.id_for_node_kind(kind, true);
+    let assigned = ["assignment_expression", "augmented_assignment_expression"].map(id);
+    let updated = id("update_expression");
+    let mut out = HashSet::new();
+    each_node(root, &mut |node| {
+        let target = match node.kind_id() {
+            kind if assigned.contains(&kind) => "left",
+            kind if kind == updated => "argument",
+            _ => return,
+        };
+        if let Some(target) = node.child_by_field_name(target) {
+            out.extend(names(s, target));
+        }
+    });
+    out
 }
 
 /// A function without a place to put it yet.
@@ -369,7 +402,16 @@ impl Reader<'_> {
             }
             return;
         }
-        let mut field = self.field(name, text.into(), value.map(|n| self.expr(n)));
+        let mut init = value.map(|n| self.expr(n));
+        // Which value it has depends on what ran before.
+        if self.found.changed.contains(text)
+            && let Some(value) = init.take()
+        {
+            let target = self.named(name, text);
+            let assign = StmtKind::Assign { target, value };
+            out.init.push(self.s.stmt(node, assign));
+        }
+        let mut field = self.field(name, text.into(), init);
         field.ty = self.type_of(node);
         field.is_static = true;
         out.fields.push(field);
@@ -480,7 +522,7 @@ impl Reader<'_> {
             | ExprKind::Lambda(_)
             | ExprKind::Unary { .. }
             | ExprKind::Binary { .. } => true,
-            ExprKind::Name(name) => name == "undefined",
+            ExprKind::Name(_) => is_undefined(e),
             ExprKind::Call { object, name, .. } => object.is_none() && name == "await",
             _ => false,
         };
@@ -532,7 +574,12 @@ impl Reader<'_> {
             params.push(Param {
                 name,
                 ty,
-                default: n.child_by_field_name("value").map(|v| self.expr(v)),
+                // The default of `name?` is what it is without a value.
+                default: match n.child_by_field_name("value") {
+                    Some(value) => Some(self.expr(value)),
+                    None if n.kind() == "optional_parameter" => Some(self.undefined(n)),
+                    None => None,
+                },
                 vararg,
                 annotations: vec![],
             });
@@ -552,14 +599,10 @@ impl Reader<'_> {
         for param in parts.params {
             let span = self.s.span(node);
             if param.vararg {
-                let init = ExprKind::Unknown("rest parameter of a closure".into());
-                let kind = StmtKind::Let {
-                    name: param.name.clone(),
-                    ty: param.ty,
-                    init: Some(Expr { kind: init, span }),
-                };
-                body.push(Stmt { kind, span });
-            } else if let Some(value) = param.default {
+                names.push(format!("...{}", param.name));
+                continue;
+            }
+            if let Some(value) = param.default.filter(|v| !is_undefined(v)) {
                 let name = Expr {
                     kind: ExprKind::Name(param.name.clone()),
                     span,
@@ -718,6 +761,10 @@ fn plain(value: Expr) -> Arg {
         value,
         spread: false,
     }
+}
+
+fn is_undefined(value: &Expr) -> bool {
+    matches!(&value.kind, ExprKind::Name(name) if name == "undefined")
 }
 
 fn not(value: Expr) -> ExprKind {

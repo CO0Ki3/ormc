@@ -229,7 +229,19 @@ impl Reader<'_> {
                 let (value, args) = (self.expr(callee), &args);
                 return self.optional(node, value, &|f| called(f, args.clone()));
             }
-            "identifier" | "super" | "import" => word(&name(callee), args),
+            "identifier" | "super" | "import" => {
+                // `await import("./db")`
+                if let ("import" | "require", [Arg { value, .. }]) = (&*name(callee), &args[..])
+                    && let ExprKind::Literal(Literal::Text(path)) = &value.kind
+                {
+                    self.found.imports.borrow_mut().push(Import {
+                        path: path.clone(),
+                        alias: None,
+                        wildcard: false,
+                    });
+                }
+                word(&name(callee), args)
+            }
             _ => {
                 let f = self.expr(callee);
                 let span = f.span;
@@ -302,14 +314,16 @@ impl Reader<'_> {
                 }
                 "pair" => (self.key(part, "key"), self.field_expr(part, "value")),
                 "method_definition" => {
-                    let value = if has_token(part, "get") || has_token(part, "set") {
-                        s.expr(part, ExprKind::Unknown("accessor of an object".into()))
+                    // `this` is the object here.
+                    let inner = Reader {
+                        this: false,
+                        ..*self
+                    };
+                    let value = if has_token(part, "set") {
+                        s.expr(part, ExprKind::Unknown("setter of an object".into()))
+                    } else if has_token(part, "get") {
+                        s.expr(part, called(inner.lambda(part), vec![]))
                     } else {
-                        // `this` is the object here.
-                        let inner = Reader {
-                            this: false,
-                            ..*self
-                        };
                         inner.lambda(part)
                     };
                     (self.key(part, "name"), value)
