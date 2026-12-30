@@ -309,6 +309,15 @@ fn instance_fields(s: &Source, block: Node, members: &mut Members) {
     members.fields.extend(found);
 }
 
+/// The class of `Orders(session)`. By custom only names of classes start with a capital.
+fn made_class(s: &Source, value: Node) -> Option<TypeRef> {
+    let function = value.child_by_field_name("function")?;
+    let is_name = matches!(function.kind(), "identifier" | "attribute");
+    let name = s.text(function);
+    let is_class = short(name).starts_with(|c: char| c.is_ascii_uppercase());
+    (value.kind() == "call" && is_name && is_class).then(|| python_type(name))
+}
+
 fn own_fields(s: &Source, node: Node, this: &str, params: &[Param], out: &mut Vec<Field>) {
     if matches!(node.kind(), "assignment" | "augmented_assignment") {
         let target = node.child_by_field_name("left");
@@ -329,7 +338,10 @@ fn own_fields(s: &Source, node: Node, this: &str, params: &[Param], out: &mut Ve
                 .find(|p| value.is_some_and(|n| s.text(n) == p.name) && !p.vararg);
             let ty = match written {
                 Some(ty) => Some(python_type(s.text(ty))),
-                None => param.and_then(|p| p.ty.clone()),
+                None => match param {
+                    Some(param) => param.ty.clone(),
+                    None => value.and_then(|n| made_class(s, n)),
+                },
             };
             let name = field_text(s, target, "attribute");
             match out.iter_mut().find(|f| f.name == name) {

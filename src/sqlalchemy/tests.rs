@@ -486,3 +486,50 @@ def f():
         "{ours:?}"
     );
 }
+
+/// A service and its repository, which have the same session in a field.
+#[test]
+fn a_repository_writes_what_its_service_makes() {
+    let code = "from sqlalchemy import select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+class Base(DeclarativeBase): pass
+class Item(Base):
+    __tablename__ = 'items'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+class Items:
+    def __init__(self, session: Session):
+        self.session = session
+    def first(self):
+        return self.session.scalars(select(Item)).first()
+    def add(self, item: Item):
+        self.session.add(item)
+        self.session.flush()
+class Service:
+    def __init__(self, session: Session):
+        self.session = session
+        self.items = Items(session)
+    def create(self, name: str):
+        self.items.add(Item(name=name))
+    def rename(self, name: str):
+        item = self.items.first()
+        item.name = name
+        self.session.flush()
+def create(session: Session, name: str):
+    Items(session).add(Item(name=name))
+";
+    let program = program(&[("shop/items.py".into(), code.into())]);
+    let all = ours(&program, Dialect::MySql);
+    let of = |name: &str| all.get(name).cloned().unwrap_or_default();
+    let insert = Vec::from_iter(["INSERT INTO items (name) VALUES (?)".to_string()]);
+    assert_eq!(Vec::from_iter(of("Service.create")), insert);
+    assert_eq!(Vec::from_iter(of("items.create")), insert);
+    let update = "UPDATE items SET name=? WHERE items.id = ?";
+    assert!(of("Service.rename").contains(update), "{all:?}");
+    // Alone it does not know what it gets.
+    assert!(
+        of("Items.add")
+            .iter()
+            .all(|sql| sql.contains("/* unknown: "))
+    );
+}

@@ -221,8 +221,6 @@ session yet when `get()` asks for it. If neither is so, SQLAlchemy sends less.
 It does not report, and gives no hole for:
 
 - what a context manager writes at its end if its source is not among the files,
-- a change of an object that another part of the code has loaded with the same session, as when
-  a service changes what its repository gives it, and both keep the session in a field,
 - what a template or a serializer loads when it reads an object,
 - what event listeners and triggers do, and the statements of a transaction.
 

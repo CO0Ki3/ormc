@@ -366,11 +366,14 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         // Anything else is no column, and stays in memory.
     }
 
-    /// Whoever changes it first says where the change is reported.
+    /// Whoever changes it first says where the change is reported. For a new object that is
+    /// who has made it: `repo.add(item)` alone does not know what it gets.
     fn touch(&mut self, at: usize) {
         let muted = self.muted;
         let change = &mut self.library.work.changes[at];
-        change.level = match change.added.possible() || change.dirty.any().possible() {
+        let is_made = change.is_new && !change.stored.possible();
+        let waits = change.added.possible() || change.dirty.any().possible();
+        change.level = match is_made || waits {
             true => change.level.min(muted),
             false => muted,
         };
