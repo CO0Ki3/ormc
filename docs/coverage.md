@@ -6,6 +6,7 @@ The [README](../README.md#how-far-to-trust-it) has the short version.
 - [Hibernate and Spring Data](#hibernate-and-spring-data)
 - [SQLAlchemy](#sqlalchemy)
 - [GORM](#gorm)
+- [Drizzle](#drizzle)
 
 A **hole** is a part of a statement that ormc did not understand. It looks like
 `/* unknown: ... */`, with the reason below the statement. A query is **understood in full** if
@@ -149,6 +150,8 @@ ormc does not report, and gives no hole for:
 
 - an association that is loaded later, when the code reads it,
 - new objects in one that is deleted, which are stored for a moment,
+- what comes after `if (!found.isEmpty()) throw ...` if a loop has filled the list, since ormc
+  takes such a list for one that has something in it,
 - what `@PrePersist` and listeners change,
 - what a web application writes of an object that was changed without a transaction. Spring Boot
   keeps the session for the whole request, unless `spring.jpa.open-in-view` is false,
@@ -218,6 +221,8 @@ session yet when `get()` asks for it. If neither is so, SQLAlchemy sends less.
 It does not report, and gives no hole for:
 
 - what a context manager writes at its end if its source is not among the files,
+- a change of an object that another part of the code has loaded with the same session, as when
+  a service changes what its repository gives it, and both keep the session in a field,
 - what a template or a serializer loads when it reads an object,
 - what event listeners and triggers do, and the statements of a transaction.
 
@@ -225,11 +230,12 @@ It does not report, and gives no hole for:
 
 - [tests/sqlalchemy](../tests/sqlalchemy) calls 172 functions of a small shop and 287 single
   queries on a real SQLAlchemy 2.0.59. ormc predicts the same statements for 445 of the
-  459 on MySQL and for 442 on PostgreSQL. It reports the others as not understood. For 66
+  459 on MySQL and for 442 on PostgreSQL. It reports the others as not understood. For 68
   more functions, which change objects, it also predicts when each statement is sent.
-- In 288 public repositories it finds about 47,500 queries and understands 86% of them in
-  full, or 80% if every repository counts the same. Three large repositories have 44% of
-  the queries. The work was based on these repositories, so expect less from others.
+- In 288 public repositories it finds about 72,500 queries and understands 90% of them in
+  full, or 80% if every repository counts the same. 29,600 of them are in one repository, where
+  a few functions that send something are called from very many places. Without it, 85% are
+  understood. The work was based on these repositories, so expect less from others.
 - Of 20 understood queries drawn at random and compared with their source, 3 were wrong:
   two statements and one condition. A separate check of 24 others found 22 right. That
   sample had no `UPDATE`, no joins and no eager loading, and next to it an `UPDATE` was
@@ -259,12 +265,12 @@ does not report, and gives no hole for:
 
 ### How it was checked
 
-- [tests/gorm](../tests/gorm) calls 331 functions with all combinations of arguments on a
+- [tests/gorm](../tests/gorm) calls 333 functions with all combinations of arguments on a
   real GORM 1.31.2, also with queries that find nothing and statements that fail. For
-  both databases ormc predicts the same statements for 324 of them, and for 8 of these
+  both databases ormc predicts the same statements for 326 of them, and for 8 of these
   also some for rows that the test never finds. It reports the other 7 as not understood.
-- In 248 public repositories it finds about 85,600 queries and understands 87% of them in
-  full, or 81% if every repository counts the same. Three large repositories have 26% of
+- In 248 public repositories it finds about 85,800 queries and understands 89% of them in
+  full, or 82% if every repository counts the same. Three large repositories have 26% of
   the queries. The work was based on these repositories, so expect less from others.
 - Of 20 understood queries drawn at random and compared with their source, 1 was wrong. A
   separate check of 26 others found 22 right: in the 4 others, statements were missing
@@ -273,3 +279,51 @@ does not report, and gives no hole for:
   as well. Others will be there.
 - A script with regular expressions found about 22,200 functions in these repositories that
   send something. For 2% of them ormc reports nothing.
+
+## Drizzle
+
+### What it reports
+
+The queries of Drizzle 0.45 in TypeScript and JavaScript, for PostgreSQL, MySQL and SQLite:
+`select`, `insert`, `update`, `delete`, `db.query`, `sql` and what is in a transaction. A table
+says itself which database it is for, whatever `--database` says.
+
+If the `package.json` asks for a version before 0.33 or for 1.0, the report says so at the top.
+
+### What it assumes
+
+- A list whose length is not known is written as `$1, ...`.
+- A value without a type is there when a row is inserted or updated.
+- An object that is made outside of functions can have changed when a function uses it.
+
+### Left out
+
+- `defineRelations` and the `where` as an object, which came with 1.0.
+- What `` sql`${f(x)}` `` puts into the text if `f` comes from a file that ormc does not see. It can
+  be more SQL, so that is reported as unknown.
+- That a part of a list has an element. For `ids.slice(i, i + 100)` in a loop it also shows what
+  is sent for an empty one, which cannot be.
+- The condition of a function that throws where it is called. After `checkRights(user)` ormc
+  does not say that the user had the rights.
+
+### How it was checked
+
+- [tests/drizzle](../tests/drizzle) calls functions of a small shop on a real Drizzle 0.45.
+  ormc predicts the same statements for all of them: 147 on PostgreSQL, 135 on MySQL and
+  134 on SQLite.
+- Another reader wrote 191 functions to break it. ormc is right about 175 of them and reports
+  the other 16 as not understood.
+- In 293 of 296 public repositories it finishes within four minutes of processor time each. There
+  it finds about 309,000 queries outside of tests and understands 91% of them in full, or
+  90% if every repository counts the same. The work was based on these repositories, so expect
+  less from others.
+- Of 50 understood queries drawn at random and compared with their source by the model that wrote
+  the code, 49 were right. The other one had a case that no input can cause. Of ten queries that
+  only the last changes had found, all statements were right, but 5 had such a case. Four of these
+  are fixed.
+- About one query in a hundred is missing without a word. A search with regular expressions
+  finds 159,000 calls such as `db.select(` in the same files, and ormc reports a query at
+  94.9% of them. Another 3.7% are in files with a function that it reports as too large
+  to follow. Of 15 others, 5 were parts of another query and 10 were missing.
+- 282 of the repositories take less than a minute and a gigabyte. Those that take longer have
+  up to 5 GB, and most of them more than 100 MB of code.

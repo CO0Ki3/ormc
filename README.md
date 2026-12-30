@@ -65,23 +65,24 @@ ormc is early: it works on real projects, but it does not understand everything 
 | Java, Kotlin | Hibernate, with Spring Data, QueryDSL, JPQL, criteria and native SQL | 6.6 | works |
 | Python | SQLAlchemy, also with SQLModel and Flask-SQLAlchemy | 2.0 | works |
 | Go | GORM | 1.31 | works |
-| TypeScript | Drizzle | | in progress |
+| TypeScript, JavaScript | Drizzle | 0.45 | works |
 
-All of them are for MySQL and PostgreSQL.
+All of them are for MySQL and PostgreSQL, and Drizzle for SQLite too.
 
 ## How far to trust it
 
 ormc is compared with what the real ORMs send, and was run on public repositories:
 
-| | Hibernate 6.6 | SQLAlchemy 2.0 | GORM 1.31 |
-| --- | --- | --- | --- |
-| Recorded from the real ORM, and predicted | 1,760 of 1,764 queries, 1,382 of 1,489 calls such as `save` | 445 of 459 | 324 of 331 |
-| Queries in public repositories | 26,000 in 522 | 47,500 in 288 | 85,600 in 248 |
-| Understood in full | 86% | 86% | 87% |
-| Random ones that were right | 135 of 148 queries, 52 of 65 calls | 39 of 44 | 41 of 46 |
+| | Hibernate 6.6 | SQLAlchemy 2.0 | GORM 1.31 | Drizzle 0.45 |
+| --- | --- | --- | --- | --- |
+| Recorded from the real ORM, and predicted | 1,760 of 1,764 queries, 1,382 of 1,489 calls such as `save` | 445 of 459 | 326 of 333 | 135 of 135 |
+| Queries in public repositories | 26,000 in 522 | 72,500 in 288 | 85,800 in 248 | 309,000 in 293 |
+| Understood in full | 86% | 90% | 89% | 91% |
+| Random ones that were right | 135 of 148 queries, 52 of 65 calls | 39 of 44 | 41 of 46 | 49 of 50 |
 
 The recorded numbers are for MySQL. What was not predicted there is reported as not understood.
-The mistakes in the random ones are fixed, but there will be others.
+The mistakes in the random ones are fixed, but there will be others. Of the queries in Python, 41%
+are in one repository. Without it, 85% are understood.
 
 - **What ormc does not understand, it says**: the statement has a part like
   `/* unknown: ... */`, with the reason below it.
@@ -164,7 +165,6 @@ From this ormc prints four statements, one for each combination of the two condi
 
 | | |
 | --- | --- |
-| In progress | Drizzle for TypeScript |
 | Next | What is loaded later, and in a loop: N+1 ([#30](https://github.com/CO0Ki3/ormc/issues/30)) |
 | Next | One statement with optional parts instead of one for each case ([#33](https://github.com/CO0Ki3/ormc/issues/33)) |
 | Later | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |

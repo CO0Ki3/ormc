@@ -601,3 +601,94 @@ As with Hibernate, these are the repositories that the work was based on.
 Of ten queries that these changes had changed, 7 were right. The 3 others showed a case that
 cannot be, because of a text that was asked for as a whole, a pointer to a pointer, and
 the key after `FirstOrCreate`. The number is from before the fix.
+
+## Drizzle
+
+Drizzle is close to SQL: code puts pieces together, and the library adds quotes, commas and
+parameters. Its IR in `drizzle/query.rs` is therefore a tree of such pieces, and a query is
+the list of what was added to it, each with its condition. An entity or a path between
+entities, on which the IR of Hibernate is built, has no counterpart here.
+
+- **The table knows the database.** `pgTable`, `mysqlTable` and `sqliteTable` decide how a
+  query is written, whatever `--database` says. SQL without a table takes the database of
+  the file with tables that is nearest.
+- **What JavaScript does is apart.** `javascript.rs` knows arrays, objects, promises and
+  how imports find their file. Nothing in it knows Drizzle, so that Prisma and TypeORM can
+  use it. An import such as `@/db/schema` is found by the end of its path, since the
+  settings that give `@` a meaning can be anywhere.
+- **Null and undefined are two questions.** `eq(column, null)` is a condition, and `undefined`
+  in `and(...)` or in `set({...})` is nothing at all.
+- **A list of unknown length is `$1, ...`.** The tests run with lists of one and of two
+  elements and compare both.
+- **Code outside of functions counts.** Many scripts and route files send their queries from
+  there or from callbacks. Each statement at the top of a file, and each callback, is
+  followed with steps of its own, so one long file does not use up those of the next query.
+
+Some things are taken for granted, since nothing in the source says them. A value without a
+type is there when a row is inserted or updated. The names of columns follow the nearest
+call of `drizzle()` with a setting for `casing`.
+
+In the 293 repositories that take less than four minutes each, 309,262 queries outside of tests
+are found and 91% of them are understood, or 90% if every repository counts the same. What
+is left is mostly functions that are too large, tables that are not among the files, and
+objects from a request of which nobody knows the members.
+
+The number says nothing about queries that are not reported at all, and most mistakes were of
+that kind: something that was not followed was taken for something that does not happen. A
+second reader wrote 191 functions with every such case that came to mind. ormc was wrong about
+45 of them. Now it is right about 175, and reports a hole for the other 16. A script with
+regular expressions looks for calls such as `db.select(` in the public repositories, and what
+has no query at its line is read by hand. That found more:
+
+- a singleton whose field starts with null, for which every check said that there is no
+  database,
+- a helper in a file without queries that gets a function with a query in it, which was given
+  up after a few steps,
+- `ids.split(',').map(Number)`, of which the length was never 4 or more,
+- `ids.filter(isNew)` and `ids.filter(isOld)`, which had the same name in conditions, so that
+  one could not be empty if the other was not,
+- `all = [...all, one]` in a loop, after which the list was still empty,
+- `db.batch(queries)` with a list that a loop has made,
+- two `new Set()`, which had the same name as well,
+- `onDone: () => { ok = true; }`, given to code without source inside of an object.
+
+Of 159,000 such calls 94.9% have a query. 3.7% more are in files with a function that
+ormc says it gave up, and 1.3% are missing. Of 15 drawn at random before the
+last fixes, 5 were parts of another query and 10 were missing, mostly deep in large projects.
+
+Most of these were found by reading only one file: what is missing even there has a cause that
+is small enough to see. Some had also given wrong conditions, such as a `delete` without one.
+**A name in a condition has to stand for one thing.** Two different things with one name cost
+more than one thing with two names: the first loses a statement, and the second only lists one
+too many.
+
+- **What unknown code gets, it can change.** A list that goes to a function without source is
+  not empty any more, and an object can have other members. What is known to only read, such
+  as `console.log`, is left out.
+- **What a round leaves in a list is there once or more**, and that the round got that far is no
+  question of a query in it any more. Otherwise its rows would only be there under a condition,
+  and without that an `insert` without rows would be left.
+- **An object that everybody uses starts as nobody left it.** `new App()` outside of functions
+  has null in a field, but when a function runs, somebody has called `app.start()`.
+
+### Time and memory
+
+26 repositories took more than four minutes, and some of those several gigabytes. Counting
+steps showed long conditions, but a profile showed other things: the closest file with a table
+was searched among all files for each query, the text of all arguments was made for every call,
+and a failure in a function was written down again for each call of it. Those are gone. What
+was left are conditions, and there are three ideas in `guard.rs`, for every language:
+
+- A condition and its opposite are one node of the diagram, so that saying no is free.
+- Each node knows which values it asks about. Two conditions about different values can only be
+  a contradiction if one of them is, and that takes no work.
+- Nodes are counted, and those that nobody has are used again. A function no longer forgets the
+  conditions of the one before to save memory.
+
+What takes too long is given up, and says so. Functions inside of others share their steps, a
+value with more than 1,000 cases is not known, and after 25 million steps the rest of a
+program gets a quarter of what a function gets otherwise. 3.3% of the queries have a hole
+because of such a limit.
+
+293 of the 296 repositories take less than four minutes, and 282 less than one minute and one
+gigabyte. Of the twelve that take longer than a minute, eight have more than 100 MB of code.
