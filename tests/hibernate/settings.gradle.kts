@@ -1,2 +1,2 @@
 rootProject.name = "hibernate"
-include("model", "java", "kotlin", "loads", "saves", "run")
+include("model", "java", "kotlin", "loads", "saves", "flushes", "run")

@@ -5,6 +5,7 @@ dependencies {
     implementation(project(":kotlin"))
     implementation(project(":loads"))
     implementation(project(":saves"))
+    implementation(project(":flushes"))
     // `@CreatedDate` needs it.
     runtimeOnly("org.springframework:spring-aspects:6.2.15")
     runtimeOnly("com.h2database:h2:2.3.232")

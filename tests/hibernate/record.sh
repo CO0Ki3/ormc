@@ -18,4 +18,6 @@ for database in MySQL PostgreSQL; do
     other shop.saves.Main $database > "expected.saves.$end"
     # A service with the transactions of Spring.
     other shop.flows.Main $database > "expected.flows.$end"
+    # In which order services send their statements, and from which line.
+    other shop.flushes.Main $database > "expected.flushes.$end"
 done
