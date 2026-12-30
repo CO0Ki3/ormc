@@ -443,6 +443,13 @@ fn a_place_that_never_sends_anything_stays() {
     let before = report(&program, &sent, Dialect::MySql);
     assert!(before.contains("1 queries"), "{before}");
     assert_eq!(reported(&text), before);
+    // Many questions change nothing about that.
+    let names: Vec<_> = (0..12).map(|i| format!("a{i}")).collect();
+    let never = format!("when false {{\n  asks {}\n", names.join(", "));
+    let start = "oir 1\nuse sql = 1\nfile A = \"A.kt\"\n";
+    let text = format!("{start}@A:1 sql.statement find {never}}}\n");
+    let after = reported(&text);
+    assert!(!after.contains("more"), "{after}");
 }
 
 /// It is known to be sent in one case, and the report and the file say that there are others.

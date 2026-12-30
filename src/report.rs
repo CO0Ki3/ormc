@@ -225,6 +225,11 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
             }
             see(&yes, all_of(&atoms, &yes));
         };
+        if !one.guard.possible() {
+            // Nothing is ever sent, whatever the questions are.
+            all.extend(atoms);
+            continue;
+        }
         if atoms.len() <= TRY {
             answers(&atoms).for_each(&mut add);
             all.extend(atoms);
