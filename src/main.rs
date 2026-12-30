@@ -7,6 +7,7 @@ mod hibernate;
 mod jvm;
 mod names;
 mod oir;
+mod order;
 mod program;
 mod project;
 mod python;
@@ -20,7 +21,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ormc [--database mysql|postgresql] [--emit prog|sql] [-o FILE] PATH...
+const USAGE: &str =
+    "usage: ormc [--database mysql|postgresql] [--order] [--emit prog|sql] [-o FILE] PATH...
        ormc steps PATH...
 
 Prints the SQL that the queries in the given files and folders send: those of
@@ -28,6 +30,8 @@ QueryDSL, Spring Data and JPA in Java and Kotlin, those of SQLAlchemy in Python,
 and those of GORM in Go. The entities have to be among the files. `--emit` stops
 after a step and writes a file that ends in .oir: `prog` is the program, and `sql`
 has the statements. ormc goes on from such a file if it is given as a path.
+`--order` prints something else for Java and Kotlin: for each function that has a
+transaction or that nobody calls, everything that it sends in order.
 `ormc steps` shows every step from the code to the SQL.";
 
 fn main() -> ExitCode {
@@ -62,6 +66,7 @@ fn run(args: Vec<String>) -> Result<String, String> {
         emit = Some("prog".to_string());
     }
     let steps = args.next_if(|a| a == "steps").is_some();
+    let mut order = false;
     let is_open = emit.is_none() && !steps;
     while let Some(arg) = args.next() {
         match &*arg {
@@ -69,6 +74,7 @@ fn run(args: Vec<String>) -> Result<String, String> {
                 let name = args.next().unwrap_or_default();
                 database = Some(Dialect::named(&name).ok_or(USAGE)?);
             }
+            "--order" if is_open => order = true,
             "--emit" if is_open => emit = Some(args.next().ok_or(USAGE)?),
             "-o" => output = Some(args.next().ok_or(USAGE)?),
             _ if arg.starts_with('-') => return Err(USAGE.into()),
@@ -83,7 +89,10 @@ fn run(args: Vec<String>) -> Result<String, String> {
         ..Input::default()
     };
     input.read(&paths).map_err(|e| format!("ormc: {e}"))?;
-    let text = input.go_on(emit.as_deref(), steps);
+    let text = match order {
+        true => input.order(emit.as_deref()),
+        false => input.go_on(emit.as_deref(), steps),
+    };
     let text = text.map_err(|e| format!("ormc: {e}"))?;
     match output {
         Some(path) => {
@@ -100,6 +109,8 @@ pub struct Input {
     pub program: Program,
     /// What a `.oir` file has after the program.
     pub found: Found,
+    /// The orders that it has.
+    pub orders: Vec<order::Order>,
     /// The one that was asked for, or else the one that a `.oir` file is for.
     pub database: Option<Dialect>,
 }
@@ -130,10 +141,39 @@ impl Input {
         match emit {
             None if steps => Ok(steps::steps(&self.program, &found.sent)),
             None => Ok(report::report(&self.program, &found, dialect)),
-            Some("sql") => oir::sql::write(&self.program, &oir::sql::lower(&found, dialect)),
+            Some("sql") => {
+                let found = oir::sql::lower(&found, dialect);
+                oir::sql::write_all(&self.program, &found, &self.orders, dialect)
+            }
             Some(name) => Err(format!(
                 "`{name}` has no form as .oir yet, only `prog` and `sql`"
             )),
+        }
+    }
+
+    /// The same for the order in which each function sends its statements.
+    fn order(&mut self, emit: Option<&str>) -> Result<String, String> {
+        if emit == Some("prog") {
+            return self.go_on(emit, false);
+        }
+        let dialect = self.database.unwrap_or(Dialect::MySql);
+        let (mut orders, tests) = hibernate::orders(&self.program, dialect);
+        let tests = tests + self.found.tests;
+        orders.append(&mut self.orders);
+        let mut about = hibernate::other_versions(&self.program.settings.hibernate);
+        let given = self.found.about.iter();
+        about.extend(
+            given
+                .filter(|line| !about.contains(line))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        match emit {
+            None => Ok(order::report(&self.program, &orders, &about, tests)),
+            Some(_) => {
+                self.orders = orders;
+                self.go_on(emit, false)
+            }
         }
     }
 
@@ -184,6 +224,10 @@ impl Input {
                 "sql.statement" | "sql.note" => {
                     let one = oir::sql::read(op, &given, &mut self.database)?;
                     self.found.sent.push(one);
+                }
+                "sql.order" => {
+                    let one = oir::order::read(op, &given, &mut self.database)?;
+                    self.orders.push(one);
                 }
                 "sql.about" | "sql.tests_left_out" => oir::sql::read_about(op, &mut self.found)?,
                 name => return op.wrong(format!("found `{name}`, which no dialect has")),

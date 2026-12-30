@@ -31,6 +31,12 @@ pub enum Test {
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Guard(u32);
 
+impl Default for Guard {
+    fn default() -> Guard {
+        Guard::NEVER
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Node {
     /// Questions are asked in the order of their numbers.
@@ -182,6 +188,43 @@ impl Diagram {
         let then = self.answered(node.yes, atom, yes, known);
         let new = self.node(node.atom, no, then);
         known.insert(id, new);
+        new
+    }
+
+    /// A condition that is the same wherever `care` holds, with as few questions as that allows.
+    fn within(&mut self, id: u32, care: u32, known: &mut HashMap<(u32, u32), u32>) -> u32 {
+        if id <= ALWAYS || care <= ALWAYS || self.left == 0 {
+            return id;
+        }
+        if id == care {
+            return ALWAYS;
+        }
+        if let Some(new) = known.get(&(id, care)) {
+            return *new;
+        }
+        let (x, y) = (self.nodes[id as usize], self.nodes[care as usize]);
+        let new = match (y.no, y.yes) {
+            _ if y.atom < x.atom => {
+                // It does not ask that, so either answer will do.
+                let neither = (self.not(y.no), self.not(y.yes));
+                let neither = self.and(neither.0, neither.1);
+                let care = self.not(neither);
+                self.within(id, care, known)
+            }
+            _ if x.atom < y.atom => {
+                let no = self.within(x.no, care, known);
+                let yes = self.within(x.yes, care, known);
+                self.node(x.atom, no, yes)
+            }
+            (NEVER, care) => self.within(x.yes, care, known),
+            (care, NEVER) => self.within(x.no, care, known),
+            (no, yes) => {
+                let no = self.within(x.no, no, known);
+                let yes = self.within(x.yes, yes, known);
+                self.node(x.atom, no, yes)
+            }
+        };
+        known.insert((id, care), new);
         new
     }
 
@@ -431,6 +474,35 @@ impl Guard {
         }
     }
 
+    /// The same for a reader who knows already that `around` holds. Nothing if that is enough.
+    pub fn text_within(&self, around: &Guard, order: &[Atom]) -> Option<String> {
+        if self == around || *self == Guard::ALWAYS {
+            return None;
+        }
+        let Some((mut own, id)) = self.ordered(order) else {
+            return Some(self.text(order));
+        };
+        let care = diagram(|from| own.copy(from, around.0, &mut HashMap::new()));
+        let rest = own.within(id, care, &mut HashMap::new());
+        let id = if own.left > 0 { rest } else { id };
+        own.left = STEPS;
+        (id != ALWAYS).then(|| own.text(id))
+    }
+
+    /// A condition that is the same wherever `care` holds, and most often a shorter one.
+    pub fn within(&self, care: &Guard) -> Guard {
+        diagram(|d| {
+            let left = std::mem::replace(&mut d.left, STEPS);
+            let new = d.within(self.0, care.0, &mut HashMap::new());
+            let is_done = d.left > 0;
+            d.left = left;
+            match is_done {
+                true => Guard(new),
+                false => self.clone(),
+            }
+        })
+    }
+
     /// The cases in which it holds, each with no more answers than it takes. `None` if there
     /// are too many to read. Two cases can hold at once, as in `a || b`.
     pub fn cases(&self, order: &[Atom]) -> Option<Vec<Vec<(Atom, bool)>>> {
@@ -630,6 +702,28 @@ mod tests {
             "a == null || b == null"
         );
         assert_eq!(null("a").negate().to_string(), "a != null");
+    }
+
+    #[test]
+    fn what_a_reader_knows_is_left_out() {
+        let order = [("a", Test::Null), ("b", Test::Null)].map(|(name, test)| Atom {
+            subject: name.into(),
+            test,
+        });
+        let (a, b) = (null("a"), null("b"));
+        let both = a.clone().and(b.clone());
+        assert_eq!(both.within(&a), b);
+        assert_eq!(both.text_within(&a, &order).unwrap(), "b == null");
+        assert_eq!(a.text_within(&both, &order), None);
+        // It stays the same wherever the reader is right.
+        let some = a
+            .clone()
+            .or(b.clone())
+            .and(is("c", "1").or(b.clone().negate()));
+        for care in [a.clone(), b.clone().negate(), a.clone().or(is("c", "1"))] {
+            let less = some.within(&care);
+            assert_eq!(less.and(care.clone()), some.clone().and(care));
+        }
     }
 
     #[test]

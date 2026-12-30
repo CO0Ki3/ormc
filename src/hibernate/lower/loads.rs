@@ -208,6 +208,8 @@ fn all_loads(
     is_one: bool,
 ) -> Vec<Load> {
     let mut plans: Vec<Plan> = vec![];
+    // Which load leads to which others, in the order of the mapping.
+    let mut ways: Vec<(Option<usize>, usize)> = vec![];
     let mut waiting = VecDeque::from(open);
     let mut unknown = vec![];
     while let Some(open) = waiting.pop_front() {
@@ -229,8 +231,10 @@ fn all_loads(
                 continue;
             }
         };
-        let known = plans.iter_mut().find(|p| p.start == start);
-        if let Some(plan) = known {
+        let known = plans.iter().position(|p| p.start == start);
+        if let Some(at) = known {
+            let plan = &mut plans[at];
+            ways.push((open.from, at));
             plan.from.push(open.from);
             if !plan.keys.contains(&key) {
                 plan.keys.push(key);
@@ -253,7 +257,9 @@ fn all_loads(
         let loader = first;
         let is_list = loader.rows != Rows::One || matches!(start, Start::Collection(..));
         // Two entities can have the same collection from a third one.
-        if let Some(plan) = plans.iter_mut().find(|p| p.one == one) {
+        if let Some(at) = plans.iter().position(|p| p.one == one) {
+            let plan = &mut plans[at];
+            ways.push((open.from, at));
             plan.from.push(open.from);
             if !plan.keys.contains(&key) {
                 plan.keys.push(key);
@@ -261,6 +267,7 @@ fn all_loads(
             continue;
         }
         let place = plans.len();
+        ways.push((open.from, place));
         waiting.extend(loader.open.into_iter().map(|open| Open {
             from: Some(place),
             ..open
@@ -276,11 +283,50 @@ fn all_loads(
         });
     }
     one_at_a_time(&mut plans, is_one);
-    plans
-        .into_iter()
-        .flat_map(Plan::loads)
-        .chain(unknown)
-        .collect()
+    let order = order(&plans, &ways);
+    let mut plans: Vec<Option<Plan>> = plans.into_iter().map(Some).collect();
+    let plans = order.into_iter().filter_map(|at| plans[at].take());
+    plans.flat_map(Plan::loads).chain(unknown).collect()
+}
+
+/// One object that is missing is loaded at once, with all that it leads to. Collections wait
+/// until nothing else does, and the last one of them is the first to be loaded.
+fn order(plans: &[Plan], ways: &[(Option<usize>, usize)]) -> Vec<usize> {
+    struct Order<'a> {
+        plans: &'a [Plan],
+        ways: &'a [(Option<usize>, usize)],
+        out: Vec<usize>,
+        waiting: Vec<usize>,
+    }
+    impl Order<'_> {
+        fn follow(&mut self, from: Option<usize>) {
+            let next = self.ways.iter().filter(|(before, _)| *before == from);
+            for (_, at) in next {
+                match self.plans[*at].start {
+                    Start::Collection(..) => self.waiting.push(*at),
+                    _ => self.load(*at),
+                }
+            }
+        }
+
+        fn load(&mut self, at: usize) {
+            if !self.out.contains(&at) {
+                self.out.push(at);
+                self.follow(Some(at));
+            }
+        }
+    }
+    let mut order = Order {
+        plans,
+        ways,
+        out: vec![],
+        waiting: vec![],
+    };
+    order.follow(None);
+    while let Some(at) = order.waiting.pop() {
+        order.load(at);
+    }
+    order.out
 }
 
 /// Hibernate only waits for as many keys as the rows before have. What is left from a load of

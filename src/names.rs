@@ -40,6 +40,12 @@ pub fn last(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
 
+/// Whether this is the last part of a path. Asked for every import of a file, for every call.
+pub fn is_last(path: &str, name: &str) -> bool {
+    let rest = path.strip_suffix(name);
+    rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+}
+
 pub fn parent(path: &str) -> &str {
     path.rsplit_once('.').map_or("", |(parent, _)| parent)
 }
@@ -231,6 +237,22 @@ impl<'p> Names<'p> {
         found
     }
 
+    /// `Cart.Item`, where another type can have an `Item` as well.
+    pub fn type_within(&self, file: &File, path: &str) -> Option<Type<'p>> {
+        let name = last(path);
+        let outer = last(parent(path));
+        if outer.starts_with(char::is_uppercase)
+            && let Some(outer) = self.type_named(file, outer)
+            && let Some(ids) = self.by_name.get(name)
+        {
+            let mut all = ids.iter().map(|id| self.types[*id]);
+            if let Some(found) = all.find(|ty| ty.outer == Some(outer.id)) {
+                return Some(found);
+            }
+        }
+        self.type_named(file, name)
+    }
+
     fn find_type(&self, file: &File, name: &str) -> Option<Type<'p>> {
         if let Some((from, name)) = self.origin(file, name, 0)
             && let Some(ids) = self.by_name.get(name)
@@ -263,8 +285,15 @@ impl<'p> Names<'p> {
         if ty.decl.kind != TypeKind::Interface {
             return Some(ty);
         }
-        match self.children.get(&*ty.decl.name).map(Vec::as_slice) {
-            Some([only]) => self.implementation(self.types[*only]),
+        // Another interface can have the same name.
+        let all = self.children.get(&*ty.decl.name)?.iter();
+        let is_one = |id: &&usize| {
+            let parents = self.parents(self.types[**id]);
+            parents.iter().any(|parent| parent.id == ty.id)
+        };
+        let mut all = all.filter(is_one);
+        match (all.next(), all.next()) {
+            (Some(only), None) => self.implementation(self.types[*only]),
             _ => None,
         }
     }
@@ -351,6 +380,11 @@ impl<'p> Names<'p> {
                 .find(|f| f.name == name)
                 .map(|f| (f, t))
         })
+    }
+
+    /// The functions outside of types.
+    pub fn top_functions(&self) -> impl Iterator<Item = &Callee<'p>> {
+        self.functions.values().flatten()
     }
 
     pub fn top_function(

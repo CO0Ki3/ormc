@@ -3,6 +3,7 @@
 use crate::eval::Sent;
 use crate::guard::{Atom, answers};
 use crate::oir::prog;
+use crate::order::{LineKind, Order};
 use crate::program::Program;
 use crate::report::{Dialect, calls, variants};
 use std::collections::BTreeSet;
@@ -39,6 +40,21 @@ pub fn steps(program: &Program, sent: &[Sent]) -> String {
              follows from the mapping and from the object. Equal calls stand together, as in the \
              report. This is for MySQL.",
             &calls,
+        );
+    }
+    let (orders, _) = crate::hibernate::orders(program, Dialect::MySql);
+    // One that waits for nothing has the order of its code.
+    let waits = |order: &Order| {
+        let mut lines = order.lines.iter();
+        lines.any(|line| matches!(line.kind, LineKind::Block(..)))
+    };
+    if orders.iter().any(waits) {
+        section(
+            &mut out,
+            "## The order",
+            "What each function sends with all that it calls, in the order in which it is sent. \
+             This is what `ormc --order` prints.",
+            &crate::order::report(program, &orders, &[], 0),
         );
     }
     out

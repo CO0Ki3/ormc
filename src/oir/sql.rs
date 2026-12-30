@@ -3,7 +3,7 @@
 use super::{Arg, Given, Kind, Op, Result, Term, wrong};
 use crate::eval::{Sent, Statements};
 use crate::guard::{Atom, Guard, Test, add_new};
-use crate::hibernate::NOTE;
+use crate::hibernate::{FLUSH, NOTE};
 use crate::program::{Program, Span};
 use crate::report::{Asked, Dialect, Found, Load, Statement, is_alone, is_many, places, variants};
 use std::collections::BTreeSet;
@@ -21,6 +21,8 @@ pub struct Text {
     call: Option<String>,
     /// The code around such a call decides whether it is sent.
     is_alone: bool,
+    /// When a flush sends it, in words. No line of the code does.
+    flush: Option<String>,
     /// How often it is sent, in words, if that is not once.
     times: String,
     pieces: Vec<Piece>,
@@ -30,13 +32,13 @@ pub struct Text {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Piece {
+pub(super) struct Piece {
     guard: Guard,
     kind: PieceKind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum PieceKind {
+pub(super) enum PieceKind {
     /// With the values for its question marks.
     Text(String, Vec<String>),
     Hole {
@@ -72,7 +74,7 @@ fn is_whole(pieces: &[Piece]) -> bool {
 }
 
 /// The pieces that are there for these answers, one behind the other.
-fn join(pieces: &[Piece], yes: &BTreeSet<Atom>) -> Statement {
+pub(super) fn join(pieces: &[Piece], yes: &BTreeSet<Atom>) -> Statement {
     let mut all = Statement {
         sql: String::new(),
         params: vec![],
@@ -130,7 +132,14 @@ impl Statements for Text {
     }
 
     fn call(&self) -> Option<&str> {
-        self.call.as_deref()
+        match self.flush {
+            Some(_) => Some(FLUSH),
+            None => self.call.as_deref(),
+        }
+    }
+
+    fn head(&self) -> Option<&str> {
+        self.flush.as_deref()
     }
 
     fn first(&self, _: &BTreeSet<Atom>, _: Dialect) -> String {
@@ -190,7 +199,7 @@ pub fn lower(found: &Found, dialect: Dialect) -> Found {
     }
 }
 
-const TOO_LARGE: &str = "a condition that is too large to write";
+pub(super) const TOO_LARGE: &str = "a condition that is too large to write";
 
 /// What one place in the code can send.
 fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
@@ -201,7 +210,9 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
     } = asked;
     let mut named = vec![];
     let mut out = vec![];
+    let flush = all[0].query.head().map(String::from);
     let call = all[0].query.call().map(String::from);
+    let call = call.filter(|_| flush.is_none());
     let is_alone = is_alone(all);
     for mut variant in found {
         let is_too_large =
@@ -233,6 +244,7 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
             is_partial,
             call: call.clone(),
             is_alone,
+            flush: flush.clone(),
             times: variant.first,
             pieces: match call.as_deref() {
                 Some(NOTE) => whole(variant.statement),
@@ -248,6 +260,7 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
         let text = Text {
             call,
             is_alone,
+            flush,
             ..Text::default()
         };
         out.push((Guard::NEVER, text));
@@ -299,7 +312,7 @@ fn whole(statement: Statement) -> Vec<Piece> {
 /// What the report has in front of a note.
 const START: &str = "note: ";
 
-fn pieces(statement: Statement) -> Vec<Piece> {
+pub(super) fn pieces(statement: Statement) -> Vec<Piece> {
     let Statement { sql, params, holes } = statement;
     let mut out: Vec<PieceKind> = vec![];
     let mut rest = &*sql;
@@ -384,13 +397,27 @@ fn clauses(text: &str) -> impl Iterator<Item = &str> {
 // ---- writing
 
 /// Statements as `.oir`. An error if one has a condition that nobody could read.
+#[cfg(test)]
 pub fn write(program: &Program, found: &Found) -> std::result::Result<String, String> {
-    let paths: Vec<&str> = program.files.iter().map(|f| &*f.path).collect();
-    Ok(super::text::write("sql", &paths, false, &ops(found)?))
+    write_all(program, found, &[], Dialect::MySql)
 }
 
-pub fn ops(found: &Found) -> std::result::Result<Vec<Op>, String> {
+/// The same with the order in which functions send them.
+pub fn write_all(
+    program: &Program,
+    found: &Found,
+    orders: &[crate::order::Order],
+    dialect: Dialect,
+) -> std::result::Result<String, String> {
+    let paths: Vec<&str> = program.files.iter().map(|f| &*f.path).collect();
+    // The conditions of both have one row of numbers.
     let mut given = Given::default();
+    let mut all = ops(found, &mut given)?;
+    all.extend(super::order::ops(orders, dialect, &mut given)?);
+    Ok(super::text::write("sql", &paths, false, &all))
+}
+
+pub fn ops(found: &Found, given: &mut Given) -> std::result::Result<Vec<Op>, String> {
     let new = |name: &str| Op::new(name, Span::NOWHERE);
     let about = found.about.iter();
     let about = about.map(|line| new("sql.about").arg(Term::text(line, Span::NOWHERE)));
@@ -403,7 +430,7 @@ pub fn ops(found: &Found) -> std::result::Result<Vec<Op>, String> {
         let Some(text) = one.query.text() else {
             continue;
         };
-        let op = statement(one, text, &mut given);
+        let op = statement(one, text, given);
         let op = op.map_err(|why| format!("{}: {why}", one.function))?;
         out.append(&mut given.new);
         out.push(op);
@@ -424,6 +451,7 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
         is_partial,
         call,
         is_alone,
+        flush,
         times,
         pieces,
         then,
@@ -455,9 +483,11 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
         true => new("call"),
         false => new("call").arg(Term::code(name, *span)),
     }));
-    if *is_alone && note.is_none() {
+    if *is_alone && note.is_none() && flush.is_none() {
         body.push(new("alone"));
     }
+    let flush = flush.iter();
+    body.extend(flush.map(|when| new("flush").arg(Term::text(when, *span))));
     if !times.is_empty() {
         body.push(new("times").arg(Term::text(times, *span)));
     }
@@ -513,16 +543,16 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
     })
 }
 
-struct Writer<'t> {
-    given: &'t mut Given,
-    order: &'t [Atom],
+pub(super) struct Writer<'t> {
+    pub given: &'t mut Given,
+    pub order: &'t [Atom],
     /// The questions in what is written so far.
-    named: Vec<Atom>,
-    span: Span,
+    pub named: Vec<Atom>,
+    pub span: Span,
 }
 
 impl Writer<'_> {
-    fn when(&mut self, guard: &Guard) -> std::result::Result<Option<Term>, String> {
+    pub fn when(&mut self, guard: &Guard) -> std::result::Result<Option<Term>, String> {
         let term = self.given.condition(guard, self.order, Span::NOWHERE)?;
         let again = self.given.guard(term.as_ref(), &mut self.named);
         match again.is_ok_and(|again| again == *guard) {
@@ -531,7 +561,7 @@ impl Writer<'_> {
         }
     }
 
-    fn pieces(&mut self, pieces: &[Piece]) -> std::result::Result<Vec<Op>, String> {
+    pub fn pieces(&mut self, pieces: &[Piece]) -> std::result::Result<Vec<Op>, String> {
         let span = self.span;
         let text = |text: &str| Term::text(text, span);
         let new = |name: &str| Op::new(name, span);
@@ -598,6 +628,22 @@ pub fn read_about(op: &Op, found: &mut Found) -> Result<()> {
     Ok(())
 }
 
+/// `for mysql`, which has to be the same everywhere.
+pub(super) fn read_database(op: &Op, database: &mut Option<Dialect>) -> Result<Dialect> {
+    op.has_no(true, true)?;
+    let [name] = op.args("DATABASE")?;
+    let name = name.value(op.place)?.as_code()?;
+    let Some(found) = Dialect::named(&name) else {
+        return op.wrong(format!("expected mysql or postgresql, found {name}"));
+    };
+    let wanted = *database.get_or_insert(found);
+    if wanted != found {
+        let wanted = wanted.name();
+        return op.wrong(format!("this statement is for {name}, not for {wanted}"));
+    }
+    Ok(found)
+}
+
 /// Reads a `sql.statement`. The database that its statements are for has to be the same one
 /// as before, if there is one.
 pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Sent> {
@@ -645,25 +691,18 @@ pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Se
                 op.args::<0>("")?;
                 text.is_alone = true;
             }
+            "flush" => {
+                op.has_no(true, true)?;
+                let [when] = op.args("\"when it is sent\"")?;
+                text.flush = Some(when.value(op.place)?.as_text()?.into());
+                text.is_alone = true;
+            }
             "times" => {
                 op.has_no(true, true)?;
                 let [times] = op.args("\"how often it is sent\"")?;
                 text.times = times.value(op.place)?.as_text()?.into();
             }
-            "for" => {
-                op.has_no(true, true)?;
-                let [name] = op.args("DATABASE")?;
-                let name = name.value(op.place)?.as_code()?;
-                let Some(found) = Dialect::named(&name) else {
-                    return op.wrong(format!("expected mysql or postgresql, found {name}"));
-                };
-                let wanted = *database.get_or_insert(found);
-                if wanted != found {
-                    let wanted = wanted.name();
-                    return op.wrong(format!("this statement is for {name}, not for {wanted}"));
-                }
-                text.dialect = Some(found);
-            }
+            "for" => text.dialect = Some(read_database(op, database)?),
             "then" => {
                 let [when] = op.args("\"for what it is sent\"")?;
                 if op.inner().is_empty() {
@@ -699,7 +738,7 @@ pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Se
     })
 }
 
-fn read_pieces<'o>(
+pub(super) fn read_pieces<'o>(
     ops: impl IntoIterator<Item = &'o Op>,
     given: &Given,
     order: &mut Vec<Atom>,

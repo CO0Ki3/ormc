@@ -86,6 +86,11 @@ class CartService {
         carts.save(cart);
     }
 
+    // Nobody saves this one, but the end of the transaction writes it.
+    void rename(Long id, String owner) {
+        carts.findById(id).orElseThrow().giveTo(owner);
+    }
+
     // Nobody knows where this one comes from.
     void store(Cart cart) {
         carts.save(cart);
@@ -181,14 +186,17 @@ prog.project {
       @31 do cart.giveTo(owner)
       @32 do carts.save(cart)
     }
-    @36 fn store(cart: Cart): void {
-      @37 do carts.save(cart)
+    @36 fn rename(id: Long, owner: String): void {
+      @37 do carts.findById(id).orElseThrow().giveTo(owner)
     }
-    @40 fn drop(id: Long): void {
-      @41 do carts.deleteById(id)
+    @41 fn store(cart: Cart): void {
+      @42 do carts.save(cart)
     }
-    @44 fn show(id: Long): Cart {
-      @45 return carts.findById(id).orElseThrow()
+    @45 fn drop(id: Long): void {
+      @46 do carts.deleteById(id)
+    }
+    @49 fn show(id: Long): Cart {
+      @50 return carts.findById(id).orElseThrow()
     }
   }
 }
@@ -211,7 +219,7 @@ Carts.save
 
 Carts.findById
   select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
-  called in examples/calls/CartService.java:30, 45
+  called in examples/calls/CartService.java:30, 37, 50
 
 Carts.save
   for each new one of cart.items
@@ -223,6 +231,11 @@ Carts.save
   then for each one that is no longer in cart.items
   delete from cart_item where id=?
   called in examples/calls/CartService.java:32
+
+examples/calls/CartService.java:36 CartService.rename
+  at the end of the transaction
+  if owner of cart changed
+  update cart set owner=? where id=?
 
 Carts.save
   if cart is not new
@@ -239,7 +252,7 @@ Carts.save
   insert into cart (owner) values (?)
   then for each new one of cart.items
   insert into cart_item (amount,cart_id) values (?,?)
-  called in examples/calls/CartService.java:37
+  called in examples/calls/CartService.java:42
 
 Carts.deleteById
   select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
@@ -249,5 +262,63 @@ Carts.deleteById
   delete from cart_item where id=?
   then if there is such a row
   delete from cart where id=?
-  called in examples/calls/CartService.java:41
+  called in examples/calls/CartService.java:46
+```
+
+## The order
+
+What each function sends with all that it calls, in the order in which it is sent. This is what `ormc --order` prints.
+
+```
+What an association loads when the code reads it is not in these lists. What gets one object by
+its id is not sent if the session has that object already. A query asks for `is null` instead if
+its argument is null. After an error nothing more is sent, which the conditions do not repeat.
+
+examples/calls/CartService.java:17 CartService.open
+  in one transaction
+  CartService.java:18  insert into cart (owner)
+
+examples/calls/CartService.java:22 CartService.openWith
+  in one transaction
+  CartService.java:25  insert into cart (owner)
+  CartService.java:25  insert into cart_item (amount,cart_id)  -- for each new one of cart.items
+
+examples/calls/CartService.java:29 CartService.give
+  in one transaction
+  CartService.java:30  select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
+  at the end of the transaction
+    CartService.java:31  update cart set owner=? where id=?  -- if owner of cart changed
+
+examples/calls/CartService.java:36 CartService.rename
+  in one transaction
+  CartService.java:37  select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
+  at the end of the transaction
+    CartService.java:37  update cart set owner=? where id=?  -- if owner of cart changed
+
+examples/calls/CartService.java:41 CartService.store
+  in one transaction
+  if cart is not new
+    CartService.java:42  select ... from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
+  if cart is new
+    CartService.java:42  insert into cart (owner)
+  CartService.java:42  insert into cart_item (amount,cart_id)  -- for each new one of cart.items
+  at the end of the transaction
+    if cart is not new
+      CartService.java:42  update cart set owner=? where id=?  -- if something in cart changed
+      CartService.java:42  update cart_item set amount=?,cart_id=? where id=?  -- for each of cart.items that changed
+      CartService.java:42  delete from cart_item where id=?  -- for each one that is no longer in cart.items
+
+examples/calls/CartService.java:45 CartService.drop
+  in one transaction
+  CartService.java:46  select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
+  CartService.java:46  select ... from cart_item i1_0 where i1_0.cart_id=?  -- if there is such a row
+  at the end of the transaction
+    CartService.java:46  delete from cart_item where id=?  -- for each of cart.items
+    CartService.java:46  delete from cart where id=?  -- if there is such a row
+
+examples/calls/CartService.java:49 CartService.show
+  in one transaction
+  CartService.java:50  select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
+
+7 functions
 ```

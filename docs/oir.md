@@ -210,6 +210,7 @@ or `when false` if the place never sends anything.
 | `for mysql` | only for this database, or for `postgresql`. Without it, for all. |
 | `call Carts.save` | nobody wrote a query for it: it is what this method sends. The report shows equal ones once, with their places. Without a name it stands for several calls. |
 | `alone` | the code around such a call decides whether it is sent, so it stays at its place |
+| `flush "at the end of the transaction"` | no line of the code sends it: it is what waits until then. The place is where that happens. |
 | `times "for each of carts"` | how often the statement is sent, in words, if not once |
 | `asks a, b == null` | the statement also depends on these questions, though no part says so |
 | `partial` | there are more cases than the file has |
@@ -257,6 +258,44 @@ report shows it on its own. `asks`, `partial` and `hole` can stand inside.
 
 ```oir
 @Orders:60 sql.note CartService.rename, "nobody saves cart" when cart != null
+```
+
+`sql.order FUNCTION, "what it is in"` has everything that a function sends with all that it calls,
+in the order in which it is sent. `ormc --order` prints it. ormc only writes it if it is asked for
+both, as in `ormc --order --emit sql`.
+
+| In an order | Meaning |
+| --- | --- |
+| `send { .. }`, `send "for each of carts" { .. }` | a statement in pieces, as above, and for what it is sent. Its line is the code that causes it. |
+| `forms 4` | in a `send`: the query has this many forms, and this is one of them |
+| `block "for each of ids" { .. }` | lines that belong together: a loop, a transaction, or a flush |
+| `note "what to know"`, `hole "why"` | on a line of their own |
+
+All of these can have a condition. `asks` at the start has every question of the list, since
+their order can be seen in it. The conditions leave out what follows from an error: after one,
+nothing more is sent.
+
+```oir
+@Orders:70 sql.order OrderService.close, "in one transaction" {
+  for mysql
+  asks sum == null
+  @71 send {
+    text "select o.id, o.status from orders o where o.id=?", ?id
+  }
+  @72 block "for each of order.lines" {
+    @73 send when sum != null {
+      forms 2
+      text "select p.id from products p where p.id=?", ?line.product
+    }
+  }
+  block "at the end of the transaction" {
+    @75 send "if status of order changed" {
+      text "update orders set status=? where id=?", ?status, ?id
+    }
+    note "nothing of this is written if the payment fails"
+  }
+  hole "what comes after this"
+}
 ```
 
 Two operations are about all statements. `sql.about "what to know"` is a line at the top of
@@ -487,7 +526,8 @@ prog.project {
 - **A condition with more than 1,000 steps is no use to anybody.** The statement then depends
   on `a condition that is too large to write`, and has a hole that says so. This is the one
   case in which the report from the file is another one: from memory it says "one of more
-  than 1000 cases", and counts the query as understood.
+  than 1000 cases", and counts the query as understood. In a list of `sql.order` only the
+  condition of the line says so.
 - **Several files are one program.** `ormc shop.oir src/main/java` works as well.
 - **A file that cannot be read** gives the line, the column, what was expected and what was
   found.

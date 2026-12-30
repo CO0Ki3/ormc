@@ -6,7 +6,7 @@ use super::native;
 use super::query::{Clause, ClauseKind, Expr, Query, Verb};
 use super::querydsl::statements;
 use super::spring::Native;
-use crate::eval::Statements;
+use crate::eval::{Reach, Statements};
 use crate::guard::{Atom, Guard};
 use crate::program::{Literal, Span};
 use crate::report::{Dialect, Load, Statement};
@@ -166,6 +166,14 @@ impl Statements for Written {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         self.text.iter().for_each(|(guard, _)| guard.atoms(out));
         self.more.iter().for_each(|clause| clause.guard.atoms(out));
+    }
+
+    fn reach(&self, yes: &BTreeSet<Atom>) -> Reach {
+        if self.native {
+            return Reach::All;
+        }
+        let last = self.read(yes).pop();
+        last.map_or(Reach::Unknown, |query| query.reach(yes))
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {

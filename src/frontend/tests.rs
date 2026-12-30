@@ -488,3 +488,37 @@ class R {
 "
     );
 }
+
+#[test]
+fn a_step_has_a_value_as_well() {
+    let post = |line| format!("let `(value {line})` = i; set i = i + 1; do `(value {line})`");
+    assert_eq!(java("x = i++;"), format!("set x = {{ {} }}", post(1)));
+    assert_eq!(kotlin("x = i++"), format!("set x = {{ {} }}", post(2)));
+    let pre = "set x = { set c.n = c.n - 1; do c.n }";
+    assert_eq!(java("x = --c.n;"), pre);
+    assert_eq!(kotlin("x = --c.n"), pre);
+    assert_eq!(java("i++;"), "set i = i + 1");
+    assert_eq!(kotlin("c.n--"), "set c.n = c.n - 1");
+}
+
+#[test]
+fn calls_run_once_and_are_never_dropped() {
+    assert_eq!(
+        java("a.b().n += 1;"),
+        "let `(value 1)` = a.b(); set `(value 1)`.n = `(value 1)`.n + 1"
+    );
+    // What is not understood hides no call.
+    assert_eq!(
+        java("x = a.b() | c;"),
+        r#"set x = { do a.b(); do hole("operator |") }"#
+    );
+    assert_eq!(
+        java("x |= a.b();"),
+        r#"set x = { do a.b(); do hole("operator |=") }"#
+    );
+    assert_eq!(
+        java("x = new A(b()) { int c = d(); int e() { } };"),
+        r#"set x = { do b(); do d(); do hole("anonymous class") }"#
+    );
+    assert_eq!(kotlin("x = -a.b()"), "set x = -a.b()");
+}

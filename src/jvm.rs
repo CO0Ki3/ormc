@@ -10,6 +10,58 @@ use crate::program::{File, Literal, Span, TypeRef};
 /// Functions that Kotlin has on every value.
 pub const SCOPE: [&str; 6] = ["let", "run", "apply", "also", "takeIf", "takeUnless"];
 
+/// Methods that do something with every element.
+const EACH: [&str; 18] = [
+    "forEach",
+    "onEach",
+    "map",
+    "mapNotNull",
+    "mapToObj",
+    "flatMap",
+    "filter",
+    "peek",
+    "associate",
+    "associateBy",
+    "associateWith",
+    "groupBy",
+    "sumOf",
+    "any",
+    "anyMatch",
+    "all",
+    "allMatch",
+    "forEachIndexed",
+];
+
+/// The methods of functions, by which interface they have.
+const CALLS: [&str; 14] = [
+    "invoke",
+    "get",
+    "apply",
+    "call",
+    "accept",
+    "test",
+    "run",
+    "execute",
+    "applyAsInt",
+    "applyAsLong",
+    "getAsInt",
+    "getAsLong",
+    "getAsBoolean",
+    "compare",
+];
+
+/// Methods that ask every element something and give no list of them.
+const ASKS: [&str; 8] = [
+    "anyMatch",
+    "allMatch",
+    "noneMatch",
+    "any",
+    "all",
+    "none",
+    "sumOf",
+    "mapToInt",
+];
+
 const NOT_NULL: [&str; 9] = [
     "int", "long", "boolean", "double", "float", "short", "byte", "char", "Pageable",
 ];
@@ -29,7 +81,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     ) -> Value<'p, L::Part> {
         match object {
             Value::List(id) => self.list_call(id, name, args, span),
-            Value::Function(_) if matches!(name, "invoke" | "get" | "apply" | "call") => {
+            Value::Function(_) if CALLS.contains(&name) => {
                 let args = args.into_iter().map(|(_, v)| v).collect();
                 self.apply(&object, args)
             }
@@ -61,6 +113,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         self.set_field(o, &property, value.clone());
                         return Value::Unit;
                     }
+                }
+                if let Some(value) = L::call_open(self, o, name, &args, span) {
+                    return value;
                 }
                 if L::FIELDS {
                     o.fields.borrow_mut().remove(MADE);
@@ -162,7 +217,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         {
             return Value::Bool(test);
         }
-        let text = self.text(&object);
+        let text = match &object {
+            Value::Choice(items) if items.len() > 1 => format!("({})", self.text(&object)),
+            object => self.text(object),
+        };
         // Getters read like the property.
         if args.is_empty()
             && let Some(rest) = name.strip_prefix("get")
@@ -172,6 +230,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         let about = matches!(object, Value::Symbol(_) | Value::Object(_)).then(|| text.clone());
         // What it does with every element, it does to an unknown number of them.
+        let round = match EACH.contains(&name) {
+            true => format!("for each of {}", text.trim_end_matches(".stream()")),
+            false => format!("whenever {text}.{name} runs it"),
+        };
+        L::round(self, &round);
         self.enter_loop();
         let value = self.opaque(&format!("{text}.{name}"), about, args, span);
         self.leave_loop();
@@ -194,6 +257,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     ) -> Value<'p, L::Part> {
         let items = self.lists[id].clone();
         let function = args.first().map(|(_, v)| v.clone());
+        // Nobody knows how many there are, but what each of them is.
+        if let ("map" | "forEach", Some(f)) = (name, &function)
+            && let Some(element) = L::filled_with(self, id)
+        {
+            let text = format!("for each of {}", self.text(&element));
+            L::round(self, &text);
+            self.enter_loop();
+            let new = self.apply_with(f, None, vec![element], Some(name));
+            self.leave_loop();
+            if name == "forEach" {
+                return Value::Unit;
+            }
+            let list = self.list(vec![unknown("a loop adds to it")]);
+            if let Value::List(id) = list {
+                L::filled(self, id, &new);
+            }
+            return list;
+        }
         match (name, function) {
             ("map" | "mapNotNull" | "forEach" | "filter", Some(f)) => {
                 let mut out = vec![];
@@ -299,6 +380,18 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.list_plus(&list, &value)
                     .unwrap_or_else(|| unknown("plus() of a list"))
             }
+            ("peek" | "onEach", Some(f)) => {
+                self.for_each(items, &f, name);
+                Value::List(id)
+            }
+            (_, Some(f @ Value::Function(_))) if ASKS.contains(&name) => {
+                let all = Value::List(id);
+                self.for_each(items, &f, name);
+                if self.is_part(&all) {
+                    return unknown(format!("{name}() of a list"));
+                }
+                symbol(format!("{}.{name}({})", self.text(&all), self.text(&f)))
+            }
             _ => {
                 let all = Value::List(id);
                 // Whatever these do with it, there can be more in it than before.
@@ -324,6 +417,20 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
     }
 
+    fn for_each(
+        &mut self,
+        items: Vec<(Guard, Value<'p, L::Part>)>,
+        f: &Value<'p, L::Part>,
+        name: &str,
+    ) {
+        for (guard, item) in items {
+            let path = self.path.clone();
+            self.path = path.clone().and(guard);
+            self.apply_with(f, None, vec![item], Some(name));
+            self.path = path;
+        }
+    }
+
     /// Functions that need no import.
     pub fn builtin(
         &mut self,
@@ -339,6 +446,25 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let items = values(args).into_iter();
                 let items = items.map(|v| (self.is_null(&v).negate(), v)).collect();
                 self.guarded_list(items)
+            }
+            // The function gives the text of the error, or throws one itself.
+            "require" | "check" | "requireNotNull" | "checkNotNull"
+                if matches!(&args[..], [_, (_, Value::Function(_))]) =>
+            {
+                let fails = match name.ends_with("NotNull") {
+                    true => self.is_null(&args[0].1),
+                    false => self.truth(&args[0].1).negate(),
+                };
+                let mut args = values(args);
+                let function = args.pop().unwrap_or(Value::Null);
+                let path = self.path.clone();
+                self.path = path.clone().and(fails);
+                self.apply(&function, vec![]);
+                self.path = path;
+                match name.ends_with("NotNull") {
+                    true => args.pop().unwrap_or(Value::Null),
+                    false => Value::Unit,
+                }
             }
             "with" if args.len() == 2 => {
                 let mut args = values(args);

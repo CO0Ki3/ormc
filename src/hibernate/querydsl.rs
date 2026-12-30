@@ -2,19 +2,23 @@
 
 use super::criteria::{Spec, Typed};
 use super::mapping::Model;
+use super::order::Recorder;
 use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
+use super::session::{Inlined, Sessions, Tx};
 use super::sql;
 use super::text::{Entities, Piece, Rope};
 use crate::eval::{
-    self, Interpreter, Library, Object, Statements, Value, choice, lower_first, symbol, unknown,
+    self, Interpreter, Library, Object, Reach, STEPS, Sent, Statements, Value, choice, lower_first,
+    symbol, unknown,
 };
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
-use crate::names::{Callee, Names, Type, last, parent};
+use crate::names::{Callee, Names, Type, is_last, last, parent};
 use crate::program::{
     BinaryOp, File, FileId, Function, Literal, Program, Span, TypeDecl, TypeRef, UnaryOp,
 };
 use crate::report::{Dialect, Load, Statement};
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -35,14 +39,24 @@ pub struct QueryDsl<'p> {
     pub rows: HashMap<String, String>,
     /// The names of the repositories, and the functions that run in a transaction.
     pub repositories: HashSet<String>,
-    pub transactional: HashMap<*const Function, bool>,
+    pub transactional: HashMap<*const Function, Tx>,
     /// The functions with calls of them, and the files that have queries, or inherit some.
     callers: HashSet<*const Function>,
     queries_in: HashSet<*const File>,
     /// Embedded values with the object that they are in and their name there.
     pub embedded: Vec<(Object<'p, Part>, Object<'p, Part>, String)>,
-    /// The objects that the session has, and what happened to them since.
-    pub tracked: Vec<super::calls::Tracked<'p>>,
+    /// What the sessions have, and what waits in them.
+    pub sessions: Sessions<'p>,
+    /// Functions that others call.
+    pub inlined: Inlined,
+    /// What the repositories declare, once somebody asks, and the tables that it needs.
+    pub declared: Rc<OnceCell<Vec<Sent>>>,
+    pub reaches: HashMap<(String, Span), Vec<(Guard, Reach)>>,
+    /// Writes down the order of all that is sent, if somebody asks for that.
+    pub order: Option<Recorder>,
+    /// The functions that lead to something that is sent, for the order.
+    pub reaching: HashSet<*const Function>,
+    pub tangles: super::session::Tangles,
     /// What a function made from each element, by the text of the list that this gives.
     pub mapped: HashMap<String, V<'p>>,
     /// What loops add to lists, by the numbers of those.
@@ -53,6 +67,10 @@ pub struct QueryDsl<'p> {
     left_out: HashSet<*const File>,
     /// Whether calls without a query are not looked at in the present function.
     pub is_quiet: bool,
+    /// Whether nobody looks at what a flush writes.
+    pub is_plain: bool,
+    /// The entities in the rows of queries that select several things, by the text of the rows.
+    inner: HashMap<String, Vec<String>>,
     /// Whether the present function is only followed for them.
     only_calls: bool,
     /// The one that is looked at, such as `Carts.save`.
@@ -79,6 +97,8 @@ pub enum Part {
     Builder(usize),
     /// An `EntityManager` or a `Session`.
     Manager,
+    /// A `TransactionTemplate`
+    Template,
     /// A `CriteriaBuilder`
     Criteria,
     /// What an entity manager makes, by its number.
@@ -93,6 +113,9 @@ pub enum Part {
     /// A value with the number of the list that it is looked for in.
     In(Rc<Expr>, usize),
 }
+
+/// Steps for the conditions of a function with all that it calls.
+const ORDER: usize = 60_000;
 
 pub type V<'p> = Value<'p, Part>;
 pub type Args<'p> = eval::Args<'p, Part>;
@@ -115,6 +138,15 @@ impl Statements for Hibernate {
             kind: ClauseKind::Lock(mode.into()),
             span,
         });
+    }
+
+    fn reach(&self, yes: &BTreeSet<Atom>) -> Reach {
+        let query = super::lower::lower(
+            &self.query.choose(yes),
+            &self.model,
+            super::words(Dialect::MySql),
+        );
+        sql::tables(&query).map_or(Reach::Unknown, Reach::Tables)
     }
 
     fn ir(&self) -> String {
@@ -156,6 +188,16 @@ struct Cleanup {
 impl Statements for Cleanup {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         self.of.atoms(out);
+    }
+
+    fn reach(&self, yes: &BTreeSet<Atom>) -> Reach {
+        match self.of.reach(yes) {
+            Reach::Tables(mut tables) => {
+                tables.insert(self.table.clone());
+                Reach::Tables(tables)
+            }
+            other => other,
+        }
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
@@ -439,6 +481,36 @@ impl<'p> QueryDsl<'p> {
             .count()
     }
 
+    /// Follows everything that leads to something that is sent, and writes down the order.
+    pub fn follow_all(&mut self, program: &'p Program, traces: super::order::Traces) {
+        let names = Names::new(program);
+        let is_out = |file: &File| self.left_out.contains(&(file as *const File));
+        let is_near = |id: usize| {
+            let mut lineage = names.lineage(names.types[id]).into_iter();
+            lineage.any(|t| {
+                self.has_queries(t.file)
+                    || super::calls::uses_repository(t.file, &self.repositories)
+            })
+        };
+        let (callers, repositories) = (&self.callers, &self.repositories);
+        self.reaching = super::calls::reaching(&names, callers, repositories, &is_out, &is_near);
+        self.order = Some(Recorder::new(traces));
+    }
+
+    /// Whether a function leads to something that is sent, for the order.
+    pub fn leads_somewhere(&self, function: &Function) -> bool {
+        self.reaching.contains(&(function as *const Function))
+    }
+
+    /// Whether it is a test and there is something else.
+    pub fn is_left_out(&self, file: &File) -> bool {
+        self.left_out.contains(&(file as *const File))
+    }
+
+    fn reaches(&self, file: &File) -> bool {
+        self.order.is_some() && has_one(file, &self.reaching)
+    }
+
     /// Whether a text is older than a loop that is being followed.
     pub fn is_old_text(&self, id: usize) -> bool {
         self.loops.last().is_some_and(|(.., texts)| id < *texts)
@@ -471,7 +543,7 @@ impl<'p> QueryDsl<'p> {
                 classes.entry(key.clone()).or_insert(ty.id);
             }
         }
-        let transactional = super::calls::transactional(&names);
+        let transactional = super::session::transactional(&names);
         QueryDsl {
             named: super::mapping::named_queries(&names),
             callers: super::calls::callers(&names, &model, &transactional, &repositories, &|id| {
@@ -486,13 +558,21 @@ impl<'p> QueryDsl<'p> {
             queries_in,
             left_out,
             is_quiet: false,
+            is_plain: false,
+            inner: HashMap::new(),
             only_calls: false,
             called: String::new(),
             repositories,
             transactional,
             kept: vec![],
             rows: HashMap::new(),
-            tracked: vec![],
+            sessions: Sessions::default(),
+            inlined: Inlined::default(),
+            declared: Rc::default(),
+            reaches: HashMap::new(),
+            order: None,
+            reaching: HashSet::new(),
+            tangles: Default::default(),
             embedded: vec![],
             mapped: HashMap::new(),
             filled: HashMap::new(),
@@ -508,6 +588,16 @@ impl<'p> QueryDsl<'p> {
             loops: vec![],
         }
     }
+}
+
+/// Whether one of these functions is in the file.
+fn has_one(file: &File, all: &HashSet<*const Function>) -> bool {
+    fn has(decl: &TypeDecl, all: &HashSet<*const Function>) -> bool {
+        let mut own = decl.functions.iter().chain(&decl.constructors);
+        own.any(|f| all.contains(&(f as *const Function))) || decl.types.iter().any(|t| has(t, all))
+    }
+    let mut outside = file.functions.iter();
+    outside.any(|f| all.contains(&(f as *const Function))) || file.types.iter().any(|t| has(t, all))
 }
 
 impl<'p> Library<'p> for QueryDsl<'p> {
@@ -527,25 +617,62 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
+        if me.library.order.is_some() {
+            return me.library.reaches(file);
+        }
+        // A service can name neither a repository nor a query, if it asks a reader.
         super::calls::uses_repository(file, &me.library.repositories)
             || makes_queries(&me.library.model, file)
+            || !file.path.ends_with(".py") && has_one(file, &me.library.callers)
     }
 
     fn can_send(me: &Interpreter<'p, Self>, file: &File, function: &Function) -> bool {
+        if me.library.order.is_some() {
+            return me.library.reaching.contains(&(function as *const Function));
+        }
         me.library.has_queries(file) || me.library.has_calls(file, function)
     }
 
     fn is_aside(me: &Interpreter<'p, Self>, file: &'p File, own: bool) -> bool {
+        // The order has what others send as well.
+        if me.library.order.is_some() {
+            return false;
+        }
         // What only has calls is of interest for what it gives back, if it is reported on
         // its own.
         !me.is_relevant(file) || (own || me.library.is_quiet) && !me.library.has_queries(file)
     }
 
+    fn skips(me: &mut Interpreter<'p, Self>, callee: Callee<'p>) -> bool {
+        me.is_tangled(callee.function)
+    }
+
+    fn tries_again(me: &mut Interpreter<'p, Self>) -> bool {
+        std::mem::take(&mut me.library.tangles.again)
+    }
+
+    fn recurses(me: &mut Interpreter<'p, Self>, callee: Callee<'p>) -> bool {
+        me.calls_itself(callee.function)
+    }
+
+    fn steps(me: &Interpreter<'p, Self>) -> usize {
+        match me.library.order.is_some() {
+            true => 2 * STEPS,
+            false => STEPS,
+        }
+    }
+
     fn budget(me: &Interpreter<'p, Self>) -> usize {
-        // It is followed again without the calls if this is not enough.
-        match me.library.is_quiet {
-            true => Self::TANGLE,
-            false => Self::TANGLE / 3,
+        if me.library.order.is_some() {
+            return ORDER;
+        }
+        // If this is not enough, it is followed again without what a flush writes, and then
+        // without the calls.
+        match (me.library.is_quiet, me.library.is_plain) {
+            (true, _) => Self::TANGLE,
+            (false, false) => Self::TANGLE / 2,
+            // Only a few functions need that, and nothing else has their calls.
+            (false, true) => 3 * Self::TANGLE,
         }
     }
 
@@ -553,24 +680,44 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         !me.library.is_quiet
     }
 
-    fn begin(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, _owner: Option<Type<'p>>) {
-        me.library.is_quiet = !me.library.has_calls(callee.file, callee.function);
+    fn begin(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, owner: Option<Type<'p>>) {
+        let function = callee.function;
+        let tx = me.library.transactional.get(&(function as *const Function));
+        let tx = tx.filter(|_| !function.is_private).cloned();
+        let name = match owner {
+            Some(ty) => format!("{}.{}", ty.decl.name, function.name),
+            None => function.name.clone(),
+        };
+        me.library.sessions.begin(tx, name, function.span);
+        me.library.tangles.tries = 0;
+        let is_order = me.library.order.is_some();
+        me.library.is_quiet = !is_order && !me.library.has_calls(callee.file, callee.function);
         me.library.only_calls = !me.library.has_queries(callee.file);
+        me.library.is_plain = false;
     }
 
-    fn simplify(me: &mut Interpreter<'p, Self>, callee: Callee<'p>) -> Option<Box<dyn Statements>> {
+    fn simplify(
+        me: &mut Interpreter<'p, Self>,
+        callee: Callee<'p>,
+    ) -> Option<Vec<Box<dyn Statements>>> {
+        let is_long = me.is_long();
         let library = &mut me.library;
-        if library.is_quiet || library.only_calls {
+        if library.is_quiet || library.order.is_some() {
+            return None;
+        }
+        // What waits for a flush is worked out next to the code, and that is given up first.
+        if !library.is_plain && !is_long {
+            library.is_plain = true;
+            return Some(vec![]);
+        }
+        if library.only_calls {
             return None;
         }
         // No query gets lost since somebody looks at the calls as well.
         library.is_quiet = true;
         let why = "the calls such as save and findById, with which there is too much to follow";
-        Some(super::calls::unfollowed(
-            &library.model,
-            why,
-            callee.function.span,
-        ))
+        let span = callee.function.span;
+        Some(vec![super::calls::unfollowed(&library.model, why, span)])
     }
 
     fn too_large(&self, why: &str, span: Span) -> Box<dyn Statements> {
@@ -590,7 +737,12 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         self.specs.clear();
         self.kept.clear();
         self.rows.clear();
-        self.tracked.clear();
+        self.inner.clear();
+        self.sessions.reset(match self.order.is_some() {
+            true => ORDER,
+            false => Self::TANGLE / 3,
+        });
+        self.order.iter_mut().for_each(Recorder::reset);
         self.embedded.clear();
         self.mapped.clear();
         self.filled.clear();
@@ -600,10 +752,76 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     fn enter_loop(&mut self) {
         let sizes = (self.queries.len(), self.builders.len(), self.texts.len());
         self.loops.push(sizes);
+        let guard = self.sessions.next_loop.1.clone();
+        let order = self.order.as_mut();
+        let level = order.map_or(0, |order| {
+            order.open(guard);
+            order.level() - 1
+        });
+        self.sessions.enter_loop(level);
     }
 
     fn leave_loop(&mut self) {
         self.loops.pop();
+        self.sessions.leave_loop();
+    }
+
+    fn round(me: &mut Interpreter<'p, Self>, text: &str) {
+        let guard = match me.library.order.is_some() {
+            true => me.path.clone().and(me.given.clone()),
+            false => Guard::ALWAYS,
+        };
+        let text = match text.contains("unknown (") {
+            true => "for each of what is in a list",
+            false => text,
+        };
+        me.library.sessions.next_loop = (text.into(), guard);
+    }
+
+    fn round_ends(me: &mut Interpreter<'p, Self>) {
+        me.end_loop();
+    }
+
+    fn enter(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, this: &Option<V<'p>>, own: bool) {
+        me.enter_function(callee, this, own);
+    }
+
+    fn leave(me: &mut Interpreter<'p, Self>, _callee: Callee<'p>, thrown: &Guard) {
+        me.leave_function(thrown);
+    }
+
+    fn call_open(
+        me: &mut Interpreter<'p, Self>,
+        object: &Object<'p, Part>,
+        name: &str,
+        args: &Args<'p>,
+        _span: Span,
+    ) -> Option<V<'p>> {
+        me.fills_target(object, name, args);
+        me.call_open_method(object, name, args)
+    }
+
+    fn throws(me: &mut Interpreter<'p, Self>, error: &'p crate::program::Expr, file: &'p File) {
+        me.throws_error(error, file);
+    }
+
+    fn trying(me: &Interpreter<'p, Self>) -> usize {
+        me.risks()
+    }
+
+    fn caught(me: &mut Interpreter<'p, Self>, before: usize, span: Span) {
+        me.caught_error(before, span);
+    }
+
+    fn sends(
+        me: &mut Interpreter<'p, Self>,
+        query: Box<dyn Statements>,
+        span: Span,
+    ) -> Option<Box<dyn Statements>> {
+        if !me.library.is_quiet && query.is_query() {
+            me.before_query(&*query, me.place(span));
+        }
+        me.record_query(query, span)
     }
 
     fn typed(me: &Interpreter<'p, Self>, file: &File, ty: &TypeRef, text: &str) -> Option<V<'p>> {
@@ -614,6 +832,9 @@ impl<'p> Library<'p> for QueryDsl<'p> {
                 return Some(Value::Part(Part::Manager));
             }
             "CriteriaBuilder" => return Some(Value::Part(Part::Criteria)),
+            "TransactionTemplate" | "TransactionOperations" => {
+                return Some(Value::Part(Part::Template));
+            }
             _ => {}
         }
         if let Some(entity) = me.q_type(file, name) {
@@ -630,6 +851,29 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         jvm::nullable(file, ty)
     }
 
+    /// A parameter for an entity manager gets one, wherever that comes from.
+    fn arguments(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, args: Args<'p>) -> Args<'p> {
+        let params = &callee.function.params;
+        let args = args.into_iter().enumerate().map(|(i, (name, value))| {
+            let param = match &name {
+                Some(name) => params.iter().find(|p| p.name == *name),
+                None => params.get(i),
+            };
+            let typed = match (&value, param.and_then(|p| p.ty.as_ref())) {
+                (Value::Symbol(one), Some(ty)) => Self::typed(me, callee.file, ty, &one.text),
+                _ => None,
+            };
+            let is_known = matches!(
+                typed,
+                Some(Value::Part(
+                    Part::Manager | Part::Factory | Part::Template | Part::Criteria
+                ))
+            );
+            (name, typed.filter(|_| is_known).unwrap_or(value))
+        });
+        args.collect()
+    }
+
     fn text(me: &Interpreter<'p, Self>, part: &Part) -> String {
         match part {
             Part::Expr(Expr::Param(text)) => text.clone(),
@@ -639,6 +883,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
             Part::Query(_) => "a query".into(),
             Part::Builder(_) => "a builder".into(),
             Part::Manager => "the entity manager".into(),
+            Part::Template => "the transaction template".into(),
             Part::Criteria => "the criteria builder".into(),
             Part::Typed(_) => "a query".into(),
             Part::Text(rope) => rope_text(rope),
@@ -688,6 +933,31 @@ impl<'p> Library<'p> for QueryDsl<'p> {
             }
             _ => None,
         }
+    }
+
+    /// Which of two numbers in the code is larger is no question.
+    fn binary(
+        _me: &mut Interpreter<'p, Self>,
+        op: BinaryOp,
+        left: &V<'p>,
+        right: &V<'p>,
+    ) -> Option<V<'p>> {
+        let number = |value: &V<'p>| match value {
+            Value::Literal(Literal::Number(n)) => n.parse::<i64>().ok(),
+            _ => None,
+        };
+        let (left, right) = (number(left)?, number(right)?);
+        let holds = match op {
+            BinaryOp::Lt => left < right,
+            BinaryOp::Le => left <= right,
+            BinaryOp::Gt => left > right,
+            BinaryOp::Ge => left >= right,
+            _ => return None,
+        };
+        Some(Value::Bool(match holds {
+            true => Guard::ALWAYS,
+            false => Guard::NEVER,
+        }))
     }
 
     fn unary(_me: &mut Interpreter<'p, Self>, op: UnaryOp, part: &Part) -> Option<V<'p>> {
@@ -785,6 +1055,17 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         me.has_member(object, name)
     }
 
+    /// `findById(id)` in a method of a repository, or in a function that extends it.
+    fn own_call(
+        me: &mut Interpreter<'p, Self>,
+        this: &Object<'p, Part>,
+        name: &str,
+        args: &[(Option<String>, V<'p>)],
+        span: Span,
+    ) -> Option<V<'p>> {
+        me.repository_call(&Value::Object(this.clone()), name, &args.to_vec(), span)
+    }
+
     fn call(
         me: &mut Interpreter<'p, Self>,
         object: V<'p>,
@@ -792,7 +1073,19 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         args: Args<'p>,
         span: Span,
     ) -> V<'p> {
-        me.call_member(object, name, args, span)
+        // A name in capitals looks like a constant.
+        let object = match object {
+            Value::Constant(name, None) if name == "UUID" => Value::Type(name),
+            object => object,
+        };
+        match me.call_member(object, name, args, span) {
+            // A text is never null.
+            Value::Symbol(text) if name == "toString" => Value::Symbol(eval::Symbol {
+                nullable: false,
+                ..text
+            }),
+            value => value,
+        }
     }
 
     fn call_function(
@@ -811,8 +1104,11 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         }
         // `import static ...JPAExpressions.select`
         let of = file.imports.iter().find_map(|i| {
+            if i.wildcard || !is_last(&i.path, name) {
+                return None;
+            }
             let of = parent(&i.path);
-            (!i.wildcard && last(&i.path) == name && !of.is_empty()).then(|| last(of).to_string())
+            (!of.is_empty()).then(|| last(of).to_string())
         });
         let library = [
             "JPAExpressions",
@@ -882,17 +1178,35 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         me.read_member(object, name)
     }
 
+    fn symbol_member(me: &mut Interpreter<'p, Self>, text: &str, name: &str) -> Option<V<'p>> {
+        me.inner_object(text, name)
+    }
+
     fn element_of(me: &mut Interpreter<'p, Self>, text: &str) -> Option<V<'p>> {
-        me.row_or_made(text, "a value of")
+        // The last name is what is done to it, and `map` only makes something else after that.
+        let list = text
+            .rsplit_once('.')
+            .filter(|(_, name)| !name.contains('('));
+        me.row_or_made(list.map_or(text, |(list, _)| list), text, "a value of")
     }
 
     fn elements(me: &mut Interpreter<'p, Self>, values: &V<'p>, _span: Span) -> Option<V<'p>> {
         let text = me.text(values);
-        me.row_or_made(&text, "each of")
+        me.row_or_made(&text, &text, "each of")
     }
 
     fn gives(me: &mut Interpreter<'p, Self>, text: &str, value: &V<'p>) {
         me.library.mapped.insert(text.into(), value.clone());
+    }
+
+    fn filled_with(me: &Interpreter<'p, Self>, list: usize) -> Option<V<'p>> {
+        let all = me.library.filled.get(&list)?;
+        let is_open = |(_, v): &(Guard, V<'p>)| matches!(v, Value::Unknown(_));
+        let is_one = !me.library.is_quiet && me.lists[list].iter().all(is_open);
+        match &all[..] {
+            [one @ Value::Object(_)] if is_one => Some(one.clone()),
+            _ => None,
+        }
     }
 
     fn filled(me: &mut Interpreter<'p, Self>, list: usize, value: &V<'p>) {
@@ -911,7 +1225,8 @@ impl<'p> Library<'p> for QueryDsl<'p> {
 
     fn finish(me: &mut Interpreter<'p, Self>, callee: Option<Callee<'p>>, _value: V<'p>) {
         if let Some(callee) = callee {
-            me.tell_changes(callee.function);
+            me.end_root(callee.function);
+            me.finish_order(callee.function);
         }
     }
 
@@ -1056,6 +1371,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             Value::Part(Part::Manager) => self.manager_call(name, args, span),
             Value::Part(Part::Typed(id)) => self.typed_call(id, name, args, span),
             Value::Part(Part::Criteria) => self.builder_method(name, &args, span),
+            Value::Part(Part::Template) => self.template_call(name, args, span),
             Value::Part(Part::Building(id)) => self.building_call(id, name, args),
             Value::Part(Part::Text(ref rope)) => match name {
                 "toString" | "trim" | "trimIndent" | "strip" | "intern" => object,
@@ -1102,9 +1418,50 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 self.paginate(&args, span)
             }
             object => {
+                // `context.getBean(EntityManager.class)`
+                if let ("getBean", Some((_, Value::Type(ty)))) = (name, args.last())
+                    && let Some(ty) = ty.strip_suffix(" class")
+                    && let Some(file) = self.file(self.place(span))
+                {
+                    let ty = TypeRef {
+                        name: ty.into(),
+                        args: vec![],
+                        nullable: false,
+                    };
+                    return self.typed(file, Some(&ty), &lower_first(last(&ty.name)));
+                }
+                // `modelMapper.map(request, cart)`
+                if let ("map", [_, (_, target)]) = (name, &args[..]) {
+                    self.fills(target);
+                }
+                if name == "setRollbackOnly" {
+                    self.mark_undone();
+                }
                 if let Value::Symbol(list) = &object {
-                    let text = list.text.clone();
-                    self.changes_list(&text, name);
+                    let list = list.text.clone();
+                    // `row.getCart()`, and `row.get(cart)` of a tuple.
+                    let property = match (name.strip_prefix("get"), args.first()) {
+                        (Some(rest), None) => Some(lower_first(rest)),
+                        (Some(""), Some((_, Value::Part(Part::Expr(e))))) => {
+                            let entity = self.entity_of(e);
+                            let entity = entity.and_then(|e| self.library.model.entities.get(&e));
+                            entity.map(|e| lower_first(last(&e.class)))
+                        }
+                        _ => None,
+                    };
+                    if let Some(inner) = property.and_then(|p| self.inner_object(&list, &p)) {
+                        return inner;
+                    }
+                    self.changes_list(&list, name, &args);
+                    let texts: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
+                    let text = format!("{list}.{name}({})", texts.join(", "));
+                    if let Some(element) = self.element(&list, name, &text) {
+                        // What is looked for can send something as well.
+                        if args.iter().any(|(_, v)| matches!(v, Value::Function(_))) {
+                            self.jvm_call(object, name, args, span);
+                        }
+                        return element;
+                    }
                 }
                 if let Value::Object(o) = &object
                     && super::calls::is_optional(name)
@@ -1363,15 +1720,73 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         });
     }
 
-    fn sent_as(&mut self, query: Query, span: Span) -> V<'p> {
+    /// The entity whose objects a query gives, if it gives nothing else.
+    pub fn rows_entity(&self, query: &Query) -> Option<String> {
         let selected = query.clauses.iter().rev().find_map(|c| match &c.kind {
             ClauseKind::Select(items) => Some(items.clone()),
             _ => None,
         });
-        let entity = match selected.as_deref() {
-            Some([one]) => self.entity_of(one),
+        // A query that does not say what it selects gives what it is from.
+        let from = query.clauses.iter().filter_map(|c| match &c.kind {
+            ClauseKind::From(one) => Some(one.clone()),
             _ => None,
+        });
+        match selected.unwrap_or_else(|| from.collect()).as_slice() {
+            [one] => self.entity_of(one),
+            _ => None,
+        }
+    }
+
+    /// Rows of several things can have objects in them, which the session has as well.
+    pub fn remember_inner(&mut self, query: &Query, span: Span) {
+        fn flat<'e>(items: &'e [Expr], out: &mut Vec<&'e Expr>) {
+            for item in items {
+                match item {
+                    Expr::Tuple(inner) => flat(inner, out),
+                    item => out.push(item),
+                }
+            }
+        }
+        let mut all = vec![];
+        for clause in &query.clauses {
+            if let ClauseKind::Select(items) = &clause.kind {
+                flat(items, &mut all);
+            }
+        }
+        let is_whole = |e: &&&Expr| matches!(e, Expr::Var(_) | Expr::Path(..));
+        let inner = all
+            .iter()
+            .filter(is_whole)
+            .filter_map(|e| self.entity_of(e));
+        let inner: Vec<String> = inner.collect();
+        if all.len() > 1 && !inner.is_empty() {
+            let text = format!("the result of line {}", span.line);
+            self.library.inner.insert(text, inner);
+        }
+    }
+
+    /// `row.getCart()` and `row.cart`, if the query of the row has selected a cart.
+    fn inner_object(&mut self, row: &str, property: &str) -> Option<V<'p>> {
+        if self.library.is_quiet || self.library.inner.is_empty() {
+            return None;
+        }
+        let mut all = self.library.inner.iter();
+        let (_, entities) = all.find(|(text, _)| {
+            // Line 1 is not line 12.
+            row.split_once(&***text)
+                .is_some_and(|(_, rest)| !rest.starts_with(|c: char| c.is_ascii_digit()))
+        })?;
+        let is_it = |key: &&String| {
+            let class = self.library.model.entities.get(*key).map(|e| &*e.class);
+            class.is_some_and(|class| lower_first(last(class)) == property)
         };
+        let entity = entities.iter().find(is_it)?.clone();
+        Some(self.found(&entity, format!("{row}.{property}"), false))
+    }
+
+    fn sent_as(&mut self, query: Query, span: Span) -> V<'p> {
+        let entity = self.rows_entity(&query);
+        self.remember_inner(&query, span);
         if let Some(entity) = entity {
             let text = format!("the result of line {}", span.line);
             self.library.rows.insert(text, entity);
@@ -1669,6 +2084,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             if name == "new" {
                 return self.construct(ty, args, found.file, span);
             }
+            // `Cart.Item(...)` in Kotlin.
+            if name.starts_with(char::is_uppercase) && ty.starts_with(char::is_uppercase) {
+                let path = format!("{ty}.{name}");
+                let inner = self.names.type_within(found.file, &path);
+                if inner.is_some_and(|inner| inner.outer == Some(found.id)) {
+                    return self.construct(&path, args, found.file, span);
+                }
+            }
             if let Some(callee) = self.names.method(found, name, args.len()) {
                 let this = matches!(found.decl.kind, crate::program::TypeKind::Object)
                     .then(|| self.object(found, "this".into(), false));
@@ -1679,6 +2102,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             {
                 return builder;
             }
+        }
+        if name == "copyProperties" {
+            self.copies_into(ty, &args, span);
         }
         let exprs = self.exprs(&args);
         let text = match args.last() {
@@ -1792,6 +2218,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 Value::Part(Part::Builder(self.library.builders.len() - 1))
             }
             "JPAQueryFactory" | "JPQLQueryFactory" => Value::Part(Part::Factory),
+            "TransactionTemplate" => Value::Part(Part::Template),
             "StringBuilder" | "StringBuffer" => {
                 let start = args.first().and_then(|(_, v)| self.rope(v));
                 self.library.texts.push(start.unwrap_or_default());

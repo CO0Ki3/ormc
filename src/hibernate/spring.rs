@@ -127,6 +127,13 @@ pub fn is_reported(function: &Function) -> bool {
     is_written.is_some() || !OWN.contains(&&*function.name) && Name::read(&function.name).is_some()
 }
 
+/// Whether a declared method loads rows and deletes them one by one, since its name says so.
+pub fn is_delete(function: &Function) -> bool {
+    let is_written = annotation(function, "Query").or(annotation(function, "NativeQuery"));
+    let name = Name::read(&function.name);
+    is_written.is_none() && name.is_some_and(|name| matches!(name.action, Action::Delete))
+}
+
 struct Repository<'a, 'p> {
     names: &'a Names<'p>,
     model: &'a Rc<Model>,

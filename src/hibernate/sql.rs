@@ -11,6 +11,7 @@ pub use dialect::{Dialect, MySql, PostgreSql};
 pub use print::print;
 
 use crate::program::Span;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 pub enum Query {
@@ -249,6 +250,123 @@ pub enum Expr {
     },
     Cast(Box<Expr>, Type),
     Now(Clock),
+}
+
+/// The names of all tables that a statement reads or writes. Nothing if that is not known.
+pub fn tables(query: &Query) -> Option<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    match query {
+        Query::Select(select) => {
+            if select.from.is_empty() {
+                return None;
+            }
+            of_select(select, &mut out);
+        }
+        Query::Update {
+            from,
+            set,
+            filter,
+            holes: _,
+        } => {
+            from.iter().for_each(|from| of_from(from, &mut out));
+            let values = set.iter().map(|(_, value)| value);
+            values.chain(filter).for_each(|e| of_expr(e, &mut out));
+        }
+        Query::Delete {
+            from,
+            filter,
+            holes: _,
+        } => {
+            from.iter().for_each(|from| of_from(from, &mut out));
+            filter.iter().for_each(|e| of_expr(e, &mut out));
+        }
+        Query::Insert { into: table, .. }
+        | Query::UpdateRow { of: table, .. }
+        | Query::DeleteRow { from: table, .. } => {
+            out.insert(table.name.clone());
+        }
+        Query::Text(_) => return None,
+    }
+    Some(out)
+}
+
+fn of_select(select: &Select, out: &mut BTreeSet<String>) {
+    select.from.iter().for_each(|from| of_from(from, out));
+    let orders = select.orders.iter().map(|order| &order.value);
+    let all = select.columns.iter().chain(&select.filter);
+    let all = all
+        .chain(&select.groups)
+        .chain(&select.having)
+        .chain(orders);
+    all.for_each(|e| of_expr(e, out));
+}
+
+fn of_from(from: &From, out: &mut BTreeSet<String>) {
+    out.insert(from.table.name.name.clone());
+    fn joins(all: &[Join], out: &mut BTreeSet<String>) {
+        for join in all {
+            out.insert(join.table.name.name.clone());
+            join.on.iter().for_each(|e| of_expr(e, out));
+            joins(&join.inside, out);
+        }
+    }
+    joins(&from.joins, out);
+}
+
+fn of_expr(e: &Expr, out: &mut BTreeSet<String>) {
+    let mut all = |items: &[&Expr]| items.iter().for_each(|e| of_expr(e, out));
+    match e {
+        Expr::Column { .. }
+        | Expr::Word(_)
+        | Expr::Text(_)
+        | Expr::Bool(_)
+        | Expr::Param(_)
+        | Expr::Hole(..)
+        | Expr::Now(_) => {}
+        Expr::Compare { left, right, .. } | Expr::Mod(left, right) => all(&[left, right]),
+        Expr::Not(value)
+        | Expr::IsNull { value, .. }
+        | Expr::Negate(value)
+        | Expr::Part(_, value)
+        | Expr::YearMonth(value)
+        | Expr::Substring { text: value, .. }
+        | Expr::Cast(value, _) => all(&[value]),
+        Expr::Between {
+            value, low, high, ..
+        } => all(&[value, low, high]),
+        Expr::Like { value, pattern, .. } => all(&[value, pattern]),
+        Expr::AmongKeys { value, keys } => all(&[value, keys]),
+        Expr::Position { of, inside } => all(&[of, inside]),
+        Expr::In { value, values, .. } => {
+            of_expr(value, out);
+            values.iter().for_each(|e| of_expr(e, out));
+        }
+        Expr::And(items)
+        | Expr::Or(items)
+        | Expr::List(items)
+        | Expr::Math(_, items)
+        | Expr::Pieces(items)
+        | Expr::Concat(items)
+        | Expr::Call { args: items, .. } => items.iter().for_each(|e| of_expr(e, out)),
+        Expr::InQuery { value, query, .. } => {
+            of_expr(value, out);
+            of_select(query, out);
+        }
+        Expr::Exists { query, .. } | Expr::Of { query, .. } | Expr::Query(query) => {
+            of_select(query, out);
+        }
+        Expr::Case {
+            branches,
+            otherwise,
+            ..
+        } => {
+            for (test, value) in branches {
+                of_expr(test, out);
+                of_expr(value, out);
+            }
+            otherwise.iter().for_each(|e| of_expr(e, out));
+        }
+    }
 }
 
 impl Expr {

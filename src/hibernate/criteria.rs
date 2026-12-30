@@ -16,6 +16,8 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct Typed {
     pub of: Of,
+    /// The entity that the code asks for.
+    pub rows: Option<String>,
     pub more: Vec<Clause>,
 }
 
@@ -76,7 +78,7 @@ fn is_sql(text: &str) -> bool {
 }
 
 impl<'p> Interpreter<'p, QueryDsl<'p>> {
-    fn file(&self, span: Span) -> Option<&'p File> {
+    pub fn file(&self, span: Span) -> Option<&'p File> {
         self.program.files.get(span.file.0 as usize)
     }
 
@@ -197,7 +199,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 return self.opaque(&format!("the entity manager.{name}"), None, args, span);
             }
         };
-        self.library.typed.push(Typed { of, more: vec![] });
+        let rows = self.entity_in(args.get(1).map(|(_, v)| v), span);
+        self.library.typed.push(Typed {
+            of,
+            rows,
+            more: vec![],
+        });
         part(Part::Typed(self.library.typed.len() - 1))
     }
 
@@ -235,8 +242,24 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             | "stream"
             | "getResultCount"
             | "scroll" => {
-                self.send_typed(id, span);
-                return symbol(format!("the result of line {}", span.line));
+                let entity = self.send_typed(id, span);
+                let text = format!("the result of line {}", span.line);
+                let Some(entity) = entity.filter(|_| !self.library.is_quiet) else {
+                    return symbol(text);
+                };
+                return match name {
+                    "getSingleResult" | "singleResult" => self.found(&entity, text, false),
+                    "getSingleResultOrNull" | "uniqueResult" => self.found(&entity, text, true),
+                    "uniqueResultOptional" => {
+                        let found = self.found(&entity, text, false);
+                        part(Part::Optional(self.keep(found)))
+                    }
+                    "executeUpdate" | "getResultCount" | "scroll" => symbol(text),
+                    _ => {
+                        self.library.rows.insert(text.clone(), entity);
+                        symbol(text)
+                    }
+                };
             }
             "setHint" => {
                 let hint = args.first().map(|(_, v)| self.text(v));
@@ -263,8 +286,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         same
     }
 
-    fn send_typed(&mut self, id: usize, span: Span) {
-        let Typed { of, more } = self.library.typed[id].clone();
+    /// Also gives the entity whose objects come back.
+    fn send_typed(&mut self, id: usize, span: Span) -> Option<String> {
+        let Typed { of, rows, more } = self.library.typed[id].clone();
+        let asked = rows;
         let model = self.library.model.clone();
         let hole = |why: String| Query {
             verb: Verb::Select,
@@ -308,16 +333,20 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                         more,
                         span,
                     };
-                    return self.send(Box::new(written), span);
+                    self.send(Box::new(written), span);
+                    return asked;
                 };
                 let find = |name: &str| entities.get(name).cloned();
                 super::jpql::parse(&fixed, &model, &find, span).unwrap_or_else(hole)
             }
         };
         query.clauses.extend(more);
+        self.remember_inner(&query, span);
+        let entity = self.rows_entity(&query);
         for one in statements(&model, query) {
             self.send(one, span);
         }
+        entity.or(asked)
     }
 
     /// Which entities the names in the file of a query mean.

@@ -5,21 +5,22 @@
 //! is new, whether the session has it, and what it holds. The code often says so, and what it
 //! does not say becomes a condition.
 
-use super::lower::{self, Held, Known, What};
+use super::lower::{self, Change, Held, Known, Phase, What};
 use super::mapping::{Entity, IdFrom, Model};
 use super::query::Query;
 use super::querydsl::{Args, Hibernate, Part, QueryDsl, V, statements};
+use super::session::{Tx, When};
 use super::spring::{Paging, is_reported, repository_entity};
 use crate::eval::{
-    Interpreter, MADE, Object, Sent, Statements, Value, choice, lower_first, symbol,
+    Interpreter, MADE, Object, Reach, Sent, Statements, Value, choice, lower_first, symbol,
 };
 use crate::guard::{Atom, Guard, Test};
-use crate::names::{Names, Type, last};
+use crate::names::{Callee, Names, Type, last};
 use crate::program::{
-    Annotation, Expr, ExprKind, File, Function, Literal, Node, Span, StmtKind, TypeKind,
+    Annotation, ExprKind, File, Function, Literal, Node, Span, StmtKind, TypeKind,
 };
 use crate::report::{Dialect, Load, Statement};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -35,14 +36,14 @@ const LEFT: &str = "(left)";
 /// Not stored yet.
 const NEW: &str = "new";
 /// It has a row, and whether the session has it is not known.
-const STORED: &str = "stored";
-const LOADED: &str = "loaded";
+pub const STORED: &str = "stored";
+pub const LOADED: &str = "loaded";
 /// The session has a stand-in for it, which is loaded once somebody needs it.
-const REFERENCE: &str = "reference";
+pub const REFERENCE: &str = "reference";
 
 /// What a call does, before it is known whether the object is new.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Verb {
+pub enum Verb {
     Find,
     Save,
     Persist,
@@ -51,29 +52,60 @@ enum Verb {
     DeleteById,
     DeleteFound,
     Remove,
+    /// Nobody calls anything. The flush finds out that something has changed: in some way, in
+    /// the row of the object, or in what its associations hold.
+    Update,
+    FlushRow,
+    FlushRest,
+}
+
+/// The steps that are sent at once, those that wait for the flush, or both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Share {
+    All,
+    Now,
+    Later,
+    /// Only the inserts that wait, or what is left after them.
+    Inserts,
+    Rest,
 }
 
 /// A call for one object, or for each of several.
-struct Call {
+pub struct Call {
     /// `Carts.save`
     name: String,
     model: Rc<Model>,
     verb: Verb,
     entity: String,
     known: Known,
-    is_new: Guard,
+    pub is_new: Guard,
     is_loaded: Guard,
     is_reference: Guard,
     path: String,
     each: bool,
     span: Span,
     known_steps: RefCell<Vec<(What, Dialect, Rc<Steps>)>>,
+    known_cases: OnceCell<Vec<(Guard, What)>>,
+    known_tables: OnceCell<BTreeSet<String>>,
     /// What somebody should know about this one.
     note: Option<String>,
+    /// The list that stores again what is deleted here, if it still has it.
+    undone_by: Option<String>,
 }
 
 /// The statements in order with when they are sent, and the notes.
-type Steps = (Vec<Load>, Vec<String>);
+type Steps = (Vec<(Phase, Load)>, Vec<String>);
+
+/// That exactly these questions are answered with yes.
+pub fn conjunction(atoms: &BTreeSet<Atom>, yes: &BTreeSet<Atom>) -> Guard {
+    atoms.iter().fold(Guard::ALWAYS, |all, atom| {
+        let guard = Guard::from(atom.clone());
+        all.and(match yes.contains(atom) {
+            true => guard,
+            false => guard.negate(),
+        })
+    })
+}
 
 impl Call {
     /// Deletes each of the rows that a query gave.
@@ -95,13 +127,155 @@ impl Call {
             each: true,
             span,
             known_steps: RefCell::default(),
+            known_cases: OnceCell::new(),
+            known_tables: OnceCell::new(),
             note: None,
+            undone_by: None,
         }
+    }
+
+    /// What a flush finds in an object that nobody saves.
+    pub fn for_changes(
+        model: &Rc<Model>,
+        entity: &str,
+        verb: Verb,
+        known: Known,
+        (path, each): (String, bool),
+        span: Span,
+    ) -> Call {
+        Call {
+            verb,
+            known,
+            path,
+            each,
+            ..Call::for_rows(model, entity, String::new(), span)
+        }
+    }
+
+    /// The questions about the object that the statements depend on.
+    pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
+        self.is_new.atoms(out);
+        self.is_loaded.atoms(out);
+        self.is_reference.atoms(out);
+    }
+
+    /// What can happen, and when. There can be many questions, but only these answers matter.
+    pub fn cases(&self) -> &[(Guard, What)] {
+        self.known_cases.get_or_init(|| {
+            let all = [&self.is_new, &self.is_loaded, &self.is_reference];
+            let mut out: Vec<(Guard, What)> = vec![];
+            for n in 0..1 << all.len() {
+                let is = |i: usize| n & 1 << i != 0;
+                let guards = all.iter().enumerate().map(|(i, guard)| match is(i) {
+                    true => (*guard).clone(),
+                    false => (*guard).clone().negate(),
+                });
+                let when = guards.fold(Guard::ALWAYS, Guard::and);
+                if !when.possible() {
+                    continue;
+                }
+                let Some(what) = self.what_if(is(0), is(1), is(2)) else {
+                    continue;
+                };
+                match out.iter_mut().find(|(_, known)| *known == what) {
+                    Some((known, _)) => *known = known.clone().or(when),
+                    None => out.push((when, what)),
+                }
+            }
+            out
+        })
+    }
+
+    /// When its first statement is sent.
+    pub fn first_phase(&self, part: Share) -> Option<Phase> {
+        let cases = self.cases().iter();
+        let steps = cases.flat_map(|(_, what)| self.part_of(part, *what, Dialect::MySql));
+        steps.map(|(phase, _)| phase).min()
+    }
+
+    /// Whether it never sends anything, or not in this part.
+    pub fn is_silent(&self, part: Share) -> bool {
+        let mut cases = self.cases().iter();
+        cases.all(|(_, what)| self.part_of(part, *what, Dialect::MySql).is_empty())
+    }
+
+    /// The steps for these answers.
+    fn steps_of(&self, part: Share, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<(Phase, Load)> {
+        let what = self.what(yes);
+        what.map_or(vec![], |what| self.part_of(part, what, dialect))
+    }
+
+    pub fn part_of(&self, part: Share, what: What, dialect: Dialect) -> Vec<(Phase, Load)> {
+        let steps = self.steps(what, dialect);
+        let fits = |phase: Phase| match part {
+            Share::All => true,
+            Share::Now => phase == Phase::Now,
+            Share::Later => phase != Phase::Now,
+            Share::Inserts => phase == Phase::Insert,
+            Share::Rest => phase > Phase::Insert,
+        };
+        let steps = steps.0.iter().filter(|(phase, _)| fits(*phase));
+        steps.cloned().collect()
+    }
+
+    /// Whether it inserts a row at once, since the database gives the id with that.
+    pub fn inserts_now(&self) -> bool {
+        self.cases().iter().any(|(_, what)| {
+            let steps = self.part_of(Share::Now, *what, Dialect::MySql);
+            steps
+                .iter()
+                .any(|(_, load)| load.statement.sql.starts_with("insert"))
+        })
+    }
+
+    pub fn notes_of(&self, what: Option<What>, dialect: Dialect) -> Vec<String> {
+        let mut notes = what.map_or(vec![], |what| self.steps(what, dialect).1.clone());
+        notes.extend(self.note.clone());
+        notes
+    }
+
+    /// The tables that the flush writes because of it.
+    pub fn tables(&self) -> &BTreeSet<String> {
+        self.known_tables.get_or_init(|| {
+            let mut out = BTreeSet::new();
+            for (_, what) in self.cases() {
+                let (steps, _) = self.raw_steps(*what, Dialect::MySql);
+                for step in steps.into_iter().filter(|s| s.phase != Phase::Now) {
+                    match super::sql::tables(&step.query) {
+                        Some(tables) => out.extend(tables),
+                        // Written by hand, for the table of the entity.
+                        None => out.extend(self.own_tables()),
+                    }
+                    // Of one that is stored in several tables, all of them count.
+                    let own = self.own_tables();
+                    if own.iter().any(|table| out.contains(table)) {
+                        out.extend(own);
+                    }
+                }
+            }
+            out
+        })
+    }
+
+    fn own_tables(&self) -> Vec<String> {
+        let entity = self.model.entities.get(&self.entity);
+        let all = entity
+            .into_iter()
+            .flat_map(|e| std::iter::once(&e.table).chain(&e.family.above));
+        all.cloned().collect()
     }
 
     /// What happens for these answers, or nothing.
     fn what(&self, yes: &BTreeSet<Atom>) -> Option<What> {
-        let (new, loaded) = (self.is_new.holds(yes), self.is_loaded.holds(yes));
+        let is = |guard: &Guard| guard.holds(yes);
+        self.what_if(
+            is(&self.is_new),
+            is(&self.is_loaded),
+            is(&self.is_reference),
+        )
+    }
+
+    fn what_if(&self, new: bool, loaded: bool, reference: bool) -> Option<What> {
         Some(match self.verb {
             Verb::Find if loaded => return None,
             Verb::Find => What::Find,
@@ -113,11 +287,14 @@ impl Call {
             Verb::Save | Verb::Merge => What::Merge,
             Verb::Delete | Verb::Remove if new => return None,
             Verb::Delete | Verb::DeleteById if loaded => What::Remove,
-            Verb::Delete | Verb::Remove if self.is_reference.holds(yes) => What::FindAndRemove,
+            Verb::Delete | Verb::Remove if reference => What::FindAndRemove,
             Verb::Remove => What::Remove,
             Verb::DeleteFound => What::RemoveFound,
             Verb::Delete => What::MergeAndRemove,
             Verb::DeleteById => What::FindAndRemove,
+            Verb::Update => What::Update,
+            Verb::FlushRow => What::FlushRow,
+            Verb::FlushRest => What::FlushRest,
         })
     }
 
@@ -126,10 +303,7 @@ impl Call {
         entity.is_some_and(Entity::has_free_id)
     }
 
-    fn steps(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Rc<Steps> {
-        let Some(what) = self.what(yes) else {
-            return Rc::default();
-        };
+    fn steps(&self, what: What, dialect: Dialect) -> Rc<Steps> {
         // They are asked for several times.
         let mut known = self.known_steps.borrow_mut();
         if let Some((.., steps)) = known.iter().find(|(w, d, _)| *w == what && *d == dialect) {
@@ -140,8 +314,8 @@ impl Call {
         steps
     }
 
-    fn make_steps(&self, what: What, dialect: Dialect) -> Steps {
-        let (steps, notes) = lower::steps(
+    fn raw_steps(&self, what: What, dialect: Dialect) -> (Vec<lower::Step>, Vec<String>) {
+        lower::steps(
             what,
             &self.entity,
             &self.known,
@@ -149,58 +323,86 @@ impl Call {
             &self.model,
             super::words(dialect),
             self.span,
-        );
-        let mut all: Vec<Load> = vec![];
+        )
+    }
+
+    fn make_steps(&self, what: What, dialect: Dialect) -> Steps {
+        let (steps, notes) = self.raw_steps(what, dialect);
+        let mut all: Vec<(Phase, Load)> = vec![];
         for step in steps {
             let statement = super::print(&step.query, dialect);
-            let load = Load {
-                when: step.when,
-                statement,
+            let when = match &self.undone_by {
+                Some(list) if step.phase == Phase::Delete && step.when.is_empty() => {
+                    format!("unless {list} still has it")
+                }
+                _ => step.when,
             };
-            if !all.contains(&load) {
-                all.push(load);
+            let load = Load { when, statement };
+            if all.iter().all(|(_, known)| *known != load) {
+                all.push((step.phase, load));
             }
         }
         (all, notes)
     }
 }
 
-impl Statements for Call {
+/// A call, or what a flush writes, as the report has it.
+pub struct Shown {
+    pub call: Rc<Call>,
+    pub part: Share,
+    /// When the flush is, if it is one.
+    pub head: Option<When>,
+    pub notes: Vec<String>,
+}
+
+/// The name of what no line of the code sends.
+pub const FLUSH: &str = "(flush)";
+
+impl Statements for Shown {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.is_new.atoms(out);
-        self.is_loaded.atoms(out);
-        self.is_reference.atoms(out);
+        self.call.atoms(out);
     }
 
     fn call(&self) -> Option<&str> {
-        Some(&self.name)
+        Some(match self.head {
+            Some(_) => FLUSH,
+            None => &self.call.name,
+        })
+    }
+
+    fn head(&self) -> Option<&str> {
+        self.head.map(When::words)
+    }
+
+    fn is_query(&self) -> bool {
+        false
     }
 
     fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {
-        !self.steps(yes, dialect).0.is_empty()
+        !self.call.steps_of(self.part, yes, dialect).is_empty()
     }
 
     fn first(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> String {
-        let steps = self.steps(yes, dialect);
+        let steps = self.call.steps_of(self.part, yes, dialect);
         steps
-            .0
             .first()
-            .map_or(String::new(), |first| first.when.clone())
+            .map_or(String::new(), |(_, first)| first.when.clone())
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {
-        let steps = self.steps(yes, dialect);
-        let first = steps.0.first().expect("only asked if it exists");
+        let steps = self.call.steps_of(self.part, yes, dialect);
+        let (_, first) = steps.first().expect("only asked if it exists");
         first.statement.clone()
     }
 
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
-        self.steps(yes, dialect).0.iter().skip(1).cloned().collect()
+        let steps = self.call.steps_of(self.part, yes, dialect).into_iter();
+        steps.skip(1).map(|(_, load)| load).collect()
     }
 
     fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
-        let mut notes = self.steps(yes, dialect).1.clone();
-        notes.extend(self.note.clone());
+        let mut notes = self.call.notes_of(self.call.what(yes), dialect);
+        notes.extend(self.notes.iter().cloned());
         notes
     }
 }
@@ -216,6 +418,10 @@ struct Own {
 impl Statements for Own {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         self.query.atoms(out);
+    }
+
+    fn reach(&self, yes: &BTreeSet<Atom>) -> Reach {
+        self.query.reach(yes)
     }
 
     fn call(&self) -> Option<&str> {
@@ -271,8 +477,8 @@ impl Statements for Nothing {
 struct ThenRemoved {
     /// `Carts.deleteAll`, or nothing if the repository declares it.
     name: Option<String>,
-    rows: Box<dyn Statements>,
-    call: Call,
+    rows: Rc<dyn Statements>,
+    call: Rc<Call>,
 }
 
 /// `deleteByOwner(owner)` loads the rows and deletes them one by one.
@@ -285,8 +491,8 @@ pub fn then_removed(
     let call = Call::for_rows(model, entity, String::new(), span);
     Box::new(ThenRemoved {
         name: None,
-        rows,
-        call,
+        rows: rows.into(),
+        call: Rc::new(call),
     })
 }
 
@@ -296,7 +502,17 @@ impl Statements for ThenRemoved {
     }
 
     fn lock(&mut self, mode: &str) {
-        self.rows.lock(mode);
+        if let Some(rows) = Rc::get_mut(&mut self.rows) {
+            rows.lock(mode);
+        }
+    }
+
+    fn rows(&self) -> Option<Rc<dyn Statements>> {
+        Some(self.rows.clone())
+    }
+
+    fn reach(&self, yes: &BTreeSet<Atom>) -> Reach {
+        self.rows.reach(yes)
     }
 
     fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {
@@ -321,47 +537,16 @@ impl Statements for ThenRemoved {
 
     fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
         let mut notes = self.rows.notes(yes, dialect);
-        notes.extend(self.call.steps(yes, dialect).1.iter().cloned());
+        notes.extend(self.call.notes_of(self.call.what(yes), dialect));
         notes
     }
 
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
         let mut all = self.rows.loads(yes, dialect);
-        all.extend(self.call.steps(yes, dialect).0.iter().cloned());
+        let steps = self.call.steps_of(Share::All, yes, dialect).into_iter();
+        all.extend(steps.map(|(_, load)| load));
         all
     }
-}
-
-/// Functions that run in a transaction, by their address, and whether it only reads. What an
-/// object gets in such a one is never written.
-pub fn transactional(names: &Names) -> HashMap<*const Function, bool> {
-    let of = |list: &[Annotation]| {
-        let one = list.iter().find(|a| last(&a.name) == "Transactional")?;
-        let is_yes = |e: &Expr| matches!(e.kind, ExprKind::Literal(Literal::Bool(true)));
-        let mut args = one.args.iter();
-        Some(args.any(|a| a.name.as_deref() == Some("readOnly") && is_yes(&a.value)))
-    };
-    let mut out = HashMap::new();
-    for ty in &names.types {
-        let lineage = names.lineage(*ty);
-        for function in &ty.decl.functions {
-            // The function counts first, then its type, and then the same of an interface.
-            let is_same =
-                |f: &&Function| f.name == function.name && f.params.len() == function.params.len();
-            let above = lineage.iter().filter(|_| !function.is_private);
-            let mut above = above.map(|t| {
-                let same = t.decl.functions.iter().find(is_same);
-                let same = same.filter(|_| t.id != ty.id);
-                same.and_then(|f| of(&f.annotations))
-                    .or_else(|| of(&t.decl.annotations))
-            });
-            let own = of(&function.annotations);
-            if let Some(only_reads) = own.or_else(|| above.find_map(|one| one)) {
-                out.insert(function as *const Function, only_reads);
-            }
-        }
-    }
-    out
 }
 
 /// Names of the types that are repositories of entities.
@@ -396,13 +581,20 @@ pub fn uses_repository(file: &File, repositories: &HashSet<String>) -> bool {
     file.types.iter().any(|t| has(t, repositories))
 }
 
+/// The functions that Kotlin has outside of types. A program can have files in Python as well,
+/// and `session: Session` is something else there.
+fn outside_of_types<'n, 'p>(names: &'n Names<'p>) -> impl Iterator<Item = &'n Callee<'p>> {
+    let all = names.top_functions();
+    all.filter(|callee| callee.file.path.ends_with(".kt"))
+}
+
 /// The functions that have a call which sends something, by their address. It is a look at
 /// their text, so there can be some that send nothing. A function counts as well if it calls
 /// one of its own type that does.
 pub fn callers(
     names: &Names,
     model: &Model,
-    transactional: &HashMap<*const Function, bool>,
+    transactional: &HashMap<*const Function, Tx>,
     repositories: &HashSet<String>,
     is_of_interest: &dyn Fn(usize) -> bool,
 ) -> HashSet<*const Function> {
@@ -509,6 +701,22 @@ pub fn callers(
             found.insert(*function as *const Function);
         }
     }
+    // `findById(id)` in a method of a repository, or in a function that extends one.
+    let own = names.types.iter();
+    let own = own.filter(|ty| repositories.contains(&ty.decl.name));
+    let own = own.flat_map(|ty| ty.decl.functions.iter().map(|f| (f, true)));
+    let outside = outside_of_types(names).map(|callee| callee.function);
+    let outside = outside.map(|f| (f, holds(&f.receiver)));
+    for (function, is_own) in own.chain(outside).filter(|(f, _)| f.body.is_some()) {
+        let look = looks.entry(function as *const Function);
+        let look = look.or_insert_with(|| Rc::new(Look::at(function)));
+        let mut given = function.params.iter().filter(|p| holds(&p.ty));
+        let is_given = given.any(|p| look.names.contains(&*p.name));
+        let sends_one = |names: &HashSet<&str>| names.iter().any(|name| sends(name));
+        if is_own && sends_one(&look.called) || is_given && sends_one(&look.of_others) {
+            found.insert(function as *const Function);
+        }
+    }
     found.extend(changing(
         names,
         model,
@@ -516,6 +724,18 @@ pub fn callers(
         repositories,
         &mut looks,
     ));
+    // What a transaction that only reads calls does not write, which nobody expects.
+    let only_reads = |f: &&Function| transactional.get(&(*f as *const _)).map(|tx| tx.only_reads);
+    let functions = || names.types.iter().flat_map(|ty| &ty.decl.functions);
+    let writers = functions().filter(|f| found.contains(&(*f as *const Function)));
+    let writers: HashSet<&str> = writers
+        .filter(|f| only_reads(f) == Some(false))
+        .map(|f| &*f.name)
+        .collect();
+    let readers = functions().filter(|f| only_reads(f) == Some(true) && f.body.is_some());
+    let readers = readers.filter(|f| called_in(f).iter().any(|name| writers.contains(name)));
+    let readers: Vec<_> = readers.map(|f| f as *const Function).collect();
+    found.extend(readers);
     found
 }
 
@@ -525,7 +745,7 @@ pub fn callers(
 fn changing<'p>(
     names: &Names<'p>,
     model: &Model,
-    transactional: &HashMap<*const Function, bool>,
+    transactional: &HashMap<*const Function, Tx>,
     repositories: &HashSet<String>,
     looks: &mut HashMap<*const Function, Rc<Look<'p>>>,
 ) -> Vec<*const Function> {
@@ -541,6 +761,8 @@ fn changing<'p>(
     let own = names.types.iter().filter(|ty| is_entity(ty));
     let own = own.flat_map(|ty| &ty.decl.functions);
     let own: Vec<_> = own.map(|f| (&*f.name, look(f))).collect();
+    let entities = names.types.iter().filter(|ty| is_entity(ty));
+    let entities: HashSet<&str> = entities.map(|ty| &*ty.decl.name).collect();
     let changes_list = |name: &&str| {
         let all = [
             "add",
@@ -588,34 +810,239 @@ fn changing<'p>(
         "findAllById",
         "getReferenceById",
     ]);
+    // `fun CartRepository.getOrThrow(id: Long) = ...`
+    let extends = |f: &&Function| {
+        let receiver = f.receiver.as_ref().map(|ty| last(&ty.name));
+        receiver.is_some_and(|name| repositories.contains(name))
+    };
+    let outside = outside_of_types(names).map(|callee| callee.function);
+    loaders.extend(outside.filter(extends).map(|f| &*f.name));
+    // A query of the code itself gives rows as well.
+    loaders.extend([
+        "fetchOne",
+        "fetchFirst",
+        "fetch",
+        "getSingleResult",
+        "singleResult",
+        "getResultList",
+        "resultList",
+        "getResultStream",
+        "find",
+    ]);
     let with_body = |f: &&'p Function| f.body.is_some();
     let functions = names.types.iter().filter(|ty| !is_entity(ty));
+    let functions = functions.flat_map(|ty| &ty.decl.functions);
+    let outside = outside_of_types(names).map(|callee| callee.function);
     let functions: Vec<_> = functions
-        .flat_map(|ty| ty.decl.functions.iter().filter(with_body))
+        .chain(outside)
+        .filter(with_body)
         .map(|f| (f, look(f)))
         .collect();
-    let through: Vec<&str> = functions
-        .iter()
-        .filter(|(f, look)| {
-            f.returns.is_some() && look.of_others.iter().any(|n| loaders.contains(n))
-        })
-        .map(|(f, _)| &*f.name)
-        .collect();
-    loaders.extend(through);
-    let is_one = |(f, look): &&(&Function, Rc<Look>)| {
-        transactional.get(&(*f as *const Function)) == Some(&false)
-            && look
-                .called
-                .iter()
-                .any(|n| *n != f.name && loaders.contains(n))
-            && (look.assigns
+    // One can stand behind another: a service asks a reader, and that asks the repository.
+    loop {
+        let before = loaders.len();
+        for (f, look) in &functions {
+            // `fun one(id: Long) = carts.findById(id).get()` does not say what it gives.
+            let gives = f.returns.as_ref().is_none_or(|ty| ty.name != "void");
+            if gives && look.of_others.iter().any(|n| loaders.contains(n)) {
+                loaders.insert(&f.name);
+            }
+        }
+        if loaders.len() == before {
+            break;
+        }
+    }
+    let loads = |f: &Function, look: &Look, loaders: &HashSet<&str>| {
+        let mut called = look.called.iter();
+        called.any(|n| *n != f.name && loaders.contains(n))
+    };
+    let changes = |look: &Look, changers: &HashSet<&str>| {
+        let mut called = look.of_others.iter();
+        look.assigns || called.any(|n| changers.contains(n) || is_setter(n))
+    };
+    // A function without a transaction of its own takes part in the one of its caller. It can
+    // do both, or change what it is given.
+    let own_tx = |f: &Function| transactional.contains_key(&(f as *const Function));
+    let mut helpers: HashSet<&str> = HashSet::new();
+    loop {
+        let before = helpers.len();
+        for (f, look) in functions.iter().filter(|(f, _)| !own_tx(f)) {
+            let takes = f.params.iter().any(|p| {
+                let name = p.ty.as_ref().map_or("", |ty| last(&ty.name));
+                entities.contains(name)
+            });
+            let is_one = (loads(f, look, &loaders) || takes) && changes(look, &changers)
                 || look
-                    .of_others
+                    .called
                     .iter()
-                    .any(|n| changers.contains(n) || is_setter(n)))
+                    .any(|n| *n != f.name && helpers.contains(n));
+            if is_one {
+                helpers.insert(&f.name);
+            }
+        }
+        if helpers.len() == before {
+            break;
+        }
+    }
+    let is_one = |(f, look): &&(&Function, Rc<Look>)| {
+        transactional
+            .get(&(*f as *const Function))
+            .is_some_and(|tx| !tx.only_reads)
+            && (loads(f, look, &loaders) && changes(look, &changers)
+                || look
+                    .called
+                    .iter()
+                    .any(|n| *n != f.name && helpers.contains(n)))
     };
     let all = functions.iter().filter(is_one);
     all.map(|(f, _)| *f as *const Function).collect()
+}
+
+/// The functions that send something or lead to one that does, by their address. It goes by
+/// their names, so there can be some that lead nowhere.
+pub fn reaching<'p>(
+    names: &Names<'p>,
+    callers: &HashSet<*const Function>,
+    repositories: &HashSet<String>,
+    is_out: &dyn Fn(&File) -> bool,
+    is_near: &dyn Fn(usize) -> bool,
+) -> HashSet<*const Function> {
+    const SENDS: [&str; 14] = [
+        "getResultList",
+        "resultList",
+        "getSingleResult",
+        "singleResult",
+        "getSingleResultOrNull",
+        "getResultStream",
+        "executeUpdate",
+        "uniqueResult",
+        "fetch",
+        "fetchOne",
+        "fetchFirst",
+        "fetchCount",
+        "fetchResults",
+        "flush",
+    ];
+    /// What stands for the type of a function that has none.
+    const OUTSIDE: &str = "";
+    let is_repository = |ty: &&Type| repositories.contains(&ty.decl.name);
+    let declared = names.types.iter().filter(is_repository);
+    let declared = declared.flat_map(|ty| ty.decl.functions.iter().filter(|f| f.body.is_none()));
+    // These names only mean something next to a repository or a query.
+    let mut sends: HashSet<&str> = declared.map(|f| &*f.name).collect();
+    sends.extend(SENDS);
+    // The names of the functions that are found, with those of the types that have them.
+    let mut wanted: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut words: HashMap<*const File, HashSet<&str>> = HashMap::new();
+    let mut rest = vec![];
+    let mut found: HashSet<*const Function> = HashSet::new();
+    for ty in names.types.iter().filter(|ty| !is_out(ty.file)) {
+        let is_near = is_near(ty.id) || is_repository(&ty);
+        let lineage = names.lineage(*ty);
+        let own: Vec<&str> = lineage.iter().map(|t| &*t.decl.name).collect();
+        let words = words.entry(ty.file).or_default();
+        words.extend(ty.file.imports.iter().map(|i| last(&i.path)));
+        for one in &lineage {
+            let fields = one.decl.fields.iter().filter_map(|f| f.ty.as_ref());
+            words.extend(fields.flat_map(|ty| ty.args.iter().chain([ty]).map(|t| last(&t.name))));
+        }
+        for function in ty.decl.functions.iter().chain(&ty.decl.constructors) {
+            if function.body.is_none() {
+                continue;
+            }
+            let look = Look::at(function);
+            words.extend(
+                look.names
+                    .iter()
+                    .filter(|n| n.starts_with(char::is_uppercase)),
+            );
+            let called = called_in(function);
+            let sends = is_near && called.iter().any(|name| sends.contains(name));
+            if sends || callers.contains(&(function as *const Function)) {
+                found.insert(function);
+                wanted.entry(&function.name).or_default().extend(&own);
+            } else {
+                rest.push((function, called, ty.file as *const File, own.clone()));
+            }
+        }
+    }
+    // Functions outside of types are called without one.
+    for callee in outside_of_types(names).filter(|c| !is_out(c.file)) {
+        let function = callee.function;
+        if function.body.is_none() {
+            continue;
+        }
+        let called = called_in(function);
+        let words = words.entry(callee.file).or_default();
+        words.extend(callee.file.imports.iter().map(|i| last(&i.path)));
+        let types = function.receiver.iter();
+        let types = types.chain(function.params.iter().filter_map(|p| p.ty.as_ref()));
+        words.extend(types.map(|ty| last(&ty.name)));
+        let mut types = words.iter().filter(|word| repositories.contains(**word));
+        let sends = types.next().is_some() && called.iter().any(|name| sends.contains(name));
+        if sends || callers.contains(&(function as *const Function)) {
+            found.insert(function);
+            wanted.entry(&function.name).or_default().insert(OUTSIDE);
+        } else {
+            rest.push((function, called, callee.file as *const File, vec![OUTSIDE]));
+        }
+    }
+    // A repository has the methods of what it extends as well.
+    let mut above: HashMap<&str, Vec<&str>> = HashMap::new();
+    for ty in &names.types {
+        let lineage = names.lineage(*ty).into_iter().skip(1);
+        let all = above.entry(&ty.decl.name).or_default();
+        all.extend(lineage.map(|t| &*t.decl.name));
+    }
+    for words in words.values_mut() {
+        let more = words.iter().filter_map(|word| above.get(word)).flatten();
+        let more: Vec<&str> = more.copied().collect();
+        words.extend(more);
+    }
+    loop {
+        let before = rest.len();
+        rest.retain(|(function, called, file, own)| {
+            // Whoever calls a method of another type names that type somewhere.
+            let sees = |types: &HashSet<&str>| {
+                types.contains(OUTSIDE)
+                    || own.iter().any(|t| types.contains(t))
+                    || types.iter().any(|t| words[file].contains(t))
+            };
+            let mut all = called.iter().filter_map(|n| wanted.get(n));
+            let is_one = all.any(sees);
+            if is_one {
+                found.insert(*function as *const Function);
+                wanted.entry(&function.name).or_default().extend(own);
+            }
+            !is_one
+        });
+        if rest.len() == before {
+            return found;
+        }
+    }
+}
+
+/// What a function calls, by its name.
+fn called_in(function: &Function) -> HashSet<&str> {
+    let mut names = HashSet::new();
+    function.each(&mut |node| {
+        let Node::Expr(e) = node else {
+            return;
+        };
+        match &e.kind {
+            // `query.resultList` in Kotlin.
+            ExprKind::Member { name, .. }
+            | ExprKind::Call { name, .. }
+            | ExprKind::MethodRef { name, .. } => {
+                names.insert(&**name);
+            }
+            ExprKind::New { ty, .. } => {
+                names.insert(last(&ty.name));
+            }
+            _ => {}
+        }
+    });
+    names
 }
 
 /// The names in a function.
@@ -686,7 +1113,7 @@ impl<'p> Look<'p> {
 }
 
 /// Several of something: `carts`, `boxes`, `countries`.
-fn several(one: &str) -> String {
+pub fn several(one: &str) -> String {
     let ends = |all: &[&str]| all.iter().any(|end| one.ends_with(end));
     match one.strip_suffix('y') {
         Some(start) if !ends(&["ay", "ey", "oy", "uy"]) => format!("{start}ies"),
@@ -695,18 +1122,9 @@ fn several(one: &str) -> String {
     }
 }
 
-/// An object that the session has.
-pub struct Tracked<'p> {
-    object: Object<'p, Part>,
-    /// Which property has changed since the object was loaded or saved, and when.
-    changed: Vec<(String, Guard)>,
-    /// How many elements its lists had by then, if they are known one by one.
-    sizes: Vec<(String, usize, usize)>,
-}
-
 /// A line that only says something about a function.
-struct Note {
-    text: String,
+pub struct Note {
+    pub text: String,
 }
 
 /// The name of what is no call but a note.
@@ -717,6 +1135,10 @@ impl Statements for Note {
 
     fn call(&self) -> Option<&str> {
         Some(NOTE)
+    }
+
+    fn is_query(&self) -> bool {
+        false
     }
 
     fn write(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> Statement {
@@ -737,6 +1159,9 @@ pub fn is_optional(name: &str) -> bool {
         "ifPresent",
         "ifPresentOrElse",
         "isPresent",
+        "map",
+        "flatMap",
+        "filter",
     ]
     .contains(&name)
 }
@@ -776,7 +1201,7 @@ fn is_path(text: &str) -> bool {
 }
 
 /// A text that reads well as the name of an object.
-fn is_short(text: &str) -> bool {
+pub fn is_short(text: &str) -> bool {
     let fits = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
     text.len() <= 40 && text.starts_with(char::is_alphabetic) && text.chars().all(fits)
 }
@@ -791,17 +1216,29 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
     }
 
-    /// Whether all of this happens in one transaction, so that the session stays the same.
-    fn is_one_session(&self) -> bool {
-        let outer = self.running().first().copied();
-        outer.is_some_and(|f| {
-            self.library
-                .transactional
-                .contains_key(&(f as *const Function))
-        })
+    pub fn state_of(&self, object: &Object<'p, Part>, state: &str) -> Guard {
+        // Another session does not know it.
+        match state == LOADED && !self.is_in_session(object) {
+            true => Guard::NEVER,
+            false => self.state_anywhere(object, state),
+        }
     }
 
-    fn state_of(&self, object: &Object<'p, Part>, state: &str) -> Guard {
+    /// Whether an object has this state under some condition.
+    pub fn can_be(&self, object: &Object<'p, Part>, state: &str) -> bool {
+        fn has<P>(value: &Value<P>, state: &str) -> bool {
+            match value {
+                Value::Constant(name, _) => name == state,
+                Value::Choice(items) => items.iter().any(|(_, value)| has(value, state)),
+                _ => false,
+            }
+        }
+        let fields = object.fields.borrow();
+        fields.get(STATE).is_some_and(|value| has(value, state))
+    }
+
+    /// The same for all sessions.
+    fn state_anywhere(&self, object: &Object<'p, Part>, state: &str) -> Guard {
         let value = object.fields.borrow().get(STATE).cloned();
         let is = |v: &V<'p>| matches!(v, Value::Constant(name, _) if name == state);
         match value.map(|v| self.settle(v)) {
@@ -820,7 +1257,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
     }
 
-    fn set_state(&self, object: &Object<'p, Part>, state: &str) {
+    pub fn set_state(&self, object: &Object<'p, Part>, state: &str) {
         let new = Value::Constant(state.into(), None);
         let old = object.fields.borrow().get(STATE).cloned();
         let old = old.unwrap_or(Value::Unit);
@@ -829,15 +1266,16 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     }
 
     /// The object has a row now, and is in the session as long as that lives.
-    fn store(&mut self, object: &Object<'p, Part>) {
-        let state = if self.is_one_session() {
+    pub fn store(&mut self, object: &Object<'p, Part>) {
+        let state = if self.library.sessions.is_one() {
             LOADED
         } else {
             STORED
         };
+        let is_new_here = self.state_of(object, NEW).possible();
         self.set_state(object, state);
         if state == LOADED {
-            self.track(object);
+            self.track(object, is_new_here);
         }
         // It gets an id and a version with that, which nobody knows.
         let entity = self.entity_of_object(object);
@@ -847,36 +1285,24 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             if property.write.is_version || property.id && property.write.id_from != IdFrom::Code {
                 object.fields.borrow_mut().remove(&property.name);
             }
+            // What it holds is stored with it, and is in the session from then on.
+            if is_new_here && property.write.persists {
+                let held = object.fields.borrow().get(&property.name).cloned();
+                held.into_iter().for_each(|held| self.store_new_one(held));
+            }
         }
     }
 
-    /// From here on, somebody has to write what changes in the object.
-    fn track(&mut self, object: &Object<'p, Part>) {
-        let fields = object.fields.borrow();
-        let lists = fields.iter().filter_map(|(name, value)| match value {
-            Value::List(id) => Some((name.clone(), *id, self.lists[*id].len())),
-            _ => None,
-        });
-        let sizes = lists.collect();
-        drop(fields);
-        let all = &mut self.library.tracked;
-        all.retain(|t| !Rc::ptr_eq(&t.object.fields, &object.fields));
-        all.push(Tracked {
-            object: object.clone(),
-            changed: vec![],
-            sizes,
-        });
-    }
-
-    fn forget_object(&mut self, object: &Object<'p, Part>) {
-        let all = &mut self.library.tracked;
-        all.retain(|t| !Rc::ptr_eq(&t.object.fields, &object.fields));
-    }
-
-    /// The session has nothing any more.
-    fn clear_session(&mut self) {
-        for one in std::mem::take(&mut self.library.tracked) {
-            self.set_state(&one.object, STORED);
+    /// The same for what is new in a value.
+    pub fn store_new_one(&mut self, value: V<'p>) {
+        match self.settle(value) {
+            Value::Object(object) if self.state_of(&object, NEW).possible() => self.store(&object),
+            Value::List(id) => {
+                for (_, value) in self.lists[id].clone() {
+                    self.store_new_one(value);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -894,12 +1320,37 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return None;
         }
         let (field, owner) = self.names.field(object.ty, name)?;
+        // A stand-in only knows its id.
+        let is_id = |a: &Annotation| matches!(last(&a.name), "Id" | "EmbeddedId");
+        if !field.is_static && !field.annotations.iter().any(is_id) {
+            self.load_reference(object);
+        }
         let many = ["OneToMany", "ManyToMany", "ElementCollection"];
+        let is_loaded = || self.state_of(object, LOADED) == Guard::ALWAYS;
         let mut asked = field.annotations.iter();
         if asked.any(|a| many.contains(&last(&a.name))) {
+            let target = self.target_of(object, name).filter(|_| is_loaded());
+            let text = format!("{}.{name}", object.text);
+            self.library
+                .rows
+                .extend(target.map(|entity| (text, entity)));
             let mut fields = object.fields.borrow_mut();
             fields.insert(format!("{READ}{name}"), Value::Unit);
             return None;
+        }
+        // What it leads to is in the session as well.
+        let mut asked = field.annotations.iter();
+        if asked.any(|a| matches!(last(&a.name), "ManyToOne" | "OneToOne")) {
+            let target = self.target_of(object, name).filter(|_| is_loaded())?;
+            let text = format!("{}.{name}", object.text);
+            let nullable = field.ty.as_ref();
+            let nullable = nullable.is_some_and(|ty| crate::jvm::nullable(owner.file, ty));
+            let path = std::mem::replace(&mut self.path, Guard::ALWAYS);
+            let value = self.found(&target, text, nullable);
+            self.path = path;
+            let mut fields = object.fields.borrow_mut();
+            fields.insert(name.into(), value.clone());
+            return Some(value);
         }
         if object.fields.borrow().contains_key(MADE) || field.getter.is_some() {
             return None;
@@ -919,6 +1370,13 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             self.library.embedded.push(place);
         }
         Some(value)
+    }
+
+    /// The entity that an association of an object leads to.
+    fn target_of(&self, object: &Object<'p, Part>, name: &str) -> Option<String> {
+        let entity = self.entity_of_object(object)?;
+        let property = self.library.model.entities.get(&entity)?.property(name)?;
+        super::jpql::target(&property.kind).cloned()
     }
 
     /// Whether the columns of a field's value are in the table of the object around it.
@@ -980,124 +1438,79 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         if let Some((_, owner, inner)) = place.cloned() {
             return self.note_change(&owner, &format!("{inner}.{name}"));
         }
-        let path = self.path.clone();
-        let mut all = self.library.tracked.iter_mut();
-        if let Some(one) = all.find(|t| Rc::ptr_eq(&t.object.fields, &object.fields)) {
-            match one.changed.iter_mut().find(|(known, _)| known == name) {
-                Some((_, when)) => *when = when.clone().or(path),
-                None => one.changed.push((name.into(), path)),
-            }
-        }
+        let how = Change {
+            sets: true,
+            ..Change::default()
+        };
+        self.note_changed(object, name, how, None);
     }
 
     /// `order.getLines().clear()`, where the lines are not known one by one.
-    pub fn changes_list(&mut self, text: &str, method: &str) {
-        let changes = [
-            "add",
-            "remove",
-            "clear",
-            "retain",
-            "set",
-            "sort",
-            "plusAssign",
-            "minusAssign",
-        ];
-        if !changes.iter().any(|start| method.starts_with(start)) {
+    pub fn changes_list(&mut self, text: &str, method: &str, args: &Args<'p>) {
+        let is = |all: &[&str]| all.iter().any(|start| method.starts_with(start));
+        let how = Change {
+            sets: false,
+            adds: is(&["add", "plusAssign", "put", "set", "push", "offer"]),
+            removes: is(&["remove", "retain", "minusAssign", "set", "poll", "pop"]),
+            empties: method == "clear",
+        };
+        let is_order = is(&["sort", "replaceAll", "reverse", "shuffle"]);
+        if how == Change::default() && !is_order {
             return;
         }
         let Some((owner, name)) = text.rsplit_once('.') else {
             return;
         };
         let name = name.trim_end_matches("()").to_string();
-        let mut all = self.library.tracked.iter();
+        let mut all = self.library.sessions.tracked.iter();
         let found = all
             .find(|t| owner == t.object.text || owner.starts_with(&format!("{}.", t.object.text)));
-        if let Some(object) = found.map(|t| t.object.clone()) {
-            self.note_change(&object, &name);
-        }
+        let Some(object) = found.map(|t| t.object.clone()) else {
+            return;
+        };
+        let how = match is_order {
+            true => Change { sets: true, ..how },
+            false => how,
+        };
+        let added = args.last().map(|(_, v)| v.clone()).filter(|_| how.adds);
+        self.note_how(&object, &name, how, added);
     }
 
-    /// Says what the end of the transaction writes, since no call does.
-    pub fn tell_changes(&mut self, function: &Function) {
-        let model = self.library.model.clone();
-        let tracked = std::mem::take(&mut self.library.tracked);
-        let only_reads = self
-            .library
-            .transactional
-            .get(&(function as *const Function));
-        if only_reads == Some(&true) {
-            return;
-        }
-        for one in tracked {
-            let Some(entity) = self.entity_of_object(&one.object) else {
-                continue;
-            };
-            let entity = &model.entities[&entity];
-            let is_written = |name: &str| {
-                // `box.moose` is a part of `box`.
-                let name = name.split('.').next().unwrap_or(name);
-                entity.property(name).is_some_and(|p| {
-                    let adds = p.loading.is_none() || p.write.persists || p.write.orphans;
-                    let is_own = !matches!(
-                        p.kind,
-                        super::mapping::PropertyKind::Inverse { .. }
-                            | super::mapping::PropertyKind::LinkInverse { .. }
-                    );
-                    !entity.saving.is_immutable && p.write.in_update && (adds || is_own)
-                })
-            };
-            let mut when = Guard::NEVER;
-            let mut names: Vec<&str> = vec![];
-            for (name, guard) in one.changed.iter().filter(|(name, _)| is_written(name)) {
-                when = when.or(guard.clone());
-                names.push(name);
+    /// The same, also for what is in an embedded value.
+    fn note_how(
+        &mut self,
+        object: &Object<'p, Part>,
+        name: &str,
+        how: Change,
+        added: Option<V<'p>>,
+    ) {
+        let mut all = self.library.embedded.iter();
+        let place = all.find(|(inner, ..)| Rc::ptr_eq(&inner.fields, &object.fields));
+        match place.cloned() {
+            Some((_, owner, inner)) => {
+                self.note_how(&owner, &format!("{inner}.{name}"), how, added);
             }
-            for (name, list, size) in &one.sizes {
-                if self.lists[*list].len() > *size && is_written(name) {
-                    when = Guard::ALWAYS;
-                    names.push(name);
-                }
-            }
-            when = when.and(self.state_of(&one.object, LOADED));
-            if names.is_empty() || !when.possible() {
-                continue;
-            }
-            names.sort();
-            names.dedup();
-            let text = match is_short(&one.object.text) {
-                true => one.object.text.clone(),
-                false => lower_first(last(&entity.class)),
-            };
-            let names = names.join(", ");
-            let text = format!(
-                "it changes {names} of {text}, which the session has, and that is written at the \
-                 end of the transaction"
-            );
-            let path = std::mem::replace(&mut self.path, when);
-            self.send(Box::new(Note { text }), function.span);
-            self.path = path;
+            None => self.note_changed(object, name, how, added),
         }
     }
 
     /// An element of a list, if that comes from the database or was made by a function.
-    pub fn row_or_made(&mut self, text: &str, what: &str) -> Option<V<'p>> {
+    pub fn row_or_made(&mut self, list: &str, text: &str, what: &str) -> Option<V<'p>> {
         if self.library.is_quiet {
             return None;
         }
         // What only passes the elements on.
         let is_same = |rest: &str| !rest.contains("map") && !rest.contains("Map");
         let mapped = self.library.mapped.iter();
-        let mut mapped =
-            mapped.filter(|(list, _)| text.strip_prefix(&***list).is_some_and(is_same));
-        if let Some((_, made)) = mapped.next() {
+        let mapped = mapped.filter(|(of, _)| list.strip_prefix(&***of).is_some_and(is_same));
+        if let Some((_, made)) = mapped.max_by_key(|(of, _)| of.len()) {
             return Some(made.clone());
         }
-        let rows = self.library.rows.iter();
-        let mut rows = rows.filter(|(list, _)| text.strip_prefix(&***list).is_some_and(is_same));
-        let entity = rows.next()?.1.clone();
+        let entity = self.row_entity(list)?;
         // Of the list itself, and not of an object in it.
         let text = format!("{what} {text}");
-        Some(self.found(&entity, text, false))
+        let found = self.found(&entity, text, false);
+        Some(self.element_known(list, found))
     }
 
     /// `new Order(...)`
@@ -1117,7 +1530,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
     }
 
-    fn entity_of_object(&self, object: &Object<'p, Part>) -> Option<String> {
+    pub fn entity_of_object(&self, object: &Object<'p, Part>) -> Option<String> {
         let decl = object.ty.decl;
         self.library.model.find(object.ty.file, &decl.name).cloned()
     }
@@ -1147,15 +1560,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
 
     /// The collections of a loaded object that the code gives another one for.
     fn replaced(&self, object: &Object<'p, Part>) -> BTreeSet<String> {
-        let mut all = self.library.tracked.iter();
-        let one = all.find(|t| Rc::ptr_eq(&t.object.fields, &object.fields));
-        let changed = one.iter().flat_map(|t| &t.changed);
-        let changed = changed.filter(|(name, _)| object.fields.borrow().contains_key(name));
-        changed.map(|(name, _)| name.clone()).collect()
+        let names = self.library.sessions.names_changed(object).into_iter();
+        names
+            .filter(|name| object.fields.borrow().contains_key(name))
+            .collect()
     }
 
     /// What is known about an object that a call gets.
-    fn known(&self, object: &Object<'p, Part>, depth: usize) -> Known {
+    pub fn known(&self, object: &Object<'p, Part>, depth: usize) -> Known {
         let is_made = self.state_of(object, NEW) == Guard::ALWAYS;
         let fields = object.fields.borrow();
         let entity = self.entity_of_object(object);
@@ -1193,7 +1605,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             };
             held.insert(property.name.clone(), holds);
         }
-        let stored = [LOADED, STORED, REFERENCE].map(|state| self.state_of(object, state));
+        let stored = [LOADED, STORED, REFERENCE].map(|state| self.state_anywhere(object, state));
         let stored = stored.into_iter().fold(Guard::NEVER, Guard::or);
         Known {
             entity: entity.filter(|_| is_made),
@@ -1202,6 +1614,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             is_made,
             replaced: self.replaced(object),
             unread: self.unread(object),
+            changes: BTreeMap::new(),
+            changed: BTreeSet::new(),
+            is_read_only: false,
         }
     }
 
@@ -1277,7 +1692,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             };
         };
         let made = self.state_of(object, NEW);
-        let stored = [LOADED, STORED, REFERENCE].map(|state| self.state_of(object, state));
+        let stored = [LOADED, STORED, REFERENCE].map(|state| self.state_anywhere(object, state));
         let stored = stored.into_iter().fold(Guard::NEVER, Guard::or);
         let open = made.clone().or(stored).negate();
         let is_boxed = |ty: &str| ty.starts_with(char::is_uppercase);
@@ -1303,7 +1718,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     /// list is stored again.
     fn stored_again(&self, entity: &str) -> Option<String> {
         let model = &self.library.model;
-        let mut tracked = self.library.tracked.iter();
+        let mut tracked = self.library.sessions.tracked.iter();
         tracked.find_map(|one| {
             let owner = self.entity_of_object(&one.object)?;
             let mut lists = model.entities[&owner].properties.iter();
@@ -1313,28 +1728,24 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 is_list && p.write.persists && target == Some(entity)
             })?;
             let owner = lower_first(last(&model.entities[&owner].class));
-            Some(format!(
-                "nothing is deleted if {owner}.{} is loaded and still has it, since that stores it \
-                 again",
-                list.name
-            ))
+            Some(format!("{owner}.{}", list.name))
         })
     }
 
     /// Sends what a call does with one object, or with each of a list.
-    fn send_call(
+    pub fn send_call(
         &mut self,
         verb: Verb,
         entity: &str,
         value: Option<&V<'p>>,
         each: bool,
         span: Span,
-    ) {
+    ) -> (Guard, Guard) {
         let model = self.library.model.clone();
         let made = match value {
             Some(list @ Value::Symbol(_)) if each => {
                 let text = self.text(list);
-                self.row_or_made(&text, "each of")
+                self.row_or_made(&text, &text, "each of")
             }
             _ => None,
         };
@@ -1353,7 +1764,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         };
         let entity = own.unwrap_or_else(|| entity.into());
         let Some(found) = model.entities.get(&entity) else {
-            return;
+            return (Guard::NEVER, Guard::NEVER);
         };
         let class = last(&found.class).to_string();
         // The same for all callers, since equal calls are shown once.
@@ -1364,6 +1775,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let mut known = Known::default();
         let (mut is_new, mut is_loaded) = (Guard::NEVER, Guard::NEVER);
         let mut is_reference = Guard::NEVER;
+        let mut objects: Vec<Object<'p, Part>> = vec![];
         match value {
             Some(Value::List(id)) => {
                 let each_of = format!("each of {path}");
@@ -1373,6 +1785,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     items.retain(|v| !matches!(v, Value::Unknown(_)));
                     items.extend(filled.iter().cloned());
                 }
+                let count = items.len();
+                let own = items.iter().map(|v| self.settle(v.clone()));
+                objects.extend(own.filter_map(|v| match v {
+                    Value::Object(object) => Some(object),
+                    _ => None,
+                }));
                 let all: Vec<_> = items
                     .into_iter()
                     .map(|v| {
@@ -1391,6 +1809,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     _ => Guard::atom(&each_of, Test::Being(NEW.into())),
                 };
                 known = lower::common(all.into_iter().map(|(_, known)| known).collect());
+                let is_there = |o: &Object<'p, Part>| self.state_of(o, LOADED) == Guard::ALWAYS;
+                if count > 0 && objects.len() == count && objects.iter().all(is_there) {
+                    is_loaded = Guard::ALWAYS;
+                }
             }
             Some(value) => {
                 let subject = match each {
@@ -1406,31 +1828,122 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             }
             None => {}
         }
+        known.is_read_only = self.library.sessions.only_reads();
         let is_delete = matches!(verb, Verb::Delete | Verb::Remove);
-        let note = is_delete.then(|| self.stored_again(&entity)).flatten();
+        let undone_by = is_delete.then(|| self.stored_again(&entity)).flatten();
         let call = Call {
             name: self.library.called.clone(),
             model: model.clone(),
             verb,
             entity,
             known,
-            is_new,
-            is_loaded,
+            is_new: is_new.clone(),
+            is_loaded: is_loaded.clone(),
             is_reference,
             path,
             each,
             span,
             known_steps: RefCell::default(),
-            note,
+            known_cases: OnceCell::new(),
+            known_tables: OnceCell::new(),
+            note: undone_by.as_ref().map(|list| {
+                format!(
+                    "nothing is deleted if {list} is loaded and still has it, since that stores it \
+                     again"
+                )
+            }),
+            undone_by,
         };
-        self.send(Box::new(call), span);
+        if let Some(Value::Object(object)) = value {
+            objects.push(object.clone());
+        }
+        self.send_known(Rc::new(call), &objects, span);
+        (is_new, is_loaded)
+    }
+
+    /// Sends what a call does at once. The rest waits for the flush, if there is a transaction.
+    fn send_known(&mut self, call: Rc<Call>, objects: &[Object<'p, Part>], span: Span) {
+        let object = match objects {
+            [one] => Some(one),
+            _ => None,
+        };
+        let is_tx = self.library.sessions.is_one();
+        let only_reads = self.library.sessions.only_reads();
+        let flushes = self.library.called.ends_with("AndFlush");
+        self.library.sessions.risk();
+        let is_order = self.library.order.is_some();
+        if is_order {
+            // The change itself is known, so nobody has to say what could have changed.
+            let is_plain = matches!(call.verb, Verb::Save | Verb::Merge)
+                && call.is_loaded == Guard::ALWAYS
+                && objects
+                    .iter()
+                    .all(|o| !o.fields.borrow().contains_key(LEFT))
+                && objects.iter().any(|o| self.has_changes(o));
+            let part = match is_tx {
+                true => Share::Now,
+                false => Share::All,
+            };
+            if is_plain {
+                let when = self.path.clone().and(self.given.clone());
+                self.store_new(when, When::Call, span);
+            } else {
+                self.record_call(&call, part, span);
+                if is_tx && !call.is_silent(Share::Later) {
+                    self.wait_for(call, object, span);
+                }
+            }
+        } else {
+            let part = match only_reads && !flushes {
+                true => Share::Now,
+                false => Share::All,
+            };
+            if is_tx && only_reads && call.is_silent(part) && !call.cases().is_empty() {
+                let text = format!(
+                    "{} writes nothing, since the transaction only reads",
+                    call.name
+                );
+                self.send(Box::new(Note { text }), span);
+            } else {
+                let mut notes = vec![];
+                if part == Share::Now && !call.is_silent(Share::Later) {
+                    notes.push("the rest is not written, since the transaction only reads".into());
+                }
+                self.send(
+                    Box::new(Shown {
+                        call: call.clone(),
+                        part,
+                        head: None,
+                        notes,
+                    }),
+                    span,
+                );
+            }
+            // What another function reports is not in the report of this one.
+            if is_tx && !self.is_muted() {
+                objects.iter().for_each(|object| self.told(object));
+            }
+            if is_tx && !call.is_silent(Share::Later) {
+                self.wait_for(call, object, span);
+                if part == Share::All {
+                    self.library.sessions.tell_last();
+                }
+            }
+        }
+        if flushes && is_tx {
+            self.flush_all(span);
+        }
     }
 
     /// An object that comes from the database.
-    fn found(&mut self, entity: &str, text: String, nullable: bool) -> V<'p> {
+    pub fn found(&mut self, entity: &str, text: String, nullable: bool) -> V<'p> {
         let Some(id) = self.library.classes.get(entity).copied() else {
             return symbol(text);
         };
+        // A session has only one object for a row.
+        if let Some(known) = self.known_as(&text, entity) {
+            return Value::Object(Object { nullable, ..known });
+        }
         let ty = self.names.types[id];
         let value = self.object(ty, text, nullable);
         if let Value::Object(object) = &value {
@@ -1454,6 +1967,60 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             Some(entity) => self.found(&entity, text, true),
             None => rows,
         }
+    }
+
+    /// `cart.getItems().get(0)`, `rows.stream().findFirst()`
+    pub fn element(&mut self, list: &str, name: &str, text: &str) -> Option<V<'p>> {
+        let gives = [
+            "get",
+            "getFirst",
+            "getLast",
+            "first",
+            "last",
+            "single",
+            "findFirst",
+            "findAny",
+            "firstOrNull",
+            "lastOrNull",
+            "singleOrNull",
+            "find",
+            "next",
+            "elementAt",
+            "min",
+            "max",
+            "minBy",
+            "maxBy",
+            "reduce",
+        ];
+        if self.library.is_quiet || !gives.contains(&name) || !self.is_row(list) {
+            return None;
+        }
+        let entity = self.row_entity(list)?;
+        let found = self.found(
+            &entity,
+            text.into(),
+            name.ends_with("OrNull") || name == "find",
+        );
+        let is_optional = ["findFirst", "findAny", "min", "max", "reduce"].contains(&name)
+            && list.contains("stream()");
+        Some(match is_optional {
+            true => Value::Part(Part::Optional(self.keep(found))),
+            false => found,
+        })
+    }
+
+    /// The entity of the rows that a text is about.
+    fn row_entity(&self, text: &str) -> Option<String> {
+        let is_same = |rest: &str| !rest.contains("map") && !rest.contains("Map");
+        // `cart.items` is no part of `cart.itemsBefore`.
+        let is_whole = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        let rows = self.library.rows.iter();
+        let rows = rows.filter(|(list, _)| {
+            let rest = text.strip_prefix(&***list);
+            rest.is_some_and(|rest| is_same(rest) && is_whole(rest))
+        });
+        rows.max_by_key(|(list, _)| list.len())
+            .map(|(_, entity)| entity.clone())
     }
 
     /// Whether something is one of the rows that a query gave.
@@ -1534,6 +2101,22 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     _ => symbol(text),
                 }
             }
+            ("filter", Some(f @ Value::Function(_))) => {
+                let there = Guard::atom(
+                    &object.text,
+                    Test::Holds(format!("{}.isPresent()", object.text)),
+                );
+                let path = self.path.clone();
+                self.path = path.clone().and(there);
+                let inner = Value::Object(Object {
+                    nullable: false,
+                    ..object.clone()
+                });
+                self.apply(&f, vec![inner]);
+                self.path = path;
+                // It is there if the row is, and if it fits.
+                Value::Part(Part::Optional(self.keep(named(false))))
+            }
             ("filter" | "or" | "stream", _) => Value::Part(Part::Optional(id)),
             _ => self.jvm_call(value, name, args, span),
         }
@@ -1553,7 +2136,6 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         if self.library.is_quiet {
             return None;
         }
-        self.library.model.find(ty.file, &ty.decl.name)?;
         let by_constructor = ty
             .decl
             .constructors
@@ -1657,7 +2239,24 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             let mut all = function.annotations.iter().map(|a| last(&a.name));
             all.find(|name| matches!(*name, "EntityGraph" | "Lock" | "QueryHints"))
         });
+        // A part of the repository that the program implements itself.
+        let part = declared.and_then(|function| self.own_part(repository.ty, function));
+        if let Some(part) = part {
+            let object = Object {
+                ty: part,
+                ..repository.clone()
+            };
+            if self.library.order.is_some() {
+                let value = self.call_each(&object, name, args);
+                if value.is_some() {
+                    return value;
+                }
+            } else if self.needs_reach() {
+                self.look_into(&object, name, args);
+            }
+        }
         if let Some(function) = declared.filter(|f| is_reported(f)) {
+            let mut cleared = false;
             let clears = |a: &crate::program::Arg| {
                 a.name.as_deref() == Some("clearAutomatically") && a.value.to_string() == "true"
             };
@@ -1667,7 +2266,13 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 .flat_map(|a| &a.args)
                 .any(clears)
             {
-                self.clear_session();
+                cleared = true;
+            }
+            if part.is_none() {
+                self.call_declared(repository.ty, function, &entity, args, span);
+            }
+            if cleared {
+                self.let_go(None, false);
             }
             return Some(match returned(function, &class)? {
                 Returned::One => self.found(&entity, text, true),
@@ -1726,6 +2331,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 false => Value::Unit,
             });
         }
+        if let Some(value) = self.one_by_one(name, &entity, first.clone(), args.len(), span) {
+            return Some(value);
+        }
         match (name, first, args.len()) {
             (
                 "findById" | "findByIdOrNull" | "getById" | "getOne" | "getReferenceById",
@@ -1776,13 +2384,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 let model = self.library.model.clone();
                 let name = self.library.called.clone();
                 let call = Call::for_rows(&model, &entity, name.clone(), span);
-                let rows = Box::new(Hibernate { model, query });
+                let call = Rc::new(call);
                 let all = ThenRemoved {
                     name: Some(name),
-                    rows,
-                    call,
+                    rows: Rc::new(Hibernate { model, query }),
+                    call: call.clone(),
                 };
                 self.send(Box::new(all), span);
+                self.delete_rows(call, span);
                 Some(Value::Unit)
             }
             ("existsById", Some(_), 1) => {
@@ -1839,7 +2448,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 self.find_all(&entity, &value, span)?;
                 Some(self.several(&entity, text))
             }
-            ("flush", ..) => Some(Value::Unit),
+            ("flush", ..) => {
+                self.flush_all(span);
+                Some(Value::Unit)
+            }
             // With a predicate of QueryDSL or an example.
             ("findAll" | "findOne" | "count" | "exists" | "findBy", Some(value), _) => {
                 let what = self.text(&value);
@@ -1851,7 +2463,72 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 self.send(Box::new(self.own(query, None)), span);
                 Some(symbol(text))
             }
-            _ => None,
+            ("toString" | "hashCode" | "equals" | "getClass", ..) => None,
+            _ => {
+                // The report leaves it out, but a list says what is missing in it.
+                if self.library.order.is_some() {
+                    let why = format!("what {} sends", self.library.called);
+                    self.record_hole(why, span);
+                }
+                None
+            }
+        }
+    }
+
+    /// The interface that declares a method of a repository, if it is none itself. Then a class
+    /// of the program has the method.
+    fn own_part(&self, ty: Type<'p>, function: &Function) -> Option<Type<'p>> {
+        let lineage = self.names.lineage(ty).into_iter();
+        let mut owners = lineage.filter(|t| {
+            let mut own = t.decl.functions.iter();
+            own.any(|f| std::ptr::eq(f, function))
+        });
+        let owner = owners.next()?;
+        repository_entity(&self.names, owner)
+            .is_none()
+            .then_some(owner)
+    }
+
+    /// The rows of a query are deleted one by one, with the flush.
+    fn delete_rows(&mut self, call: Rc<Call>, span: Span) {
+        let part = match self.library.sessions.is_one() {
+            true => Share::Now,
+            false => Share::All,
+        };
+        self.record_call(&call, part, span);
+        if part == Share::Now {
+            self.wait_for(call, None, span);
+        }
+    }
+
+    /// A method that the repository declares. Its queries are reported there.
+    fn call_declared(
+        &mut self,
+        ty: Type<'p>,
+        function: &'p Function,
+        entity: &str,
+        args: &Args<'p>,
+        span: Span,
+    ) {
+        let is_yes = |name: &str| {
+            let mut args = function.annotations.iter().flat_map(|a| &a.args);
+            args.any(|a| a.name.as_deref() == Some(name) && a.value.to_string() == "true")
+        };
+        let span = self.place(span);
+        self.library.sessions.risk();
+        if is_yes("flushAutomatically") {
+            self.flush_all(span);
+        }
+        let name = format!("{}.{}", ty.decl.name, function.name);
+        if self.needs_reach() {
+            let reach = self.declared(&name, function.span);
+            self.before(reach, span);
+        }
+        self.record_declared(name, function, args, span);
+        if super::spring::is_delete(function) {
+            let model = self.library.model.clone();
+            let call = Call::for_rows(&model, entity, String::new(), span);
+            self.delete_rows(Rc::new(call), span);
         }
     }
 
@@ -1869,13 +2546,45 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return None;
         }
         self.library.called = format!("EntityManager.{name}");
-        if name == "clear" {
-            self.clear_session();
-            return Some(Value::Unit);
-        }
-        let first = self.settle(args.first()?.1.clone());
         let span = self.place(span);
         match name {
+            "clear" => {
+                self.let_go(None, false);
+                return Some(Value::Unit);
+            }
+            "flush" => {
+                self.flush_all(span);
+                return Some(Value::Unit);
+            }
+            _ => {}
+        }
+        let first = self.settle(args.first()?.1.clone());
+        match name {
+            "setFlushMode" => {
+                let mode = self.text(&first);
+                if ["COMMIT", "MANUAL"].iter().any(|m| mode.ends_with(m)) {
+                    self.write_at_commit();
+                }
+                Some(Value::Unit)
+            }
+            "refresh" => {
+                let Value::Object(object) = &first else {
+                    return None;
+                };
+                self.let_go(Some(object), false);
+                self.set_state(object, STORED);
+                self.store(object);
+                let why = "what refresh() loads";
+                let hole = super::querydsl::hole(&self.library.model, why, span);
+                self.send(Box::new(self.own(hole, None)), span);
+                Some(Value::Unit)
+            }
+            "detach" | "evict" => {
+                if let Value::Object(object) = &first {
+                    self.let_go(Some(object), false);
+                }
+                Some(Value::Unit)
+            }
             "find" | "getReference" if args.len() > 1 => {
                 let Value::Type(class) = &first else {
                     return None;
@@ -1928,7 +2637,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 me.send_call(verb, entity, Some(&value), false, span);
             }
             if let Value::Object(object) = &value {
-                me.forget_object(object);
+                me.let_go(Some(object), true);
             }
             Value::Unit
         });
@@ -1939,11 +2648,28 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             if matches!(value, Value::Null) {
                 return value;
             }
-            me.send_call(verb, entity, Some(&value), false, span);
+            let (is_new, is_loaded) = me.send_call(verb, entity, Some(&value), false, span);
             match &value {
                 Value::Object(object) => {
-                    me.store(object);
-                    value
+                    // A merge leaves the object alone and gives another one, which the session
+                    // has from then on. If it can be new as well, one stands for both.
+                    let stays = match verb {
+                        Verb::Merge => is_loaded.possible(),
+                        Verb::Persist => true,
+                        _ => is_new.or(is_loaded).possible(),
+                    };
+                    if stays || !me.library.sessions.is_one() {
+                        me.store(object);
+                        return value;
+                    }
+                    let other = object.again(&object.text);
+                    // Another session can have the object itself.
+                    if me.is_in_session(object) {
+                        me.set_state(object, STORED);
+                    }
+                    me.store(&other);
+                    me.wait_instead(object, &other);
+                    Value::Object(other)
                 }
                 other => {
                     let text = me.text(other);
@@ -1953,22 +2679,109 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         })
     }
 
+    /// Spring stores or deletes several objects one by one, but in one transaction. That is for
+    /// the order. The report has a call once, with how often each statement is sent.
+    fn one_by_one(
+        &mut self,
+        name: &str,
+        entity: &str,
+        value: Option<V<'p>>,
+        args: usize,
+        span: Span,
+    ) -> Option<V<'p>> {
+        let verb = match (name, args) {
+            ("saveAll" | "saveAllAndFlush", 1) => Verb::Save,
+            ("deleteAll", 0 | 1) => Verb::Delete,
+            ("deleteAllById", 1) => Verb::DeleteById,
+            _ => return None,
+        };
+        self.library.order.as_ref()?;
+        let called = self.library.called.trim_end_matches("AndFlush").to_string();
+        let is_alone = !self.library.sessions.is_one();
+        if is_alone {
+            self.open_session(Some(false));
+        }
+        self.library.called.clone_from(&called);
+        let values = match value {
+            Some(value) => self.settle(value),
+            None => {
+                self.send_text("select x from {} x", entity, None, span)?;
+                self.several(entity, format!("the rows of {called}"))
+            }
+        };
+        let result = self.each_of(verb, entity, &values, span);
+        if name.ends_with("AndFlush") {
+            self.flush_all(span);
+        }
+        if is_alone {
+            let head = format!("in a transaction of its own, {called}");
+            self.close_session(Guard::NEVER, span, &head);
+        }
+        Some(result)
+    }
+
+    fn each_of(&mut self, verb: Verb, entity: &str, values: &V<'p>, span: Span) -> V<'p> {
+        use crate::eval::Library;
+        let call = |me: &mut Self, value: V<'p>| match verb {
+            Verb::Save => me.save(verb, entity, value, span),
+            Verb::DeleteById => {
+                me.send_call(verb, entity, None, false, span);
+                Value::Unit
+            }
+            _ => {
+                me.one(verb, entity, value, span);
+                Value::Unit
+            }
+        };
+        let is_object = |v: &V<'p>| matches!(v, Value::Object(_) | Value::Choice(_));
+        let known = match values {
+            Value::List(id) => {
+                let items: Vec<_> = self.lists[*id].clone();
+                let is_known = verb == Verb::DeleteById || items.iter().all(|(_, v)| is_object(v));
+                is_known.then_some(items)
+            }
+            _ => None,
+        };
+        if let Some(items) = known {
+            let mut out = vec![];
+            for (guard, value) in items {
+                let path = self.path.clone();
+                self.path = path.clone().and(guard.clone());
+                out.push((guard, call(self, value)));
+                self.path = path;
+            }
+            return self.guarded_list(out);
+        }
+        let filled = match values {
+            Value::List(id) => super::querydsl::QueryDsl::filled_with(self, *id),
+            values => super::querydsl::QueryDsl::elements(self, values, span),
+        };
+        let text = match values {
+            Value::List(_) => several(&lower_first(last(entity))),
+            values => self.text(values),
+        };
+        let element = filled.unwrap_or_else(|| symbol(format!("each of {text}")));
+        super::querydsl::QueryDsl::round(self, &format!("for each of {text}"));
+        self.enter_loop();
+        call(self, element);
+        self.leave_loop();
+        values.clone()
+    }
+
     fn store_all(&mut self, values: &V<'p>) {
         // Its elements are not known one by one, but what a function did with each is.
         if let Value::Symbol(list) = values {
-            for one in &mut self.library.tracked {
-                let text = &one.object.text;
+            let is_in = |text: &str| {
                 let of = ["a value of ", "each of "]
                     .iter()
                     .find_map(|p| text.strip_prefix(p));
-                let is_in = |of: &str| {
-                    of.strip_prefix(&*list.text)
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-                };
-                if of.is_some_and(is_in) {
-                    one.changed.clear();
-                }
-            }
+                let rest = of.and_then(|of| of.strip_prefix(&*list.text));
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            };
+            let all = self.library.sessions.tracked.iter();
+            let all = all.filter(|one| is_in(&one.object.text));
+            let all: Vec<_> = all.map(|one| one.object.clone()).collect();
+            all.iter().for_each(|object| self.told(object));
         }
         if let Value::List(id) = values {
             for (_, value) in self.lists[*id].clone() {

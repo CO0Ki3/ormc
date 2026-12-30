@@ -448,11 +448,17 @@ impl Body<'_> {
                 let op = node
                     .child_by_field_name("operator")
                     .map_or("=", |n| n.kind());
-                let value = match binary_op(op.trim_end_matches('=')) {
-                    Some(op) => s.expr(node, binary(op, target.clone(), right)),
-                    None => right,
+                let mut out = vec![];
+                let (target, value) = match binary_op(op.trim_end_matches('=')) {
+                    Some(op) => {
+                        let target = steady(target, &mut out);
+                        let kind = binary(op, target.clone(), right);
+                        (target, s.expr(node, kind))
+                    }
+                    None => (target, right),
                 };
-                StmtKind::Assign { target, value }
+                out.push(s.stmt(node, StmtKind::Assign { target, value }));
+                return out;
             }
             "if_expression" => {
                 let (then, otherwise) = branches(node);
@@ -523,17 +529,7 @@ impl Body<'_> {
                 }
             }
             "unary_expression" if matches!(operator(node), "++" | "--") => {
-                let target = self.field(node, "argument");
-                let op = if operator(node) == "++" {
-                    BinaryOp::Add
-                } else {
-                    BinaryOp::Sub
-                };
-                let one = s.expr(node, ExprKind::Literal(Literal::Number("1".into())));
-                StmtKind::Assign {
-                    target: target.clone(),
-                    value: s.expr(node, binary(op, target, one)),
-                }
+                return self.step(node, self.field(node, "argument"), Step::None);
             }
             "identifier" if s.text(node) == "break" => StmtKind::Break(None),
             "identifier" if s.text(node) == "continue" => StmtKind::Continue(None),
@@ -728,6 +724,9 @@ impl Body<'_> {
                 }
                 whole
             }
+            ("unary_expression", [value]) if is_prefix(node) => {
+                self.unary(node, self.last_operand(*value, then))
+            }
             ("call_expression" | "navigation_expression", [first, ..]) if loose(*first) => self
                 .last_operand(*first, &|object| {
                     then(if node.kind() == "call_expression" {
@@ -738,6 +737,35 @@ impl Body<'_> {
                 }),
             _ => then(self.expr(node)),
         }
+    }
+
+    /// An operator with one value.
+    fn unary(&self, node: Node, value: Expr) -> Expr {
+        let kind = match operator(node) {
+            "!" => not(value),
+            "-" => ExprKind::Unary {
+                op: UnaryOp::Minus,
+                value: Box::new(value),
+            },
+            // `x!!` is `x` wherever the code goes on.
+            "!!" | "+" => return value,
+            "++" | "--" => {
+                let is_before = !is_prefix(node);
+                let used = if is_before { Step::Before } else { Step::After };
+                ExprKind::Block(self.step(node, value, used))
+            }
+            op => unknown_of(format!("operator {op}"), vec![value]),
+        };
+        self.s.expr(node, kind)
+    }
+
+    /// `i++` and `--i`
+    fn step(&self, node: Node, target: Expr, value: Step) -> Vec<Stmt> {
+        let op = match operator(node) {
+            "++" => BinaryOp::Add,
+            _ => BinaryOp::Sub,
+        };
+        step(target, op, value, self.s.span(node))
     }
 
     fn member_of(&self, node: Node, object: Expr) -> Expr {
@@ -854,16 +882,14 @@ impl Body<'_> {
                     _ => unknown(),
                 }
             }
-            "unary_expression" => match operator(node) {
-                "!" => not(self.field(node, "argument")),
-                "-" => ExprKind::Unary {
-                    op: UnaryOp::Minus,
-                    value: boxed("argument"),
-                },
-                // `x!!` is `x` wherever the code goes on.
-                "!!" | "+" => return self.field(node, "argument"),
-                op => ExprKind::Unknown(format!("operator {op}")),
-            },
+            "unary_expression" => {
+                // `-a.b++` is `-(a.b++)`.
+                let value = node.child_by_field_name("argument");
+                if let Some(value) = value.filter(|n| !is_prefix(node) && loose(*n)) {
+                    return self.last_operand(value, &|value| self.unary(node, value));
+                }
+                return self.unary(node, self.field(node, "argument"));
+            }
             "binary_expression" => match operator(node) {
                 ">" if let Some(call) = self.generic_call(node) => return call,
                 "?:" => ExprKind::Coalesce(boxed("left"), boxed("right")),
@@ -966,6 +992,13 @@ impl Body<'_> {
                 })
             }
             "anonymous_function" => return self.local_function(node),
+            "object_literal" => {
+                let mut decl = empty(s, node, TypeKind::Class);
+                if let Some(body) = child(node, "class_body") {
+                    members(s, body, &mut decl);
+                }
+                anonymous("object literal", vec![], decl, s.span(node))
+            }
             "collection_literal" => {
                 ExprKind::Array(children(node).iter().map(|n| self.expr(*n)).collect())
             }
@@ -1058,10 +1091,16 @@ fn jump<'t>(s: &Source<'t>, node: Node) -> Option<&'t str> {
     matches!(word, "break" | "continue").then_some(word)
 }
 
+/// Whether an operator with one value stands in front of it.
+fn is_prefix(node: Node) -> bool {
+    node.child(0).is_some_and(|n| !n.is_named())
+}
+
 /// Whether an operator without parentheses ended up as the object of a call.
 fn loose(node: Node) -> bool {
     match node.kind() {
         "binary_expression" | "infix_expression" | "range_expression" => true,
+        "unary_expression" => is_prefix(node),
         "call_expression" | "navigation_expression" => {
             children(node).first().is_some_and(|n| loose(*n))
         }

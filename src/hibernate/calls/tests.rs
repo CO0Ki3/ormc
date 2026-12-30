@@ -560,9 +560,6 @@ fn compare_flows(dialect: Dialect, hibernate: &str) {
             ours.extend(names.iter().flat_map(|name| in_service(name)));
         }
         let own = in_service(&function);
-        let has_note = own
-            .iter()
-            .any(|one| one.query.call() == Some(crate::hibernate::NOTE));
         // The code reads a list that is loaded later.
         let is_later = |sql: &str| {
             sql.ends_with(" where l1_0.purchase_id=?") || sql.ends_with(" where r1_0.post_id=?")
@@ -574,28 +571,17 @@ fn compare_flows(dialect: Dialect, hibernate: &str) {
             let fails = block.lines.iter().any(|l| l.starts_with("-- fails"));
             for (n, line) in block.lines.iter().enumerate() {
                 let again = fails && n > 0 && line.starts_with("select");
-                // What the end of the transaction writes has a note.
-                let is_told = has_note && !line.starts_with("select") || is_later(line);
                 if !line.starts_with("--")
                     && !again
-                    && !is_told
+                    && !is_later(line)
                     && any.iter().all(|(_, sql)| sql != line)
                 {
                     let _ = writeln!(wrong, "{function} [{state}] not printed: {line}");
                 }
             }
-            // A note says that something is written, so something has to be.
-            let is_note = |one: &&Sent| one.query.call() == Some(crate::hibernate::NOTE);
-            let is_sure = own
-                .iter()
-                .any(|one| is_note(one) && one.guard == Guard::ALWAYS);
-            if is_sure && !fails && block.lines.iter().all(|l| l.starts_with("select")) {
-                let _ = writeln!(wrong, "{function} [{state}] a note, but nothing is written");
-            }
             for (when, sql) in printed(&own, false, dialect) {
                 // What the session has already is not loaded by its id.
-                let is_there = sql.starts_with("note: ")
-                    || sql.ends_with(" from purchase_line pl1_0 where pl1_0.id=?");
+                let is_there = sql.ends_with(" from purchase_line pl1_0 where pl1_0.id=?");
                 if when.is_empty() && !fails && !is_there && !block.lines.contains(&sql) {
                     let _ = writeln!(wrong, "{function} [{state}] not sent: {sql}");
                 }
@@ -613,47 +599,98 @@ fn same_flows_as_hibernate() {
     compare_flows(Dialect::PostgreSql, postgresql);
 }
 
+const END: &str = "at the end of the transaction";
+
+/// What the end of the transaction writes, after the line that says so.
+fn at_the_end(methods: &str) -> Vec<String> {
+    let mut lines = lines(methods).into_iter();
+    lines.by_ref().find(|line| line == END);
+    lines.collect()
+}
+
 #[test]
-fn what_the_end_of_the_transaction_writes_has_a_note() {
-    let note = |what: &str| {
-        format!(
-            "note: it changes {what} of cart, which the session has, and that is written at the \
-             end of the transaction"
-        )
-    };
+fn the_end_of_the_transaction_writes_what_nobody_saves() {
     let find = "Cart cart = carts.findById(id).orElseThrow();";
-    for (code, changed) in [
-        (format!("{find} cart.setName(name);"), Some("name")),
-        (format!("{find} cart.name = name;"), Some("name")),
-        (format!("{find} cart.add(new Item());"), Some("items")),
-        (format!("{find} cart.getItems().clear();"), Some("items")),
+    let new = ["for each new one of cart.items", NEW_ITEM];
+    let none: [&str; 0] = [];
+    for (code, want) in [
+        (
+            format!("{find} cart.setName(name);"),
+            &["if name of cart changed", UPDATE][..],
+        ),
+        (
+            format!("{find} cart.name = name;"),
+            &["if name of cart changed", UPDATE],
+        ),
+        (format!("{find} cart.add(new Item());"), &new),
         (
             "Cart cart = carts.save(new Cart()); cart.add(new Item());".into(),
-            Some("items"),
+            &new,
         ),
         (
             "for (Cart cart : carts.findAll()) cart.setName(name);".into(),
-            Some("name"),
+            &["for each of carts whose name changed", UPDATE],
         ),
+        (
+            format!("{find} for (Item item : cart.getItems()) item.setCart(null);"),
+            &[
+                "for each of items whose cart changed",
+                "update item set cart_id=? where id=?",
+            ],
+        ),
+        (
+            format!("{find} BeanUtils.copyProperties(other, cart);"),
+            &[
+                "for each new one of cart.items",
+                NEW_ITEM,
+                "then if something in cart changed",
+                UPDATE,
+                "then for each of cart.items that changed",
+                "update item set cart_id=? where id=?",
+            ],
+        ),
+        // Nothing takes the items out of their table, since the mapping does not say so.
+        (format!("{find} cart.getItems().clear();"), &none),
         // These are saved, or nobody changes them.
         (
             format!("{find} cart.setName(name); carts.save(cart);"),
-            None,
+            &none,
         ),
-        (format!("{find} carts.delete(cart);"), None),
-        (format!("{find} cart.getName();"), None),
-        ("Cart cart = new Cart(); cart.setName(name);".into(), None),
+        (
+            format!("{find} cart.setName(name); carts.saveAll(List.of(cart));"),
+            &none,
+        ),
+        (format!("{find} carts.delete(cart);"), &none),
+        (format!("{find} cart.getName();"), &none),
+        ("Cart cart = new Cart(); cart.setName(name);".into(), &none),
+        (
+            format!("{find} cart.setName(name); throw new IllegalStateException();"),
+            &none,
+        ),
     ] {
-        let lines = lines(&format!("void m(Long id, String name) {{ {code} }}"));
-        let notes: Vec<_> = lines
-            .iter()
-            .filter(|l| l.starts_with("note: it changes"))
-            .collect();
-        assert_eq!(
-            notes,
-            changed.map(note).iter().collect::<Vec<_>>(),
-            "{code} {lines:?}"
-        );
+        let lines = at_the_end(&format!("void m(Long id, String name) {{ {code} }}"));
+        assert_eq!(lines, want, "{code}");
+    }
+}
+
+#[test]
+fn a_query_writes_what_waits_if_it_needs_the_table() {
+    let find = "Cart cart = carts.findById(id).orElseThrow(); cart.setName(n);";
+    let before = "before this query";
+    for (code, head) in [
+        ("carts.count();", before),
+        ("carts.findByName(n);", before),
+        ("carts.findById(other);", END),
+        ("carts.flush();", "with this flush"),
+        ("", END),
+    ] {
+        let lines = lines(&format!(
+            "void m(Long id, Long other, String n) {{ {find} {code} }}"
+        ));
+        let at = lines.iter().position(|l| l == "if name of cart changed");
+        let at = at.unwrap_or_else(|| panic!("{code} {lines:?}"));
+        assert_eq!(lines[at - 1], head, "{code}");
+        assert_eq!(lines.iter().filter(|l| *l == UPDATE).count(), 1, "{code}");
     }
 }
 
@@ -829,27 +866,71 @@ fn a_change_in_an_embedded_value_changes_the_object() {
         let text = kotlin(&format!(
             "fun a(id: Long, note: String?) {{ val mug = mugs.findById(id).orElseThrow(); {code} }}"
         ));
-        let note = format!("note: it changes {what} of mug");
-        assert_eq!(
-            text.contains("note: it changes"),
-            !what.is_empty(),
-            "{code} {text}"
-        );
-        assert!(what.is_empty() || text.contains(&note), "{code} {text}");
+        let flush = format!("  {END}\n  if {what} of mug changed\n");
+        assert_eq!(text.contains(END), !what.is_empty(), "{code} {text}");
+        assert!(what.is_empty() || text.contains(&flush), "{code} {text}");
     }
 }
 
 #[test]
-fn a_list_that_is_saved_as_a_whole_has_no_note() {
+fn a_field_can_have_the_name_of_what_it_is_made_from() {
+    let code = "package shop
+import jakarta.persistence.*
+@MappedSuperclass abstract class Base(id: Long?) {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    val id: Long? = if (id == 0L) null else id
+}
+@Entity class Cart(id: Long?, var name: String) : Base(id)
+interface Carts : JpaRepository<Cart, Long>
+class Shop(val carts: Carts) { fun a(name: String) { carts.save(Cart(null, name)) } }";
+    let text = report(&[("Shop.kt", code)]);
+    assert!(
+        text.contains("insert into cart (name) values (?)"),
+        "{text}"
+    );
+    assert!(!text.contains("too much"), "{text}");
+}
+
+#[test]
+fn a_checked_error_does_not_stop_the_commit() {
+    let find = "val mug = mugs.findById(id).orElseThrow(); mug.name = name;";
+    for (annotation, error, is_written) in [
+        ("", "IllegalStateException()", false),
+        ("", "java.io.IOException()", true),
+        (
+            "@Transactional(rollbackFor = [Exception::class])",
+            "java.io.IOException()",
+            false,
+        ),
+        (
+            "@Transactional(noRollbackFor = [IllegalStateException::class])",
+            "IllegalStateException()",
+            true,
+        ),
+    ] {
+        let text = kotlin(&format!(
+            "{annotation} fun a(id: Long, name: String) {{ {find} throw {error} }}"
+        ));
+        assert_eq!(
+            text.contains(END),
+            is_written,
+            "{annotation} {error} {text}"
+        );
+    }
+}
+
+#[test]
+fn a_list_that_is_saved_as_a_whole_is_not_told_twice() {
     let change = "val all = mugs.findByName(name); all.forEach { it.name = \"b\" };";
     let saved = kotlin(&format!(
         "fun a(name: String) {{ {change} mugs.saveAll(all) }}"
     ));
-    assert!(!saved.contains("note: it changes"), "{saved}");
+    assert!(!saved.contains(END), "{saved}");
     let other = kotlin(&format!(
         "fun a(name: String, o: List<Mug>) {{ {change} mugs.saveAll(o) }}"
     ));
-    assert!(other.contains("note: it changes name of mug"), "{other}");
+    let flush = "for each of mugs whose name changed\n";
+    assert!(other.contains(flush), "{other}");
 }
 
 #[test]
@@ -884,9 +965,8 @@ fn a_change_of_one_of_two_objects_counts_for_both() {
         "Cart cart = carts.findByName(n).orElseGet(() -> carts.save(new Cart()));",
     ] {
         let method = format!("void m(String n) {{ {code} cart.name = \"new\"; }}");
-        let all = lines(&method);
-        let has = |l: &String| l.starts_with("note: it changes name of cart");
-        assert!(all.iter().any(has), "{code} {all:?}");
+        let all = at_the_end(&method);
+        assert_eq!(all, ["if name of cart changed", UPDATE], "{code}");
     }
     // The condition that follows knows it as well.
     let code = format!(
@@ -1004,15 +1084,15 @@ fn an_empty_embedded_value_is_the_same_as_none() {
         ("ticket.getPlace();", None),
         (
             "ticket.getPlace().setRow(row);",
-            Some("it changes place.row of ticket"),
+            Some("if place.row of ticket changed"),
         ),
         (
             "ticket.setPlace(new Place());",
-            Some("it changes place of ticket"),
+            Some("if place of ticket changed"),
         ),
         (
             "Place p = new Place(); p.setRow(row); ticket.setPlace(p);",
-            Some("it changes place of ticket"),
+            Some("if place of ticket changed"),
         ),
     ] {
         let shop = format!(
@@ -1020,11 +1100,7 @@ fn an_empty_embedded_value_is_the_same_as_none() {
                  Ticket ticket = tickets.findById(id).orElseThrow(); {code} }} }}"
         );
         let text = report(&[("Ticket.java", model), ("Shop.java", &shop)]);
-        assert_eq!(
-            text.contains("note: it changes"),
-            note.is_some(),
-            "{code} {text}"
-        );
+        assert_eq!(text.contains(END), note.is_some(), "{code} {text}");
         assert!(note.is_none_or(|note| text.contains(note)), "{code} {text}");
     }
 }
@@ -1057,7 +1133,7 @@ fn an_object_that_is_made_under_a_condition_has_no_other_case() {
 }
 
 #[test]
-fn a_change_has_a_note_however_the_object_was_found() {
+fn a_change_is_written_however_the_object_was_found() {
     let model = "package shop;
         @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; String name;
             void setName(String name) { this.name = name; } String getName() { return name; }
@@ -1097,8 +1173,12 @@ fn a_change_has_a_note_however_the_object_was_found() {
                  {annotation} void a(String n) {{ {code} }} }}"
         );
         let text = report(&[("Cart.java", model), ("Shop.java", &shop)]);
-        let note = "Shop.a\n  note: it changes name of cart";
-        assert_eq!(text.contains(note), is_there, "{annotation} {code} {text}");
+        let flush = format!("Shop.a\n  {END}\n");
+        assert_eq!(
+            text.contains(&flush),
+            is_there,
+            "{annotation} {code} {text}"
+        );
     }
 }
 
@@ -1116,8 +1196,438 @@ fn an_interface_can_say_which_methods_only_read() {
     );
     let text = report(&[("Cart.java", model), ("ShopImpl.java", &shop)]);
     assert!(
-        text.contains("ShopImpl.write\n  note: it changes name"),
+        text.contains(&format!("ShopImpl.write\n  {END}\n")),
         "{text}"
     );
-    assert!(!text.contains("ShopImpl.read\n  note:"), "{text}");
+    assert!(!text.contains("ShopImpl.read\n"), "{text}");
+}
+
+/// What the lists have for some files, without what stands in front of them.
+fn order(files: &[(&str, &str)]) -> String {
+    let mut program = crate::program::Program::default();
+    for (path, text) in files {
+        let id = crate::program::FileId(program.files.len() as u32);
+        let file = crate::frontend::parse(path, text, id).unwrap();
+        assert_eq!(file.errors, [], "{path}");
+        program.files.push(file);
+    }
+    let (orders, _) = crate::hibernate::orders(&program, Dialect::MySql);
+    let text = crate::order::report(&program, &orders, &[], 0);
+    let start = text.find("\n\n").map_or(0, |at| at + 2);
+    text[start..].to_string()
+}
+
+const NAMED: &str = "package shop; import jakarta.persistence.EntityManager;
+    @Entity class Cart { @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; String name;
+        void setName(String name) { this.name = name; } }
+    interface Carts extends JpaRepository<Cart, Long>, Own { List<Cart> findByName(String name); }
+    interface Own { void own(String name); }
+    class OwnImpl implements Own { EntityManager em;
+        public void own(String name) { em.createQuery(\"select c from Cart c\").getResultList(); } }";
+
+#[test]
+fn a_list_has_what_other_functions_send() {
+    let find = "select c1_0.id,c1_0.name from cart c1_0";
+    let services = "package shop;
+        class Names { Carts carts;
+            @Async @Transactional public void later(Long id) { carts.findById(id).orElseThrow().setName(\"b\"); }
+            @Transactional public void now(Long id) { carts.findById(id).orElseThrow().setName(\"b\"); } }
+        interface Rule { void check(String n); }
+        class First implements Rule { Carts carts; public void check(String n) { carts.findByName(n); } }
+        class Second implements Rule { public void check(String n) { } }";
+    for (code, want) in [
+        (
+            "names.later(id); carts.count();",
+            format!(
+                "  in a transaction of its own and in another thread, Names.later
+    Names.java:3  {find} where c1_0.id=?
+    at the end of the transaction
+      Names.java:3  update cart set name=? where id=?  -- if name of cart changed
+  Shop.java:2  select count(*) from cart c1_0
+"
+            ),
+        ),
+        // The query needs what the other function has changed.
+        (
+            "names.now(id); carts.count();",
+            format!(
+                "  Names.java:4  {find} where c1_0.id=?
+  before this query
+    Names.java:4  update cart set name=? where id=?  -- if name of cart changed
+  Shop.java:2  select count(*) from cart c1_0
+"
+            ),
+        ),
+        (
+            "rule.check(n);",
+            format!(
+                "  if rule == First
+    Names.java:6  {find} where c1_0.name=?
+"
+            ),
+        ),
+        ("carts.own(n);", format!("  Cart.java:7  {find}\n")),
+        (
+            "carts.findById(id); if (n != null) { all(id, null); }",
+            format!(
+                "  Shop.java:2  {find} where c1_0.id=?
+  if n != null
+    note: all calls itself here, so the same can follow again
+"
+            ),
+        ),
+        (
+            "carts.count(); carts.other(n);",
+            "  Shop.java:2  select count(*) from cart c1_0
+  Shop.java:2  not understood: what Carts.other sends\n"
+                .into(),
+        ),
+    ] {
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts; Names names; Rule rule;
+                 @Transactional public void all(Long id, String n) {{ {code} }} }}"
+        );
+        let text = order(&[
+            ("Cart.java", NAMED),
+            ("Names.java", services),
+            ("Shop.java", &shop),
+        ]);
+        let start = text.find("Shop.all\n  in one transaction\n");
+        let start = start.unwrap_or_else(|| panic!("{code}\n{text}"));
+        let own = text[start..].split("\n\n").next().unwrap();
+        let own = own.split_once("transaction\n").unwrap().1;
+        assert_eq!(own.trim_end(), want.trim_end(), "{code}");
+    }
+}
+
+#[test]
+fn a_transaction_that_only_reads_writes_less() {
+    let writer = "package shop; class Writer { Carts carts;
+        @Transactional public void rename(Long id) { carts.findById(id).orElseThrow().setName(\"b\"); } }";
+    for (code, want, never) in [
+        // The database gives the id with the insert, so that cannot wait.
+        (
+            "carts.save(new Cart());",
+            "insert into cart (name) values (?)",
+            "note:",
+        ),
+        (
+            "Cart cart = carts.findById(id).orElseThrow(); cart.setName(\"b\"); carts.save(cart);",
+            "note: Carts.save writes nothing, since the transaction only reads",
+            "update cart set name=? where id=?\n  called in Shop.java",
+        ),
+        (
+            "carts.deleteById(id);",
+            "note: the rest is not written, since the transaction only reads",
+            "delete from cart",
+        ),
+        (
+            "writer.rename(id);",
+            "note: what Writer.rename changes is not written here, since the transaction around it \
+             only reads",
+            "note: nothing",
+        ),
+    ] {
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts; Writer writer;
+                 @Transactional(readOnly = true) public void show(Long id) {{ {code} }} }}"
+        );
+        let text = report(&[
+            ("Cart.java", NAMED),
+            ("Writer.java", writer),
+            ("Shop.java", &shop),
+        ]);
+        assert!(text.contains(want), "{code} {text}");
+        assert!(!text.contains(never), "{code} {text}");
+    }
+}
+
+#[test]
+fn a_repository_can_have_functions_of_its_own() {
+    let shop = |id: &str, more: &str, code: &str| {
+        format!(
+            "package shop
+             @Entity class Cart(var name: String, @Id {id})
+             interface Carts : JpaRepository<Cart, Long> {{ fun findByName(name: String): Cart? }}
+             {more}
+             @Service class Shop(private val carts: Carts) {{
+                 @Transactional fun change(id: Long, name: String) {{ {code} }}
+             }}"
+        )
+    };
+    let number = "@GeneratedValue(strategy = GenerationType.IDENTITY) val id: Long = 0";
+    for (more, by) in [
+        (
+            "fun Carts.one(id: Long) = findByIdOrNull(id) ?: throw IllegalStateException()",
+            "id",
+        ),
+        (
+            "fun Carts.one(id: Long) = this.findByIdOrNull(id) ?: throw IllegalStateException()",
+            "id",
+        ),
+        (
+            "fun Carts.one(name: String) = findByName(name) ?: throw IllegalStateException()",
+            "name",
+        ),
+        (
+            "fun one(carts: Carts, id: Long) = carts.findById(id).get()",
+            "id",
+        ),
+    ] {
+        let code = match more.contains("Carts.one") {
+            true => format!("carts.one({by}).name = \"b\""),
+            false => "one(carts, id).name = \"b\"".into(),
+        };
+        let files = shop(number, more, &code);
+        let text = order(&[("Shop.kt", &files)]);
+        let own = text.split("\n\n").find(|own| own.contains("Shop.change\n"));
+        let own = own.unwrap_or_else(|| panic!("{more}\n{text}"));
+        assert!(
+            own.contains(&format!("from cart c1_0 where c1_0.{by}=?")),
+            "{more} {own}"
+        );
+        assert!(
+            own.contains("update cart set name=? where id=?"),
+            "{more} {own}"
+        );
+        let text = report(&[("Shop.kt", &files)]);
+        assert!(text.contains("update cart set name=?"), "{more} {text}");
+    }
+    // A new one is never null.
+    let code = "carts.save(Cart(name, UUID.randomUUID()))";
+    let text = order(&[("Shop.kt", &shop("val id: UUID", "", code))]);
+    assert!(text.contains("insert into cart"), "{text}");
+    assert!(!text.contains("null"), "{text}");
+}
+
+#[test]
+fn a_query_of_the_code_gives_an_object_to_change() {
+    let query = "carts.createQuery(\"select c from Cart c where c.id = 1\", Cart.class)";
+    let reader = format!(
+        "package shop; import jakarta.persistence.EntityManager; class Reader {{ EntityManager carts;
+             public Cart one() {{ return {query}.getSingleResult(); }} }}"
+    );
+    let front =
+        "package shop; class Front { Reader reader; public Cart first() { return reader.one(); } }";
+    let shop = "package shop; class Shop { Front front;
+        @Transactional public void change() { front.first().setName(\"b\"); } }";
+    let files = [
+        ("Cart.java", NAMED),
+        ("Reader.java", &reader),
+        ("Front.java", front),
+        ("Shop.java", shop),
+    ];
+    let text = report(&files);
+    let want = "Shop.change\n  at the end of the transaction\n  if name of cart changed\n  update cart set name=?";
+    assert!(text.contains(want), "{text}");
+}
+
+#[test]
+fn a_helper_without_a_transaction_changes_for_its_caller() {
+    for (helper, code) in [
+        (
+            "void set(Long id) { carts.findById(id).orElseThrow().setName(\"b\"); }",
+            "helper.set(id);",
+        ),
+        (
+            "void set(Cart cart) { cart.setName(\"b\"); }",
+            "helper.set(carts.findById(id).orElseThrow());",
+        ),
+        (
+            "void all(Long id) { set(id); }
+             void set(Long id) { carts.findById(id).orElseThrow().setName(\"b\"); }",
+            "helper.all(id);",
+        ),
+    ] {
+        let helper = format!("package shop; class Helper {{ Carts carts; {helper} }}");
+        let shop = |tx: &str| {
+            format!(
+                "package shop; class Shop {{ Carts carts; Helper helper;
+                     {tx} public void change(Long id) {{ {code} }} }}"
+            )
+        };
+        for (tx, is_written) in [("@Transactional", true), ("", false)] {
+            let text = report(&[
+                ("Cart.java", NAMED),
+                ("Helper.java", &helper),
+                ("Shop.java", &shop(tx)),
+            ]);
+            let is_there = text.contains("Shop.change\n  at the end of the transaction\n");
+            assert_eq!(is_there, is_written, "{code} {text}");
+            assert_eq!(text.contains("update cart"), is_written, "{code} {text}");
+        }
+    }
+}
+
+#[test]
+fn a_class_implements_the_interface_that_its_file_names() {
+    let text = order(&[
+        ("Cart.java", NAMED),
+        (
+            "other/Carts.java",
+            "package other; interface Carts { Object findById(Long id); }",
+        ),
+        (
+            "other/CartsOfOther.java",
+            "package other; class CartsOfOther implements Carts {
+                 public Object findById(Long id) { return null; } }",
+        ),
+        (
+            "Shop.java",
+            "package shop; class Shop { Carts carts;
+                 @Transactional public void change(Long id) {
+                     carts.findById(id).orElseThrow().setName(\"b\"); } }",
+        ),
+    ]);
+    assert!(text.contains("update cart set name=? where id=?"), "{text}");
+}
+
+#[test]
+fn the_text_of_an_error_can_send_something() {
+    let other = "package shop; class Other { Carts carts;
+        String name(Long id) { return carts.findById(id).orElseThrow().toString(); } }";
+    let shop = "package shop; class Shop { Carts carts; Other other;
+        public void drop(Long id, int n) {
+            if (n > 1) { throw new IllegalStateException(\"no \" + other.name(id)); }
+            carts.deleteById(id); } }";
+    let text = order(&[
+        ("Cart.java", NAMED),
+        ("Other.java", other),
+        ("Shop.java", shop),
+    ]);
+    let want = "Shop.drop
+  without a transaction of its own
+  if n > 1
+    Other.java:2  select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
+  Shop.java:4  select";
+    assert!(text.contains(want), "{text}");
+}
+
+#[test]
+fn a_class_without_a_name_is_followed_like_a_lambda() {
+    let shop = "package shop; import jakarta.persistence.EntityManager;
+        class Shop { Carts carts; Context context;
+            public void change(Long id) {
+                TransactionTemplate template = context.getBean(TransactionTemplate.class);
+                template.execute(new TransactionCallbackWithoutResult() {
+                    protected void doInTransactionWithoutResult(TransactionStatus status) {
+                        carts.findById(id).orElseThrow().setName(\"b\");
+                        rows(context.unknown());
+                    } });
+            }
+            private void rows(EntityManager em) { em.createQuery(\"select c from Cart c\").getResultList(); } }";
+    let text = order(&[("Cart.java", NAMED), ("Shop.java", shop)]);
+    let want = "Shop.change
+  without a transaction of its own
+  in a transaction of its own
+    Shop.java:7  select c1_0.id,c1_0.name from cart c1_0 where c1_0.id=?
+    before this query
+      Shop.java:7  update cart set name=? where id=?  -- if name of cart changed
+    Shop.java:11  select c1_0.id,c1_0.name from cart c1_0";
+    assert!(text.contains(want), "{text}");
+}
+
+#[test]
+fn a_value_with_an_effect_counts_wherever_it_stands() {
+    let cart = "package shop; @Entity class Cart {
+        @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id; int count;
+        int up() { return ++count; } }
+        interface Carts extends JpaRepository<Cart, Long> {}";
+    for code in [
+        "return cart.up();",
+        "use(cart.up());",
+        "int x = cart.up() | 1;",
+        "if (cart.up() > 3) { use(1); }",
+        "int x = array[cart.count++];",
+        "boolean x = List.of(cart).stream().anyMatch(c -> c.up() > 3);",
+        "Object x = Optional.of(cart).map(Cart::up);",
+        "Object x = new Object() { int a = cart.up(); };",
+        "int[] x = new int[cart.up()];",
+    ] {
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts; int[] array;
+                 @Transactional public Object change(Long id) {{
+                     Cart cart = carts.findById(id).orElseThrow(); {code} }} }}"
+        );
+        let text = report(&[("Cart.java", cart), ("Shop.java", &shop)]);
+        assert!(
+            text.contains("update cart set count=? where id=?"),
+            "{code} {text}"
+        );
+    }
+    for code in [
+        "return cart.up()",
+        "use(cart.count++)",
+        "val x = -cart.up()",
+        "val x = !cart.isFull()",
+        "val x = array[cart.count++]",
+        "val x = -cart.count++",
+        "val x = 1 or cart.up()",
+        "val x = listOf(cart).any { it.up() > 3 }",
+        "val x = object : Any() { val a = cart.up() }",
+        "run(object : Runnable { override fun run() { cart.up() } })",
+        "val x = \"a ${cart.up()}\"",
+    ] {
+        let shop = "package shop
+             @Entity class Cart(var count: Int) {
+                 @Id @GeneratedValue(strategy = GenerationType.IDENTITY) val id: Long? = null
+                 fun up() = ++count
+                 fun isFull(): Boolean { return count++ > 3 } }
+             interface Carts : JpaRepository<Cart, Long>
+             @Service class Shop(private val carts: Carts, private val array: IntArray) {
+                 @Transactional fun change(id: Long): Any? {
+                     val cart = carts.findById(id).get()
+                     CODE
+                     return null
+                 }
+             }"
+        .replace("CODE", code);
+        let text = report(&[("Shop.kt", &shop)]);
+        assert!(text.contains("update cart set count=?"), "{code} {text}");
+    }
+}
+
+#[test]
+fn an_object_inside_of_a_row_is_in_the_session() {
+    let shop = |ty: &str, get: &str| {
+        format!(
+            "package shop; import com.querydsl.jpa.impl.JPAQueryFactory; import static shop.QCart.cart;
+             class Shop {{ JPAQueryFactory queries;
+                 @Transactional public void change() {{
+                     {ty} row = queries.select({}).from(cart).fetchOne();
+                     {get}.setName(\"b\"); }} }}",
+            match ty {
+                "Tuple" => "cart, cart.id",
+                _ => "new QCounted(cart, cart.id)",
+            }
+        )
+    };
+    for (ty, get) in [("Counted", "row.getCart()"), ("Tuple", "row.get(cart)")] {
+        let text = report(&[("Cart.java", NAMED), ("Shop.java", &shop(ty, get))]);
+        assert!(text.contains("update cart set name=?"), "{ty} {text}");
+    }
+}
+
+#[test]
+fn a_function_for_unknown_code_does_not_have_to_run() {
+    for code in [
+        "val x = names.ifEmpty { throw IllegalStateException() }",
+        "require(n > 1) { throw IllegalStateException() }",
+        "val x = requireNotNull(other) { throw IllegalStateException() }",
+        "other.unknown { throw IllegalStateException() }",
+    ] {
+        let shop = format!(
+            "package shop
+             @Entity class Cart(var name: String, @Id val id: Long)
+             interface Carts : JpaRepository<Cart, Long>
+             @Service class Shop(private val carts: Carts, private val other: String?) {{
+                 @Transactional fun change(id: Long, n: Int, names: List<String>) {{
+                     carts.findById(id).get().name = \"b\"
+                     {code}
+                 }}
+             }}"
+        );
+        let text = report(&[("Shop.kt", &shop)]);
+        assert!(text.contains("update cart set name=?"), "{code} {text}");
+    }
 }

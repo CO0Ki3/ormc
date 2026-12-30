@@ -404,7 +404,15 @@ impl Body<'_> {
                         .collect(),
                 }
             }
-            "synchronized_statement" => return self.field_block(node, "body"),
+            "synchronized_statement" => {
+                let lock = children(node).into_iter().find_map(|n| self.first(n));
+                let mut out = match lock.filter(acts) {
+                    Some(lock) => vec![s.stmt(node, StmtKind::Expr(lock))],
+                    None => vec![],
+                };
+                out.extend(self.field_block(node, "body"));
+                return out;
+            }
             "labeled_statement" => {
                 return children(node)
                     .last()
@@ -446,21 +454,10 @@ impl Body<'_> {
     fn expr_stmt(&self, node: Node) -> Vec<Stmt> {
         let s = self.s;
         let kind = match node.kind() {
-            "assignment_expression" => self.assign(node),
+            "assignment_expression" => return self.assign(node, false),
             "switch_expression" => return self.switch(node, false),
-            "update_expression" => match self.first(node) {
-                Some(target) => {
-                    let op = if has_token(node, "++") {
-                        BinaryOp::Add
-                    } else {
-                        BinaryOp::Sub
-                    };
-                    let one = s.expr(node, ExprKind::Literal(Literal::Number("1".into())));
-                    StmtKind::Assign {
-                        target: target.clone(),
-                        value: s.expr(node, binary(op, target, one)),
-                    }
-                }
+            "update_expression" => match self.step(node, false) {
+                Some(stmts) => return stmts,
                 None => StmtKind::Unknown(s.unknown(node)),
             },
             _ => StmtKind::Expr(self.expr(node)),
@@ -468,22 +465,52 @@ impl Body<'_> {
         vec![s.stmt(node, kind)]
     }
 
-    fn assign(&self, node: Node) -> StmtKind {
-        let target = self.field(node, "left");
+    /// `i++` and `--i`
+    fn step(&self, node: Node, is_used: bool) -> Option<Vec<Stmt>> {
+        let target = self.first(node)?;
+        let op = match has_token(node, "++") {
+            true => BinaryOp::Add,
+            false => BinaryOp::Sub,
+        };
+        let is_before = node.child(0).is_some_and(|n| n.is_named());
+        let value = match (is_used, is_before) {
+            (false, _) => Step::None,
+            (true, true) => Step::Before,
+            (true, false) => Step::After,
+        };
+        Some(step(target, op, value, self.s.span(node)))
+    }
+
+    /// An assignment, and its value if somebody uses it.
+    fn assign(&self, node: Node, is_used: bool) -> Vec<Stmt> {
+        let s = self.s;
+        let mut out = vec![];
+        let mut target = self.field(node, "left");
         let right = self.field(node, "right");
         let op = node
             .child_by_field_name("operator")
             .map_or("=", |n| n.kind());
+        if op != "=" || is_used {
+            target = steady(target, &mut out);
+        }
         let value = if op == "=" {
             right
         } else {
             let kind = match binary_op(op.trim_end_matches('=')) {
                 Some(op) => binary(op, target.clone(), right),
-                None => ExprKind::Unknown(format!("operator {op}")),
+                None => unknown_of(format!("operator {op}"), vec![right]),
             };
-            self.s.expr(node, kind)
+            s.expr(node, kind)
         };
-        StmtKind::Assign { target, value }
+        let kind = StmtKind::Assign {
+            target: target.clone(),
+            value,
+        };
+        out.push(s.stmt(node, kind));
+        if is_used {
+            out.push(s.stmt(node, StmtKind::Expr(target)));
+        }
+        out
     }
 
     /// As nested `if`s. A body that falls through to the next one is unknown.
@@ -668,8 +695,11 @@ impl Body<'_> {
                 };
             }
             // The body can override what the class does.
-            "object_creation_expression" if child(node, "class_body").is_some() => {
-                ExprKind::Unknown("anonymous class".into())
+            "object_creation_expression" if let Some(body) = child(node, "class_body") => {
+                let mut decl = TypeDecl::default();
+                members(s, body, TypeKind::Class, &mut decl);
+                let args = self.args(node).into_iter().map(|arg| arg.value);
+                anonymous("anonymous class", args.collect(), decl, s.span(node))
             }
             "object_creation_expression" => ExprKind::New {
                 ty: type_ref(&field_text(s, node, "type")),
@@ -677,7 +707,23 @@ impl Body<'_> {
             },
             "array_creation_expression" => match node.child_by_field_name("value") {
                 Some(n) => return self.expr(n),
-                None => ExprKind::Array(vec![]),
+                None => {
+                    // `new int[size()]`
+                    let sizes = children(node).into_iter();
+                    let sizes = sizes.filter(|n| n.kind() == "dimensions_expr");
+                    let sizes: Vec<Expr> = sizes.filter_map(|n| self.first(n)).collect();
+                    let sizes = sizes.into_iter().filter(acts);
+                    let mut out: Vec<Stmt> =
+                        sizes.map(|e| s.stmt(node, StmtKind::Expr(e))).collect();
+                    let array = ExprKind::Array(vec![]);
+                    match out.is_empty() {
+                        true => array,
+                        false => {
+                            out.push(s.stmt(node, StmtKind::Expr(s.expr(node, array))));
+                            ExprKind::Block(out)
+                        }
+                    }
+                }
             },
             "array_initializer" | "element_value_array_initializer" => {
                 ExprKind::Array(children(node).iter().map(|n| self.expr(*n)).collect())
@@ -696,7 +742,7 @@ impl Body<'_> {
                     value: boxed("operand"),
                 },
                 "+" => return self.field(node, "operand"),
-                op => ExprKind::Unknown(format!("operator {op}")),
+                op => unknown_of(format!("operator {op}"), vec![self.field(node, "operand")]),
             },
             "binary_expression" => {
                 let op = field_text(s, node, "operator");
@@ -706,7 +752,10 @@ impl Body<'_> {
                         left: boxed("left"),
                         right: boxed("right"),
                     },
-                    None => ExprKind::Unknown(format!("operator {op}")),
+                    None => {
+                        let parts = vec![self.field(node, "left"), self.field(node, "right")];
+                        unknown_of(format!("operator {op}"), parts)
+                    }
                 }
             }
             "ternary_expression" => ExprKind::Cond {
@@ -770,7 +819,7 @@ impl Body<'_> {
                 safe: false,
             },
             "instanceof_expression" if node.child_by_field_name("pattern").is_some() => {
-                ExprKind::Unknown("record pattern".into())
+                unknown_of("record pattern".into(), vec![self.field(node, "left")])
             }
             "instanceof_expression" => ExprKind::IsType {
                 value: boxed("left"),
@@ -787,10 +836,11 @@ impl Body<'_> {
                     args: a.args,
                 }
             }
-            "assignment_expression" => ExprKind::Block(vec![s.stmt(node, self.assign(node)), {
-                let target = self.field(node, "left");
-                s.stmt(node, StmtKind::Expr(target))
-            }]),
+            "assignment_expression" => ExprKind::Block(self.assign(node, true)),
+            "update_expression" => match self.step(node, true) {
+                Some(stmts) => ExprKind::Block(stmts),
+                None => ExprKind::Unknown(s.unknown(node)),
+            },
             _ => ExprKind::Unknown(s.unknown(node)),
         };
         s.expr(node, kind)

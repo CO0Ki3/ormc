@@ -12,9 +12,60 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// One statement of a call, and when it is sent.
 pub struct Step {
+    pub phase: Phase,
     /// In words, and empty if it always is.
     pub when: String,
     pub query: sql::Query,
+}
+
+impl Step {
+    fn new(when: String, query: sql::Query) -> Step {
+        Step {
+            phase: Phase::Now,
+            when,
+            query,
+        }
+    }
+}
+
+/// When a statement is sent. All but the first wait for a flush, which goes through them in
+/// this order, whatever the calls were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Phase {
+    #[default]
+    Now,
+    Insert,
+    Update,
+    Emptied,
+    Rows,
+    Filled,
+    Delete,
+}
+
+/// What the code did to a property of an object that the session has.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Change {
+    /// It has another value, or another collection.
+    pub sets: bool,
+    pub adds: bool,
+    pub removes: bool,
+    /// Everything was taken out of the collection.
+    pub empties: bool,
+}
+
+impl Change {
+    pub fn or(self, other: Change) -> Change {
+        Change {
+            sets: self.sets || other.sets,
+            adds: self.adds || other.adds,
+            removes: self.removes || other.removes,
+            empties: self.empties || other.empties,
+        }
+    }
+
+    fn loses(self) -> bool {
+        self.sets || self.removes || self.empties
+    }
 }
 
 /// What the call does with the object.
@@ -29,6 +80,10 @@ pub enum What {
     Merge,
     /// Writes the changes of an object that the session has already.
     Update,
+    /// Writes the row of an object with the changes that are known, without any call for it.
+    FlushRow,
+    /// The same for what its associations hold.
+    FlushRest,
     /// Deletes an object that is found by its id first.
     FindAndRemove,
     /// The same for an object that does not come from the session.
@@ -54,6 +109,13 @@ pub struct Known {
     pub replaced: BTreeSet<String>,
     /// Collections that are loaded later, and that nobody has read. A merge passes over them.
     pub unread: BTreeSet<String>,
+    /// What has changed since the object was loaded or written, by property.
+    pub changes: BTreeMap<String, Change>,
+    /// The same with what is inside of an embedded value, such as `size.width`.
+    pub changed: BTreeSet<String>,
+    /// The session has loaded it in a transaction that only reads, so its columns stay, and those
+    /// of what it holds.
+    pub is_read_only: bool,
 }
 
 /// What is true for all of several objects.
@@ -146,6 +208,19 @@ impl Place {
     }
 }
 
+/// `if owner or status of cart changed`
+fn changed(place: &Place, names: &[&str]) -> String {
+    let path = &place.path;
+    let names = match names {
+        [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+        _ => names.concat(),
+    };
+    match place.each {
+        true => format!("for each of {path} whose {names} changed"),
+        false => format!("if {names} of {path} changed"),
+    }
+}
+
 /// How the object that others are copied to got into the session.
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
@@ -165,6 +240,7 @@ struct Writer<'m> {
     is_merge: bool,
     /// Whether the object is deleted after that, which loads its lists in any case.
     is_delete: bool,
+    is_read_only: bool,
     now: Vec<Step>,
     inserts: Vec<Step>,
     updates: Vec<Step>,
@@ -195,6 +271,7 @@ pub fn steps(
         span,
         is_merge: matches!(what, What::Merge | What::MergeNew | What::MergeAndRemove),
         is_delete: what == What::MergeAndRemove,
+        is_read_only: known.is_read_only,
         now: vec![],
         inserts: vec![],
         updates: vec![],
@@ -216,15 +293,19 @@ pub fn steps(
         let again = writer.again.join(" and ");
         notes.push(format!("the same goes on for what {again} hold in turn"));
     }
-    let later = [
-        writer.inserts,
-        writer.updates,
-        writer.emptied,
-        writer.rows,
-        writer.filled,
-        writer.deletes,
+    let all = [
+        (Phase::Now, writer.now),
+        (Phase::Insert, writer.inserts),
+        (Phase::Update, writer.updates),
+        (Phase::Emptied, writer.emptied),
+        (Phase::Rows, writer.rows),
+        (Phase::Filled, writer.filled),
+        (Phase::Delete, writer.deletes),
     ];
-    let all = writer.now.into_iter().chain(later.into_iter().flatten());
+    let all = all.into_iter().flat_map(|(phase, steps)| {
+        let steps = steps.into_iter();
+        steps.map(move |step| Step { phase, ..step })
+    });
     (all.collect(), notes)
 }
 
@@ -276,6 +357,8 @@ impl<'m> Writer<'m> {
                 self.merge(name, known, place, Target::Fetched);
             }
             What::Update => self.merge(name, known, place, Target::Itself),
+            What::FlushRow => self.update_changed(entity, known, place),
+            What::FlushRest => self.flush(name, known, place),
             What::FindAndRemove => {
                 self.find(name, false, place.when(If::Always));
                 self.remove(name, known, place, Target::Alone, If::Stored);
@@ -308,11 +391,11 @@ impl<'m> Writer<'m> {
     fn selects(&mut self, when: String, one: Select, then: Vec<Load>) {
         let select = |select: Select| sql::Query::Select(Box::new(select));
         let query = select(one);
-        self.now.push(Step { when, query });
-        self.now.extend(then.into_iter().map(|load| Step {
-            when: load.when,
-            query: select(load.select),
-        }));
+        self.now.push(Step::new(when, query));
+        self.now.extend(
+            then.into_iter()
+                .map(|load| Step::new(load.when, select(load.select))),
+        );
     }
 
     // ---- what the object holds
@@ -416,10 +499,9 @@ impl<'m> Writer<'m> {
             self.persist_held(&name, known, property, place);
         }
         let inserts = self.insert(entity);
-        let steps = inserts.into_iter().map(|query| Step {
-            when: when.clone(),
-            query,
-        });
+        let steps = inserts
+            .into_iter()
+            .map(|query| Step::new(when.clone(), query));
         match id_from {
             Some(IdFrom::Column) => self.now.extend(steps),
             _ => self.inserts.extend(steps),
@@ -489,10 +571,11 @@ impl<'m> Writer<'m> {
             }
             _ => return,
         };
-        self.now.extend(texts.into_iter().map(|text| Step {
-            when: every(block),
-            query: sql::Query::Text(text),
-        }));
+        self.now.extend(
+            texts
+                .into_iter()
+                .map(|text| Step::new(every(block), sql::Query::Text(text))),
+        );
     }
 
     /// The tables with a row for the entity, the topmost one first.
@@ -707,7 +790,7 @@ impl<'m> Writer<'m> {
         let is_bag = (holds == Some(&Holds::Bag) || is_other) && !is_key;
         if !is_old {
             let when = all.when(If::Always);
-            self.filled.push(Step { when, query: add });
+            self.filled.push(Step::new(when, add));
             return;
         }
         if is_bag {
@@ -721,10 +804,16 @@ impl<'m> Writer<'m> {
                 from: table,
                 by: vec![pair(&owner, "id")],
             };
-            let when = format!("{when} and was not empty");
-            self.emptied.push(Step { when, query });
+            let empty = Step::new(format!("{when} and was not empty"), query);
             let when = format!("{} if they changed", all.when(If::Always));
-            self.filled.push(Step { when, query: add });
+            let add = Step::new(when, add);
+            // Another collection waits for all others to be emptied.
+            if is_other {
+                self.emptied.push(empty);
+                self.filled.push(add);
+            } else {
+                self.rows.extend([empty, add]);
+            }
             return;
         }
         let by = both;
@@ -737,9 +826,9 @@ impl<'m> Writer<'m> {
             false => sql::Query::DeleteRow { from: table, by },
         };
         let when = all.when(If::Gone);
-        self.rows.push(Step { when, query });
+        self.rows.push(Step::new(when, query));
         let when = all.when(If::New);
-        self.rows.push(Step { when, query: add });
+        self.rows.push(Step::new(when, add));
     }
 
     // ---- objects with a row
@@ -765,11 +854,58 @@ impl<'m> Writer<'m> {
                 self.copy_held(&name, known, property, place, target);
             }
         }
+        for property in entity.properties.iter().filter(|p| !p.write.merges) {
+            if !self.is_back(&name, property) && !known.unread.contains(&property.name) {
+                self.lose_orphans(&name, property, place, target);
+            }
+        }
         for property in &entity.properties {
+            // A merge empties what is stored, whether the object has an empty list or none.
+            let is_empty = known.is_made && self.held(known, property).is_none();
+            if is_empty && target != Target::Itself {
+                self.empty(entity, property, place);
+                continue;
+            }
             // An empty one can have had something before.
             let is_other = known.replaced.contains(&property.name);
             self.fill(entity, property, place, true, is_other);
         }
+    }
+
+    /// Deletes what is no longer in a collection, if nothing is there without its owner.
+    fn lose_orphans(&mut self, name: &str, property: &'m Property, place: &Place, target: Target) {
+        let Some(loading) = &property.loading else {
+            return;
+        };
+        if !property.write.orphans || self.is_delete {
+            return;
+        }
+        let inner = place.of(&property.name, !loading.is_one);
+        self.into(name, property, |me, other| {
+            let gone_from = Some(inner.path.clone());
+            let inner = Place { gone_from, ..inner };
+            me.remove(other, &Known::default(), &inner, target, If::Gone);
+        });
+    }
+
+    /// Takes all rows of a collection away with one statement.
+    fn empty(&mut self, entity: &Entity, property: &Property, place: &Place) {
+        let Some(rows) = self.own_rows(entity, property) else {
+            return;
+        };
+        let path = format!("{}.{}", place.path, property.name);
+        let when = match place.each {
+            true => format!(
+                "for each of {} whose {} was not empty",
+                place.path, property.name
+            ),
+            false => format!("if {path} was not empty"),
+        };
+        let step = match rows {
+            Err(why) => only_hole(when, self.hole(why)),
+            Ok((table, owner, _, is_key)) => Step::new(when, without_rows(table, &owner, is_key)),
+        };
+        self.rows.push(step);
     }
 
     /// What a merge does to what the object holds.
@@ -810,15 +946,7 @@ impl<'m> Writer<'m> {
                 );
             }
         });
-        if property.write.orphans && !self.is_delete {
-            self.into(name, property, |me, other| {
-                let inner = Place {
-                    gone_from: Some(inner.path.clone()),
-                    ..inner
-                };
-                me.remove(other, &Known::default(), &inner, target, If::Gone);
-            });
-        }
+        self.lose_orphans(name, property, place, target);
     }
 
     /// Loads what the session has to have before the values of a collection can change.
@@ -834,7 +962,8 @@ impl<'m> Writer<'m> {
             return;
         };
         let is_unread = known.unread.contains(&property.name);
-        if is_unread || self.is_back(name, property) || self.held(known, property).is_none() {
+        let is_empty = self.held(known, property).is_none();
+        if is_unread || self.is_back(name, property) || is_empty && loading.is_one {
             return;
         }
         let write = &property.write;
@@ -860,9 +989,14 @@ impl<'m> Writer<'m> {
             PropertyKind::Inverse { .. } | PropertyKind::LinkInverse { .. }
         );
         let when = match place.each {
+            _ if is_empty => place.when(If::Always),
             true => format!("for each of {} with its {}", place.path, property.name),
             false => format!("if {} was loaded or set", inner.path),
         };
+        if is_empty && is_inverse && !write.orphans {
+            // Nothing is written for it, so nobody has to know what is in it.
+            return;
+        }
         if is_inverse && !write.merges && !write.orphans {
             let each = self.if_read(&inner, false, known);
             self.into(name, property, |me, other| me.find(other, false, each));
@@ -875,14 +1009,15 @@ impl<'m> Writer<'m> {
                 collection_of(name, property, self.model, self.dialect, self.span);
             self.selects(when, one, then);
         }
-        if !is_inverse && !write.merges && !matches!(property.kind, PropertyKind::Elements { .. }) {
+        let is_plain = matches!(property.kind, PropertyKind::Elements { .. });
+        if !is_inverse && !write.merges && !is_plain && !is_empty {
             let when = format!("for each one that is new in {}", inner.path);
             self.into(name, property, |me, other| me.find(other, false, when));
         }
     }
 
     fn update(&mut self, entity: &Entity, place: &Place) {
-        if entity.saving.is_immutable {
+        if entity.saving.is_immutable || self.is_read_only {
             return;
         }
         let ids = self.ids(entity);
@@ -919,7 +1054,183 @@ impl<'m> Writer<'m> {
                 }
             }
             let query = sql::Query::UpdateRow { of, set, by };
-            self.updates.push(Step { when, query });
+            self.updates.push(Step::new(when, query));
+        }
+    }
+
+    // ---- what a flush finds
+
+    /// Writes what the code has changed in the associations of an object.
+    fn flush(&mut self, name: &str, known: &Known, place: &Place) {
+        let Some(entity) = self.model.entities.get(name) else {
+            return;
+        };
+        let changed = |p: &'m Property| Some((p, *known.changes.get(&p.name)?));
+        let changed: Vec<_> = entity.properties.iter().filter_map(changed).collect();
+        for (property, change) in &changed {
+            if property.write.persists && (change.sets || change.adds) {
+                self.persist_held(name, known, property, place);
+            }
+        }
+        for (property, change) in &changed {
+            let Some(loading) = &property.loading else {
+                continue;
+            };
+            if !property.write.orphans || !change.loses() {
+                continue;
+            }
+            let inner = place.of(&property.name, !loading.is_one);
+            self.into(name, property, |me, other| {
+                if loading.is_one && loading.fetch != Fetch::AtOnce {
+                    let when = format!("{} that is not loaded yet", inner.when(If::Gone));
+                    me.find(other, false, when);
+                }
+                let gone_from = Some(inner.path.clone());
+                let inner = Place { gone_from, ..inner };
+                me.remove(other, &Known::default(), &inner, Target::Itself, If::Gone);
+            });
+        }
+        for (property, change) in changed {
+            self.rewrite(entity, property, change, place);
+        }
+    }
+
+    /// The row of an object, as far as the changes are in it.
+    fn update_changed(&mut self, entity: &Entity, known: &Known, place: &Place) {
+        if entity.saving.is_immutable || self.is_read_only {
+            return;
+        }
+        let of = |p: &Property| known.changes.get(&p.name).copied();
+        let has_column = |p: &Property| {
+            let is_other = matches!(
+                p.kind,
+                PropertyKind::Inverse { .. }
+                    | PropertyKind::LinkInverse { .. }
+                    | PropertyKind::Many { .. }
+                    | PropertyKind::Link { .. }
+                    | PropertyKind::Elements { .. }
+            );
+            !is_other && p.write.in_update && !p.write.is_version && !p.id
+        };
+        let names = |fits: &dyn Fn(&Property) -> bool| -> Vec<&str> {
+            let is_it = |name: &&String| {
+                let name = name.split('.').next().unwrap_or(name);
+                entity.property(name).is_some_and(fits)
+            };
+            known
+                .changed
+                .iter()
+                .filter(is_it)
+                .map(|name| &**name)
+                .collect()
+        };
+        let version = entity.properties.iter().find(|p| p.write.is_version);
+        // A collection of its own makes the version go up.
+        let is_own = |p: &Property| {
+            matches!(
+                p.kind,
+                PropertyKind::Many { .. }
+                    | PropertyKind::Link { .. }
+                    | PropertyKind::Elements { .. }
+            )
+        };
+        let is_other = |p: &Property| is_own(p) && of(p).is_some_and(|c| c.sets);
+        let ids = self.ids(entity);
+        for (above, table) in self.tables(entity) {
+            let has_version = version.is_some_and(|p| p.above == above);
+            let own = names(&|p| has_column(p) && (p.above == above || has_version));
+            let is_whole = !own.is_empty() || has_version && !names(&is_other).is_empty();
+            let mut why = own;
+            if has_version {
+                why.extend(names(&is_own));
+            }
+            if why.is_empty() {
+                continue;
+            }
+            let few = entity.saving.few_updated;
+            let mut set = vec![];
+            self.written(
+                entity,
+                above,
+                &ids,
+                |p| {
+                    let is_there = p.write.is_version || is_whole && (!few || of(p).is_some());
+                    p.write.in_update && is_there
+                },
+                &mut set,
+            );
+            if set.is_empty() {
+                continue;
+            }
+            let mut by = ids.clone();
+            if let (Some(version), true) = (version, has_version) {
+                self.columns_of(version, &|_| true, &mut by);
+            }
+            if above == 0 {
+                by.extend(self.reasons(entity));
+            }
+            let mut when = changed(place, &why);
+            if few && why.len() > 1 {
+                when.push_str(", with only the columns that did");
+            }
+            let query = sql::Query::UpdateRow { of: table, set, by };
+            self.updates.push(Step::new(when, query));
+        }
+    }
+
+    /// The rows of a collection that has changed.
+    fn rewrite(&mut self, entity: &Entity, property: &Property, change: Change, place: &Place) {
+        if change.sets {
+            return self.fill(entity, property, place, true, true);
+        }
+        let Some(rows) = self.own_rows(entity, property) else {
+            return;
+        };
+        let all = place.of(&property.name, true);
+        let holds = property.loading.as_ref().map(|l| &l.holds);
+        let why = match (&rows, holds) {
+            (Err(why), _) | (_, Some(Holds::Other(why))) => Some(why.clone()),
+            _ => None,
+        };
+        let (Ok((table, owner, _, is_key)), None) = (rows, &why) else {
+            let hole = self.hole(why.unwrap_or_default());
+            return self.filled.push(only_hole(all.when(If::Always), hole));
+        };
+        let whole = without_rows(table, &owner, is_key);
+        let some = |rest: &str| match place.each {
+            true => format!("for each of {} whose {} {rest}", place.path, property.name),
+            false => format!("if {} {rest}", all.path),
+        };
+        let is_gone = change.removes || change.empties;
+        let is_bag = holds == Some(&Holds::Bag) && !is_key;
+        if is_bag || change.empties && !change.adds {
+            self.rows.push(Step::new(some("was not empty"), whole));
+            if change.empties && !change.adds {
+                return;
+            }
+        } else if is_gone && !change.adds {
+            // One statement takes all rows, if nothing is left.
+            self.rows.push(Step::new(some("is empty now"), whole));
+        }
+        let rows = self.rows.len();
+        self.fill(entity, property, place, true, false);
+        if is_bag {
+            let add = self.rows.split_off(rows).pop();
+            self.rows.extend(add.map(|step| Step {
+                when: all.when(If::Always),
+                ..step
+            }));
+            return;
+        }
+        let gone = all.when(If::Gone);
+        for mut step in self.rows.split_off(rows) {
+            let is_gone_row = step.when == gone;
+            if is_gone_row && !change.adds {
+                step.when = format!("{gone}, if others are left");
+            }
+            if if is_gone_row { is_gone } else { change.adds } {
+                self.rows.push(step);
+            }
         }
     }
 
@@ -966,23 +1277,15 @@ impl<'m> Writer<'m> {
                     self.emptied.push(only_hole(when, hole));
                     continue;
                 }
-                Ok((of, owner, _, true)) => sql::Query::UpdateRow {
-                    of,
-                    set: vec![(Sql::word(&owner), Sql::word("null"))],
-                    by: vec![pair(&owner, "id")],
-                },
-                Ok((from, owner, _, false)) => sql::Query::DeleteRow {
-                    from,
-                    by: vec![pair(&owner, "id")],
-                },
+                Ok((table, owner, _, is_key)) => without_rows(table, &owner, is_key),
             };
-            self.emptied.push(Step { when, query });
+            self.emptied.push(Step::new(when, query));
         }
         let ids = self.ids(entity);
         let when = place.when(condition);
         if let Some(text) = &entity.saving.delete {
             let query = sql::Query::Text(text.clone());
-            self.deletes.push(Step { when, query });
+            self.deletes.push(Step::new(when, query));
         } else {
             for (above, from) in self.tables(entity).into_iter().rev() {
                 let mut by = ids.clone();
@@ -994,10 +1297,7 @@ impl<'m> Writer<'m> {
                     by.extend(self.reasons(entity));
                 }
                 let query = sql::Query::DeleteRow { from, by };
-                self.deletes.push(Step {
-                    when: when.clone(),
-                    query,
-                });
+                self.deletes.push(Step::new(when.clone(), query));
             }
         }
         for property in after {
@@ -1025,20 +1325,24 @@ impl<'m> Writer<'m> {
             || loading.fetch == Fetch::AtOnce
             || matches!(property.kind, PropertyKind::Inverse { .. }) && loading.is_one;
         if !is_there {
-            let suffix = match target {
-                Target::Itself => " if not loaded yet",
-                _ => "",
-            };
+            let is_open = target == Target::Itself;
             match loading.is_one {
                 true => {
-                    let when = format!("{}{suffix}", inner.when(If::Some));
+                    let mut when = inner.when(If::Some);
+                    if is_open {
+                        when.push_str(" that is not loaded yet");
+                    }
                     self.into(name, property, |me, other| me.find(other, false, when));
                 }
                 false => {
-                    let when = match (place.each, suffix) {
-                        (false, "") => "if there is such a row".into(),
-                        (false, _) => format!("if {} is not loaded yet", inner.path),
-                        (true, _) => format!("for each of {}{suffix}", place.path),
+                    let when = match (place.each, is_open) {
+                        (false, false) => "if there is such a row".into(),
+                        (false, true) => format!("if {} is not loaded yet", inner.path),
+                        (true, false) => format!("for each of {}", place.path),
+                        (true, true) => {
+                            let name = &property.name;
+                            format!("for each of {} whose {name} is not loaded yet", place.path)
+                        }
                     };
                     let ById { one, then } =
                         collection_of(name, property, self.model, self.dialect, self.span);
@@ -1061,13 +1365,23 @@ impl<'m> Writer<'m> {
 /// the key itself.
 type Rows = Result<(TableName, String, Vec<String>, bool), String>;
 
+/// Takes all rows of a collection from their owner.
+fn without_rows(table: TableName, owner: &str, is_key: bool) -> sql::Query {
+    let by = vec![pair(owner, "id")];
+    match is_key {
+        true => sql::Query::UpdateRow {
+            of: table,
+            set: vec![(Sql::word(owner), Sql::word("null"))],
+            by,
+        },
+        false => sql::Query::DeleteRow { from: table, by },
+    }
+}
+
 fn only_hole(when: String, hole: Sql) -> Step {
     let select = Select {
         columns: vec![hole],
         ..Select::default()
     };
-    Step {
-        when,
-        query: sql::Query::Select(Box::new(select)),
-    }
+    Step::new(when, sql::Query::Select(Box::new(select)))
 }

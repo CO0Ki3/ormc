@@ -46,11 +46,20 @@ fn programs() -> Vec<(&'static str, Program)> {
         &["model/src", "java/src", "kotlin/src"][..],
         &["loads/src"],
         &["saves/src"],
+        &["flushes/src"],
     ];
     let folders = folders.map(|all| all.iter().map(|f| format!("tests/hibernate/{f}")).collect());
     let others = ["tests/gorm/shop", "tests/drizzle", "examples"].map(|f| vec![f.to_string()]);
     let all: Vec<Vec<String>> = folders.into_iter().chain(others).collect();
-    let names = ["hibernate", "loads", "saves", "gorm", "drizzle", "examples"];
+    let names = [
+        "hibernate",
+        "loads",
+        "saves",
+        "flushes",
+        "gorm",
+        "drizzle",
+        "examples",
+    ];
     let read = |paths: Vec<String>| crate::read(&paths).unwrap();
     let mut all: Vec<_> = names.into_iter().zip(all.into_iter().map(read)).collect();
     all.push(("sqlalchemy", crate::sqlalchemy::tests::shop()));
@@ -98,12 +107,47 @@ fn statements_are_the_same_from_a_file() {
             assert!(text == again, "{what}: {}", first_difference(&text, &again));
             // With all files, so that they keep their numbers.
             let paths: Vec<&str> = program.files.iter().map(|f| &*f.path).collect();
-            let text = text::write("sql", &paths, true, &sql::ops(&statements).unwrap());
+            let text = text::write(
+                "sql",
+                &paths,
+                true,
+                &sql::ops(&statements, &mut Given::default()).unwrap(),
+            );
             let read = input(&text).unwrap();
             assert_eq!(memory(&statements.sent), memory(&read.found.sent), "{what}");
         }
     }
     assert!(count > 1500, "{count}");
+}
+
+#[test]
+fn orders_are_the_same_from_a_file() {
+    let mut count = 0;
+    for (name, program) in programs() {
+        let sent = find_all(&program);
+        for dialect in BOTH {
+            let statements = sql::lower(&sent, dialect);
+            let (orders, _) = crate::hibernate::orders(&program, dialect);
+            count += orders.len();
+            let text = sql::write_all(&program, &statements, &orders, dialect).unwrap();
+            let before = crate::order::report(&program, &orders, &[], 0);
+            let (after, again) = elsewhere(|| {
+                let input = input(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+                let program = input.program;
+                let report = crate::order::report(&program, &input.orders, &[], 0);
+                let again = sql::write_all(&program, &input.found, &input.orders, dialect);
+                (report, again.unwrap())
+            });
+            let what = format!("{name} for {}", dialect.name());
+            assert!(
+                before == after,
+                "{what}: {}",
+                first_difference(&before, &after)
+            );
+            assert!(text == again, "{what}: {}", first_difference(&text, &again));
+        }
+    }
+    assert!(count > 500, "{count}");
 }
 
 /// Everything that a statement can have.
@@ -156,6 +200,12 @@ sql.statement `two words` {
   hole "the calls of a plugin"
 }
 
+@Orders:52 sql.statement OrderService.rename when order != null {
+  flush "at the end of the transaction"
+  times "if name of order changed"
+  text "UPDATE orders SET name = $1", ?name
+}
+
 @Orders:52 sql.note OrderService.rename, "it changes name of order" when order != null {
   asks holds(page, `page.isPaged()`)
   hole "what a plugin does" = ""
@@ -163,6 +213,39 @@ sql.statement `two words` {
 
 @Orders:53 sql.note OrderService.rename, "it changes id of order"
 "#;
+
+/// Everything that an order can have.
+const ORDER: &str = r#"oir 1
+use sql = 1
+
+file Orders = "Shop/Orders.cs"
+
+@Orders:60 sql.order OrderService.close, "in one transaction" {
+  for postgresql
+  asks id == null, count == 1
+  @61 send {
+    text "SELECT 1", ?id
+  }
+  @62 send "for each of lines" when id != null {
+    forms 4
+    hole "a filter"
+  }
+  @63 block "for each of lines" when id != null or count == 1 {
+    @64 note "nothing is written"
+    @? hole "what a plugin sends" when count != 1
+  }
+}
+"#;
+
+#[test]
+fn every_part_of_an_order_has_a_form() {
+    let again = elsewhere(|| {
+        let input = input(ORDER).unwrap();
+        let dialect = input.database.unwrap();
+        sql::write_all(&input.program, &input.found, &input.orders, dialect).unwrap()
+    });
+    assert!(ORDER == again, "{}", first_difference(ORDER, &again));
+}
 
 #[test]
 fn every_part_of_a_statement_has_a_form() {
@@ -512,6 +595,14 @@ fn an_error_says_where_and_what() {
             "6:3: expected the statement that is sent after this one",
         ),
         (inside("partial when a"), "5:16: `partial` has no condition"),
+        (
+            format!("{start}@A:1 sql.order f, \"\" {{\n  send\n}}"),
+            "5:3: expected the statement that is sent",
+        ),
+        (
+            format!("{start}@A:1 sql.order f, \"\" {{\n  text \"a\"\n}}"),
+            "5:3: found `text`, which is no part of an order",
+        ),
         (
             format!("{start}@A:1 sql.statement f {{"),
             "4:23: expected `}`, found the end of the file",
@@ -945,7 +1036,7 @@ fn the_page_about_the_language_is_right() {
         }
     }
     let mut all = BTreeSet::new();
-    for text in [STATEMENTS, PROGRAM] {
+    for text in [STATEMENTS, ORDER, PROGRAM] {
         names(&read(text, 0).unwrap().ops, &mut all);
     }
     let is_missing = |name: &&String| {

@@ -32,6 +32,11 @@ class CartService {
         carts.save(cart);
     }
 
+    // Nobody saves this one, but the end of the transaction writes it.
+    void rename(Long id, String owner) {
+        carts.findById(id).orElseThrow().giveTo(owner);
+    }
+
     // Nobody knows where this one comes from.
     void store(Cart cart) {
         carts.save(cart);

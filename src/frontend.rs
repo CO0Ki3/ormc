@@ -207,11 +207,18 @@ fn repeatable(value: &Expr) -> bool {
 
 /// The value under a name that no source can contain, unless it is as good as one.
 fn once(value: Expr, out: &mut Vec<Stmt>) -> Expr {
-    if repeatable(&value) {
-        return value;
+    match repeatable(&value) {
+        true => value,
+        false => keep(value, out),
     }
+}
+
+fn keep(value: Expr, out: &mut Vec<Stmt>) -> Expr {
     let span = value.span;
-    let name = format!("(value {})", span.line);
+    let name = match out.len() {
+        0 => format!("(value {})", span.line),
+        count => format!("(value {}.{count})", span.line),
+    };
     let kind = StmtKind::Let {
         name: name.clone(),
         ty: None,
@@ -220,6 +227,134 @@ fn once(value: Expr, out: &mut Vec<Stmt>) -> Expr {
     out.push(Stmt { kind, span });
     let kind = ExprKind::Name(name);
     Expr { kind, span }
+}
+
+/// A target that can be read and written, and that runs its calls only once.
+fn steady(mut target: Expr, out: &mut Vec<Stmt>) -> Expr {
+    let parts = match &mut target.kind {
+        ExprKind::Member { object, .. } => vec![object],
+        ExprKind::Index { object, index } => vec![object, index],
+        _ => vec![],
+    };
+    for part in parts {
+        let span = part.span;
+        let kind = ExprKind::Literal(Literal::Null);
+        let value = std::mem::replace(&mut **part, Expr { kind, span });
+        **part = once(value, out);
+    }
+    target
+}
+
+/// `i++` and the like, with the value that it has.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// Nobody uses it.
+    None,
+    Before,
+    After,
+}
+
+/// Adds one to a target, or takes one away.
+fn step(target: Expr, op: BinaryOp, value: Step, span: Span) -> Vec<Stmt> {
+    let mut out = vec![];
+    let target = steady(target, &mut out);
+    let expr = |kind| Expr { kind, span };
+    let before = (value == Step::Before).then(|| keep(target.clone(), &mut out));
+    let one = expr(ExprKind::Literal(Literal::Number("1".into())));
+    let kind = StmtKind::Assign {
+        target: target.clone(),
+        value: expr(ExprKind::Binary {
+            op,
+            left: Box::new(target.clone()),
+            right: Box::new(one),
+        }),
+    };
+    out.push(Stmt { kind, span });
+    if value != Step::None {
+        let kind = StmtKind::Expr(before.unwrap_or(target));
+        out.push(Stmt { kind, span });
+    }
+    out
+}
+
+/// An object of a class without a name. With one method and nothing else it is what a lambda
+/// is. What another one does when somebody calls it is not understood.
+fn anonymous(what: &str, args: Vec<Expr>, mut decl: TypeDecl, span: Span) -> ExprKind {
+    let is_plain = decl.fields.is_empty() && decl.init.is_empty();
+    let function = match decl.functions.len() {
+        1 if is_plain && decl.functions[0].body.is_some() => decl.functions.pop(),
+        _ => None,
+    };
+    let Some(function) = function else {
+        let fields = decl.fields.into_iter().filter_map(|field| field.init);
+        return unknown_of(what.into(), args.into_iter().chain(fields).collect());
+    };
+    let lambda = ExprKind::Lambda(Lambda {
+        params: Some(function.params.into_iter().map(|p| p.name).collect()),
+        body: function.body.unwrap_or_default(),
+        is_function: true,
+        receiver: None,
+        label: None,
+    });
+    let args: Vec<Expr> = args.into_iter().filter(acts).collect();
+    if args.is_empty() {
+        return lambda;
+    }
+    let lambda = Expr { kind: lambda, span };
+    let stmt = |value: Expr| Stmt {
+        span: value.span,
+        kind: StmtKind::Expr(value),
+    };
+    ExprKind::Block(args.into_iter().chain([lambda]).map(stmt).collect())
+}
+
+/// Whether working out a value can do something else as well.
+fn acts(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Name(_)
+        | ExprKind::This(_)
+        | ExprKind::Super(_)
+        | ExprKind::Literal(_)
+        | ExprKind::Lambda(_)
+        | ExprKind::MethodRef { .. }
+        | ExprKind::TypeLiteral(_)
+        | ExprKind::Unknown(_) => false,
+        ExprKind::Member { object, .. } => acts(object),
+        ExprKind::Unary { value, .. }
+        | ExprKind::Cast { value, .. }
+        | ExprKind::IsType { value, .. } => acts(value),
+        ExprKind::Binary { left, right, .. } | ExprKind::Coalesce(left, right) => {
+            acts(left) || acts(right)
+        }
+        ExprKind::Index { object, index } => acts(object) || acts(index),
+        ExprKind::Cond {
+            cond,
+            then,
+            otherwise,
+        } => acts(cond) || acts(then) || acts(otherwise),
+        ExprKind::Template(parts) | ExprKind::Array(parts) => parts.iter().any(acts),
+        ExprKind::Call { .. }
+        | ExprKind::New { .. }
+        | ExprKind::Block(_)
+        | ExprKind::Diverge(_) => true,
+    }
+}
+
+/// A value that is not understood. What its parts do happens all the same.
+fn unknown_of(what: String, parts: Vec<Expr>) -> ExprKind {
+    let parts: Vec<Expr> = parts.into_iter().filter(acts).collect();
+    let Some(span) = parts.first().map(|part| part.span) else {
+        return ExprKind::Unknown(what);
+    };
+    let value = Expr {
+        kind: ExprKind::Unknown(what),
+        span,
+    };
+    let stmt = |value: Expr| Stmt {
+        span: value.span,
+        kind: StmtKind::Expr(value),
+    };
+    ExprKind::Block(parts.into_iter().chain([value]).map(stmt).collect())
 }
 
 /// Reads a type from its text, which looks almost the same in Java and Kotlin.

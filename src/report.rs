@@ -2,7 +2,7 @@
 
 use crate::eval::Sent;
 use crate::guard::{Atom, Guard, Test, add_new, answers, clash, describe, in_order};
-use crate::hibernate::NOTE;
+use crate::hibernate::{FLUSH, NOTE};
 use crate::program::{Program, Span};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -119,7 +119,7 @@ pub fn places(sent: &[Sent]) -> Vec<Vec<&Sent>> {
     for one in sent {
         // A line can have a query and a call, or two calls.
         let index = *known
-            .entry((one.span, &one.function, one.query.call()))
+            .entry((one.span, &one.function, one.query.call(), one.query.head()))
             .or_insert(places.len());
         if index == places.len() {
             places.push(vec![]);
@@ -132,7 +132,7 @@ pub fn places(sent: &[Sent]) -> Vec<Vec<&Sent>> {
 /// The statements that a place in the code can send, and what they depend on. A place that
 /// is reached in several ways has a query for each.
 pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
-    let mut found: Vec<(Guard, Statement)> = vec![];
+    let mut found: Vec<(Guard, Statement, String)> = vec![];
     let mut then: HashMap<String, Vec<Load>> = HashMap::new();
     let mut notes: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut firsts: HashMap<String, String> = HashMap::new();
@@ -146,17 +146,22 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         one.guard.atoms(&mut atoms);
         let mut see = |yes: &BTreeSet<Atom>, when: Guard| {
             let statement = one.query.write(yes, dialect);
+            // A flush can write two objects with the same statement, each for its own reason.
+            let key = match one.query.head() {
+                Some(_) => format!("{} {}", one.query.first(yes, dialect), statement.sql),
+                None => statement.sql.clone(),
+            };
             firsts
-                .entry(statement.sql.clone())
+                .entry(key.clone())
                 .or_insert_with(|| one.query.first(yes, dialect));
-            then.entry(statement.sql.clone())
+            then.entry(key.clone())
                 .or_insert_with(|| one.query.loads(yes, dialect));
             // The same statement can be a page or not.
-            let own = notes.entry(statement.sql.clone()).or_default();
+            let own = notes.entry(key.clone()).or_default();
             own.extend(one.query.notes(yes, dialect));
-            match found.iter_mut().find(|(_, s)| s.sql == statement.sql) {
-                Some((guard, _)) => *guard = guard.clone().or(when),
-                None => found.push((when, statement)),
+            match found.iter_mut().find(|(.., known)| *known == key) {
+                Some((guard, ..)) => *guard = guard.clone().or(when),
+                None => found.push((when, statement, key)),
             }
         };
         if let Some(text) = one.query.text() {
@@ -197,7 +202,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let always = |sent: &&Sent| sent.guard == Guard::ALWAYS;
     let single = found.len() == 1 && sent.iter().any(always);
     add_new(&mut order, in_order(&all));
-    let variants = found.into_iter().map(|(guard, statement)| {
+    let variants = found.into_iter().map(|(guard, statement, key)| {
         let (when, guard) = match single || guard == Guard::ALWAYS {
             true => (String::new(), Guard::ALWAYS),
             false if is_many(&order) => (guard.text(&order), guard),
@@ -209,9 +214,9 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         Variant {
             when,
             guard,
-            first: firsts.remove(&statement.sql).unwrap_or_default(),
-            then: then.remove(&statement.sql).unwrap_or_default(),
-            notes: notes.remove(&statement.sql).into_iter().flatten().collect(),
+            first: firsts.remove(&key).unwrap_or_default(),
+            then: then.remove(&key).unwrap_or_default(),
+            notes: notes.remove(&key).into_iter().flatten().collect(),
             statement,
         }
     });
@@ -355,15 +360,20 @@ pub fn report(program: &Program, found: &Found, dialect: Dialect) -> String {
         "{} queries, {partly} of them with parts that are not understood",
         queries.len()
     );
-    let count = calls
-        .iter()
-        .filter(|all| all[0].query.call() != Some(NOTE))
-        .count();
+    let named = |name: &str| {
+        let all = calls.iter();
+        all.filter(|all| all[0].query.call() == Some(name)).count()
+    };
+    let flushes = named(FLUSH);
+    let count = calls.len() - named(NOTE) - flushes;
     if count > 0 {
         let _ = write!(
             out,
             ", and {count} calls such as save and findById, {partly_called} of them with such parts",
         );
+    }
+    if flushes > 0 {
+        let _ = write!(out, ", and {flushes} flushes that write what nobody saves");
     }
     out.push('\n');
     out
@@ -383,7 +393,7 @@ pub fn is_alone(all: &[&Sent]) -> bool {
             Some(text) => text.is_alone(),
             None => one.guard != Guard::ALWAYS,
         };
-        name.is_empty() || name == NOTE || all.iter().any(depends)
+        name.is_empty() || matches!(name, NOTE | FLUSH) || all.iter().any(depends)
     })
 }
 
@@ -404,8 +414,8 @@ fn calls_together(calls: &[Vec<&Sent>], program: &Program, dialect: Dialect) -> 
         let one = all[0];
         let at = place(program, one.span);
         let (body, is_partly) = body(all, program, dialect, Some(one.span));
-        partly += is_partly as usize;
         let name = one.query.call().unwrap_or("");
+        partly += (is_partly && name != FLUSH) as usize;
         if is_alone(all) {
             groups.push((format!("{at} {}", one.function), body, vec![]));
             continue;
@@ -458,6 +468,9 @@ fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>)
     } else {
         variants.len()
     };
+    if let Some(head) = all[0].query.head() {
+        let _ = writeln!(out, "  {head}");
+    }
     let mut before: &[Load] = &[];
     for variant in ends(&variants, shown) {
         if !variant.when.is_empty() {
