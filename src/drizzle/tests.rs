@@ -694,6 +694,14 @@ fn a_text_with_fixed_parts_is_never_empty() {
 }
 
 #[test]
+fn with_nothing_is_nothing() {
+    assert_eq!(
+        queries("export const f = () => db.with().select({ id: orders.id }).from(orders);"),
+        ["f: select \"id\" from \"orders\""]
+    );
+}
+
+#[test]
 fn whether_a_list_has_elements_is_one_question() {
     let select = "select \"id\" from \"orders\"";
     assert_eq!(

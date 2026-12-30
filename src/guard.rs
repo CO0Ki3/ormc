@@ -1159,4 +1159,83 @@ mod tests {
         // Null, A, B or something else.
         assert_eq!(answers(&atoms).count(), 4);
     }
+
+    /// Conditions from random steps, each next to a table of when it holds. The garbage is
+    /// taken out before every step.
+    #[test]
+    fn random_conditions_hold_when_they_should() {
+        let about = |name: &str, test: Test| Atom {
+            subject: name.into(),
+            test,
+        };
+        let atoms = [
+            about("a", Test::Null),
+            about("b", Test::Is("0".into())),
+            about("a", Test::Holds("a".into())),
+            about("b", Test::Holds("b".into())),
+            about("a", Test::Is("1".into())),
+            about("c", Test::Holds("c > 1".into())),
+        ];
+        let ways = 1usize << atoms.len();
+        let yes = |way: usize| {
+            let all = atoms.iter().enumerate();
+            let yes = all.filter(|(i, _)| way >> i & 1 == 1);
+            yes.map(|(_, atom)| atom.clone()).collect::<BTreeSet<_>>()
+        };
+        let table = |holds: &dyn Fn(usize) -> bool| {
+            (0..ways).fold(0u64, |all, way| all | u64::from(holds(way)) << way)
+        };
+        let can_be = table(&|way| {
+            let yes = yes(way);
+            !yes.iter().any(|a| {
+                yes.iter().any(|b| a != b && clash(a, b))
+                    || atoms.iter().any(|b| implies(a, b) && !yes.contains(b))
+            })
+        });
+        let mut seed = 7u64;
+        let mut random = |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % below
+        };
+        let single = |i: usize| {
+            let holds = table(&|way| way >> i & 1 == 1);
+            (Guard::from(atoms[i].clone()), holds)
+        };
+        let mut known: Vec<(Guard, u64)> = (0..30).map(|i| single(i % atoms.len())).collect();
+        for _ in 0..20_000 {
+            diagram(|d| (d.room, d.made) = (0, 1));
+            let (a, in_a) = known[random(known.len())].clone();
+            let (b, in_b) = known[random(known.len())].clone();
+            let (i, is) = (random(atoms.len()), random(2) == 1);
+            let new = match random(8) {
+                0 | 1 => (a.and(b), in_a & in_b),
+                2 | 3 => (a.or(b), in_a | in_b),
+                4 => (a.negate(), !in_a),
+                5 => {
+                    let holds = |way: usize| in_a >> (way & !(1 << i) | usize::from(is) << i) & 1;
+                    (a.answered(&atoms[i], is), table(&|way| holds(way) == 1))
+                }
+                6 => single(i),
+                _ => {
+                    // It may be anything where `b` does not hold.
+                    let left = a.within(&b);
+                    let holds = table(&|way| left.holds(&yes(way)));
+                    assert_eq!(holds & in_b, in_a & in_b);
+                    (left, holds)
+                }
+            };
+            assert_eq!(table(&|way| new.0.holds(&yes(way))), new.1);
+            assert_eq!(new.0.possible(), new.1 & can_be != 0, "{}", new.0);
+            let same = known
+                .iter()
+                .all(|(g, holds)| (*g == new.0) == (*holds == new.1));
+            assert!(same, "equal conditions are the same node");
+            let (only, in_only) = single(i);
+            let after = new.0.after(&[], &only, is).unwrap();
+            let fits = if is { in_only } else { !in_only };
+            assert_eq!(after.possible(), new.1 & fits & can_be != 0);
+            let at = random(known.len());
+            known[at] = new;
+        }
+    }
 }

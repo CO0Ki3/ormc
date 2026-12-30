@@ -33,7 +33,10 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
             Value::Part(Part::With(with, snake_case)) => {
                 let (with, snake_case) = (with.clone(), *snake_case);
                 let made = self.database_call(None, snake_case, name, &args, span);
-                if let Some(Value::Part(Part::Query(id))) = made {
+                // `db.with()` is nothing but `db`.
+                if let Some(Value::Part(Part::Query(id))) = made
+                    && !with.is_empty()
+                {
                     self.change(id, Kind::With(with), span);
                 }
                 return made.unwrap_or_else(|| unknown(format!("with().{name}()")));
