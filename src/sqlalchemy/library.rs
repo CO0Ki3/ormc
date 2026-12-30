@@ -372,7 +372,7 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
 
     const BESIDE: usize = 1000;
 
-    const TANGLE: usize = 60_000;
+    const TANGLE: usize = 200_000;
 
     const EXPLICIT: bool = true;
 

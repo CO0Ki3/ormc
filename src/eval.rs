@@ -4,7 +4,7 @@
 //! side is recorded together with the condition that leads there. Nothing is
 //! ever run, and what cannot be followed becomes an unknown value with a reason.
 
-use crate::guard::{Atom, Guard, Test, allow, exhausted, forget, left, mark};
+use crate::guard::{Atom, Guard, Test, allow, exhausted, left, taken};
 use crate::names::{Callee, Names, Type, is_last, last, parent};
 use crate::program::*;
 use crate::report::{Dialect, Load, Statement};
@@ -32,6 +32,17 @@ pub trait Statements {
     /// Whether there is such a statement at all. Some databases need one more.
     fn exists(&self, _yes: &BTreeSet<Atom>, _dialect: Dialect) -> bool {
         true
+    }
+
+    /// Whether it is the same query. Only for libraries whose queries come from thousands of
+    /// callers, as in tests.
+    fn same(&self, _other: &dyn Statements) -> bool {
+        false
+    }
+
+    /// What `same` compares.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
     }
 
     /// The query as the library keeps it, as text for people.
@@ -356,6 +367,11 @@ pub trait Library<'p>: Sized {
     /// Steps to work out the conditions of one function.
     const TANGLE: usize = TANGLE;
 
+    /// Steps for a whole program, of which one for a condition counts a fifth. What comes
+    /// after them is followed with a quarter of the steps, so that a very large program ends
+    /// as well.
+    const PLENTY: usize = usize::MAX;
+
     /// Whether a loop starts with the values that a round before may have left, a value is
     /// known from the place in a round where it is computed, and what is in a loop depends
     /// on its test.
@@ -364,11 +380,6 @@ pub trait Library<'p>: Sized {
     /// Whether a private function is followed on its own if nobody who calls it could be
     /// followed as far as that, and what a function sends counts until it gets too hard.
     const LEFTOVERS: bool = false;
-
-    /// Whether the conditions of a function are freed at its end. A large program needs far
-    /// less memory then, but what functions have in common counts for each of them, so
-    /// more of them are too hard.
-    const FREES: bool = false;
 
     /// Whether a function that calls itself is followed again.
     const RECURSES: bool = true;
@@ -918,6 +929,12 @@ pub const MADE: &str = "(made here)";
 const MADE_IF: &str = "(made if)";
 const DEPTH: usize = 40;
 pub const STEPS: usize = 20_000;
+/// More different ones at one place are no help to anybody.
+const WAYS: usize = 1000;
+/// A value with more alternatives than this is not known. Ordinary code stays far below it,
+/// and where values are put together from others of this kind, there are soon millions.
+const CASES: usize = 1000;
+const TOO_MANY: &str = "too many cases to follow";
 /// For a function in a file that has nothing to do with queries.
 const ASIDE: usize = 300;
 /// Steps to work out the conditions of one function.
@@ -950,6 +967,12 @@ pub struct Interpreter<'p, L: Library<'p>> {
     line: Span,
     depth: usize,
     steps: usize,
+    /// The most steps for the function that is followed, and for its conditions.
+    most: (usize, usize),
+    /// Steps for all functions so far.
+    total: usize,
+    /// Steps that conditions had taken before this interpreter started.
+    before: usize,
     /// `steps` must not go beyond this.
     limit: usize,
     pub muted: usize,
@@ -961,6 +984,9 @@ pub struct Interpreter<'p, L: Library<'p>> {
     rethrown: Vec<Atom>,
     /// When the function that is followed has ended with an error, if loops are `CAREFUL`.
     pub thrown: Guard,
+    /// How much the function that is followed has sent at each place, and which numbers that
+    /// has in `sent` by the condition.
+    places: HashMap<Span, (usize, HashMap<Guard, Vec<usize>>)>,
 }
 
 pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Sent> {
@@ -983,11 +1009,15 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         depth: 0,
         steps: 0,
         limit: STEPS,
+        most: (STEPS, L::TANGLE),
+        total: 0,
+        before: taken(),
         muted: 0,
         catching: 0,
         thrown: Guard::NEVER,
         changed: HashMap::new(),
         rethrown: vec![],
+        places: HashMap::new(),
     };
     let types = interpreter.names.types.clone();
     let direct = |f: &&'p File| L::relevant(&interpreter, f);
@@ -1182,21 +1212,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             Some(ty) => Some(self.typed(callee.file, Some(ty), "this")),
             None => this,
         };
-        let (sent, conditions) = (self.sent.len(), mark());
-        allow(L::budget(self));
+        let sent = self.sent.len();
+        allow(match self.most.0 == L::steps(self) {
+            true => L::budget(self),
+            false => self.most.1,
+        });
         let value = self.run(callee, owner, this, vars);
         L::finish(self, Some(callee), value);
-        self.end(sent, conditions, function.span)
+        self.end(sent, function.span)
     }
 
     /// A variable outside of functions, whose value can have functions in it.
     fn entry_value(&mut self, field: &'p Field, file: &'p File) {
         self.start(field.name.clone());
-        let (sent, conditions) = (self.sent.len(), mark());
-        allow(L::TANGLE);
+        let sent = self.sent.len();
+        allow(self.most.1);
         let value = self.field_value(field, file, None, &field.name);
         L::finish(self, None, value);
-        self.end(sent, conditions, field.span);
+        self.end(sent, field.span);
     }
 
     /// Forgets the function before.
@@ -1209,13 +1242,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.thrown = Guard::NEVER;
         self.catching = 0;
         self.rethrown.clear();
+        self.places.clear();
         self.steps = 0;
-        self.limit = L::steps(self);
+        let spent = self.total + (taken() - self.before) / 5;
+        let part = if spent > L::PLENTY { 4 } else { 1 };
+        self.most = (L::steps(self) / part, L::TANGLE / part);
+        self.limit = self.most.0;
         self.function = function;
     }
 
-    /// Says why, if a function was not followed to its end, and frees what nobody needs.
-    fn end(&mut self, sent: usize, conditions: usize, span: Span) -> bool {
+    /// Says why, if a function was not followed to its end.
+    fn end(&mut self, sent: usize, span: Span) -> bool {
         // Whatever is sent after such a `try` is only reached if it did not fail.
         for atom in &self.rethrown {
             for one in &mut self.sent[sent..] {
@@ -1230,11 +1267,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             self.sent.truncate(sent);
         }
         allow(usize::MAX);
-        if L::FREES {
-            let silent = self.sent.len() == sent;
-            forget(silent.then_some(conditions));
-        }
-        let gave_up = self.steps > L::steps(self) || tangled;
+        let gave_up = self.steps > self.most.0 || tangled;
         if gave_up {
             let why = match tangled {
                 true => "too many conditions to follow",
@@ -1255,7 +1288,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     /// Whether that was since there is too much code.
     pub fn is_long(&self) -> bool {
-        self.steps > L::steps(self)
+        self.steps > self.most.0
     }
 
     pub fn is_relevant(&self, file: &'p File) -> bool {
@@ -1774,7 +1807,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let around = self.nested(scope, Kind::Plain);
         let after = self.left(&around);
         self.set_left(&around, before);
-        self.rethrown.push(throws(span));
+        // A function that is called again and again fails at the same place.
+        if !self.rethrown.contains(&throws(span)) {
+            self.rethrown.push(throws(span));
+        }
         for handler in handlers.iter().filter(|h| h.len() > 1) {
             let inner = self.nested(scope, Kind::Plain);
             self.stopped(values, span, Some(&inner));
@@ -2321,10 +2357,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return value;
         };
         let mut flat: Vec<(Guard, Value<'p, L::Part>)> = vec![];
-        let mut rest = self.path.clone();
+        // None of those before.
+        let mut rest = Guard::ALWAYS;
         for (guard, value) in items {
             let here = rest.clone().and(guard.clone());
-            if !here.possible() {
+            if !self.path.agrees(&here) {
                 continue;
             }
             rest = rest.and(guard.clone().negate());
@@ -2335,9 +2372,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
                 value => flat.push((guard, value)),
             }
-            if !rest.possible() {
+            if !self.path.agrees(&rest) {
                 break;
             }
+        }
+        if flat.len() > CASES {
+            return unknown(TOO_MANY);
         }
         let again = flat.iter().any(|(_, v)| matches!(v, Value::Choice(_)));
         match flat.len() {
@@ -2500,6 +2540,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     pub fn eval(&mut self, expr: &'p Expr, scope: &Rc<Scope<'p, L::Part>>) -> Value<'p, L::Part> {
         self.steps += 1;
+        self.total += 1;
         if self.steps > self.limit || exhausted() {
             return unknown("too much code to follow");
         }
@@ -3653,10 +3694,34 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         // Conditions are not to be trusted after the last step.
         let trusted = !L::LEFTOVERS || !exhausted();
         if self.muted == 0 && trusted {
+            let guard = self.path.clone().and(self.given.clone());
+            let (count, known) = self.places.entry(span).or_default();
+            if *count >= WAYS {
+                return;
+            }
+            // A test can come to the same query thousands of times.
+            let same = known.entry(guard.clone()).or_default();
+            // What was sent can have been taken back.
+            let is_same =
+                |one: &Sent| one.span == span && one.guard == guard && one.query.same(&*query);
+            if same
+                .iter()
+                .any(|at| self.sent.get(*at).is_some_and(is_same))
+            {
+                return;
+            }
+            same.push(self.sent.len());
+            *count += 1;
+            let query = match *count < WAYS {
+                true => query,
+                false => self
+                    .library
+                    .hole("which other cases there are, since they are too many", span),
+            };
             self.sent.push(Sent {
                 function: self.function.clone(),
                 span,
-                guard: self.path.clone().and(self.given.clone()),
+                guard,
                 query,
             });
         }

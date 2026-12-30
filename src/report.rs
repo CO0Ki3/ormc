@@ -1,7 +1,7 @@
 //! Prints the statements of every query, with the conditions that lead to them.
 
 use crate::eval::Sent;
-use crate::guard::{Atom, Guard, Test, add_new, answers, clash, describe, in_order};
+use crate::guard::{Atom, Guard, Test, add_new, allow, answers, describe, exhausted, in_order};
 use crate::hibernate::{FLUSH, NOTE};
 use crate::program::{Program, Span};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -82,10 +82,10 @@ pub fn find_all(program: &Program) -> Found {
 
 /// More conditions than this give too many statements to list.
 const LIST: usize = 4;
-/// More than this take too long to look at together.
-const KNOT: usize = 60;
 /// More than this are too many to try.
 const TRY: usize = 8;
+/// Steps to put the conditions of two ways together.
+const WORK: usize = 100_000;
 
 pub struct Variant {
     /// When this statement is sent. Empty if there is only one.
@@ -132,7 +132,7 @@ pub fn places(sent: &[Sent]) -> Vec<Vec<&Sent>> {
 /// The statements that a place in the code can send, and what they depend on. A place that
 /// is reached in several ways has a query for each.
 pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
-    let mut found: Vec<(Guard, Statement, String)> = vec![];
+    let mut found: Vec<(Guard, Statement, String, bool)> = vec![];
     let mut then: HashMap<String, Vec<Load>> = HashMap::new();
     let mut notes: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut firsts: HashMap<String, String> = HashMap::new();
@@ -159,15 +159,26 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
             // The same statement can be a page or not.
             let own = notes.entry(key.clone()).or_default();
             own.extend(one.query.notes(yes, dialect));
-            match found.iter_mut().find(|(.., known)| *known == key) {
-                Some((guard, ..)) => *guard = guard.clone().or(when),
-                None => found.push((when, statement, key)),
+            let Some((guard, .., more)) = found.iter_mut().find(|(_, _, known, _)| *known == key)
+            else {
+                return found.push((when, statement, key, false));
+            };
+            // The ways to one place can have little to do with each other. Then the
+            // condition for all of them soon has no end.
+            if !*more {
+                allow(WORK);
+                let either = guard.clone().or(when);
+                *more = exhausted();
+                allow(usize::MAX);
+                if !*more {
+                    *guard = either;
+                }
             }
         };
         if let Some(text) = one.query.text() {
             add_new(&mut order, text.order().iter().cloned());
             is_partial |= text.is_partial();
-            if text.is_whole() && (atoms.len() > KNOT || one.guard.possible()) {
+            if text.is_whole() && one.guard.possible() {
                 // All answers give the same.
                 see(&BTreeSet::new(), one.guard.clone());
                 all.extend(atoms);
@@ -202,7 +213,9 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let always = |sent: &&Sent| sent.guard == Guard::ALWAYS;
     let single = found.len() == 1 && sent.iter().any(always);
     add_new(&mut order, in_order(&all));
-    let variants = found.into_iter().map(|(guard, statement, key)| {
+    // It is also sent in more cases than its condition says.
+    is_partial |= found.iter().any(|(.., more)| *more);
+    let variants = found.into_iter().map(|(guard, statement, key, _)| {
         let (when, guard) = match single || guard == Guard::ALWAYS {
             true => (String::new(), Guard::ALWAYS),
             false if is_many(&order) => (guard.text(&order), guard),
@@ -228,71 +241,24 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
 /// Answers that do not contradict each other or the condition of the query. What is null
 /// is mostly not asked for, so `much` says no to that and yes to everything else.
 fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
-    if atoms.len() > KNOT
-        && let Some(yes) = quick(guard, atoms, much)
-    {
-        return yes;
-    }
     let mut rest = guard.clone();
+    let mut given = vec![];
     let mut yes = BTreeSet::new();
     for atom in atoms {
-        let is = Guard::from(atom.clone());
         let wanted = (atom.test == Test::Null) != much;
-        let with = |answer: bool| {
-            let is = if answer {
-                is.clone()
-            } else {
-                is.clone().negate()
-            };
-            rest.clone().and(is)
-        };
-        let answer = if with(wanted).possible() {
-            wanted
-        } else {
-            !wanted
-        };
-        rest = with(answer);
+        let is = Guard::from(atom.clone());
+        let after = rest.after(&given, &is, wanted).filter(Guard::possible);
+        let answer = after.is_some() == wanted;
+        // If neither fits, the query cannot be sent, and what is left does not matter.
+        rest = after
+            .or_else(|| rest.after(&given, &is, answer))
+            .unwrap_or(Guard::NEVER);
+        given.push((is, answer));
         if answer {
             yes.insert(atom.clone());
         }
     }
     yes
-}
-
-/// The same for so many questions that it takes too long to find every contradiction. A
-/// yes answers all questions that contradict it at once, or the condition could ask for
-/// one of them later. Nothing if there is a contradiction in spite of that.
-fn quick(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> Option<BTreeSet<Atom>> {
-    let mut rest = guard.clone();
-    let mut yes: BTreeSet<Atom> = BTreeSet::new();
-    let mut no: BTreeSet<&Atom> = BTreeSet::new();
-    for atom in atoms {
-        if no.contains(atom) {
-            continue;
-        }
-        let others = || atoms.iter().filter(|o| *o != atom && clash(atom, o));
-        let with = |answer: bool| {
-            let next = rest.answered(atom, answer);
-            match answer {
-                true => others().fold(next, |next, other| next.answered(other, false)),
-                false => next,
-            }
-        };
-        let wanted = (atom.test == Test::Null) != much;
-        let (answer, next) = match with(wanted) {
-            Guard::NEVER => (!wanted, with(!wanted)),
-            next => (wanted, next),
-        };
-        if next == Guard::NEVER {
-            return None;
-        }
-        rest = next;
-        if answer {
-            no.extend(others());
-            yes.insert(atom.clone());
-        }
-    }
-    Some(yes)
 }
 
 /// As few conditions as tell the ways to a statement from all other ways.
@@ -529,7 +495,7 @@ pub(crate) mod tests {
     use crate::program::FileId;
     use std::collections::BTreeMap;
 
-    /// With more questions than `KNOT`, of which the first looks free until a later one is
+    /// With many questions, of which the first looks free until a later one is
     /// asked.
     #[test]
     fn many_questions_do_not_contradict() {
@@ -542,16 +508,15 @@ pub(crate) mod tests {
         guard = guard.and(Guard::from(atom("b", Test::Null)));
         guard = guard.and(Guard::from(atom("c", Test::Null)).or(Guard::from(holds("c"))));
         guard = guard.and(Guard::from(holds("d")));
-        let mut atoms: BTreeSet<Atom> = (0..KNOT).map(|n| holds(&format!("x{n}"))).collect();
+        let mut atoms: BTreeSet<Atom> = (0..60).map(|n| holds(&format!("x{n}"))).collect();
         atoms.insert(atom("d", Test::Null));
         guard.atoms(&mut atoms);
-        assert!(atoms.len() > KNOT);
         for much in [false, true] {
             let yes = extreme(&guard, &atoms, much);
             assert!(guard.holds(&yes));
             let both = yes
                 .iter()
-                .any(|a| yes.iter().any(|b| a != b && clash(a, b)));
+                .any(|a| yes.iter().any(|b| a != b && crate::guard::clash(a, b)));
             assert!(!both, "{yes:?}");
         }
     }

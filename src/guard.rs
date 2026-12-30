@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
 
 /// One yes-or-no question about a value that is only known when the code runs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -28,7 +27,16 @@ pub enum Test {
 /// It is a node in a binary decision diagram: ask one question, go on with one of
 /// two smaller conditions. Equal conditions are the same node, however they came
 /// about, so comparing them and finding contradictions costs nothing.
-#[derive(Clone, PartialEq, Eq, Hash)]
+///
+/// Three things keep that cheap for code with a hundred conditions on its way:
+///
+/// - A condition and its opposite are the same node, and the last bit of the number says
+///   which one is meant.
+/// - A node knows about which values its questions are. What says nothing about a value is
+///   left as it is when an answer about that value comes in.
+/// - The diagram counts who has a node. What nobody has any more is garbage, of which there
+///   is far more than of anything else, and its place is used again.
+#[derive(PartialEq, Eq, Hash)]
 pub struct Guard(u32);
 
 impl Default for Guard {
@@ -37,12 +45,65 @@ impl Default for Guard {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+/// The numbers of conditions, which are the place of a node and whether it is turned around.
+const NEVER: u32 = 0;
+const ALWAYS: u32 = 1;
+
+fn place(id: u32) -> usize {
+    (id >> 1) as usize
+}
+
+impl Guard {
+    fn of(id: u32) -> Guard {
+        if id > ALWAYS {
+            OWNERS.with(|all| {
+                let mut all = all.borrow_mut();
+                if place(id) >= all.len() {
+                    all.resize(place(id) + 1024, 0);
+                }
+                all[place(id)] += 1;
+            });
+        }
+        Guard(id)
+    }
+}
+
+impl Clone for Guard {
+    fn clone(&self) -> Guard {
+        Guard::of(self.0)
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.0 > ALWAYS {
+            // At the end of the thread there may be nothing left to count.
+            let _ = OWNERS.try_with(|all| all.borrow_mut()[place(self.0)] -= 1);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Node {
-    /// Questions are asked in the order of their numbers.
+    /// The number of the question. An older one is asked before a newer one.
     atom: u32,
+    /// This one is never turned around, so that there is only one way to write a condition.
     no: u32,
     yes: u32,
+}
+
+/// A node and what is known about it. All of it is in one place, since most of the time goes
+/// into fetching it from memory.
+#[derive(Clone, Copy)]
+struct Known {
+    node: Node,
+    /// The oldest and the newest value that it or one below it asks about.
+    oldest: u32,
+    newest: u32,
+    /// All of these values, as a set of 64 places of which several values can share one.
+    values: u64,
+    /// Whether it and its opposite are possible, as far as that was asked.
+    possible: [Option<bool>; 2],
 }
 
 /// More ways to answer the questions than this are no help to anybody, and there can be
@@ -54,60 +115,156 @@ const FEW: usize = 8;
 /// Steps to put the questions of one condition into another order.
 const STEPS: usize = 2_000_000;
 
-const NEVER: u32 = 0;
-const ALWAYS: u32 = 1;
-
 /// Mixes a few small numbers. The usual hasher takes most of the time in large functions,
 /// and keeps out attackers that there are none of here.
-#[derive(Default)]
-struct Quick(u64);
+fn mix(numbers: [u32; 3]) -> usize {
+    let mixed = numbers.into_iter().fold(0u64, |all, n| {
+        (all.rotate_left(5) ^ u64::from(n)).wrapping_mul(0x517c_c1b7_2722_0a95)
+    });
+    (mixed ^ mixed >> 32) as usize
+}
 
-impl Hasher for Quick {
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|b| self.write_u32(u32::from(*b)));
+/// How many results of `and` are remembered. A new one takes the place of an old one: what
+/// is asked again is mostly asked soon, and a small table is much faster than a large one.
+const REMEMBERED: usize = 1 << 16;
+
+/// What decides whether two questions about the same value contradict each other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Null.
+    Empty,
+    /// Equal to what counts as false.
+    False,
+    /// Equal to what counts as true.
+    True,
+    /// Equal to a constant of which only the name is known. `Boolean.FALSE` has one as well.
+    Named,
+    /// `if (name)`
+    Itself,
+    Other,
+}
+
+impl Kind {
+    fn of(atom: &Atom) -> Kind {
+        match &atom.test {
+            Test::Null => Kind::Empty,
+            Test::Is(value) => match counts_as(value) {
+                Some(true) => Kind::True,
+                Some(false) => Kind::False,
+                None => Kind::Named,
+            },
+            Test::Holds(text) if *text == atom.subject => Kind::Itself,
+            Test::Being(_) | Test::Holds(_) => Kind::Other,
+        }
     }
 
-    fn write_u32(&mut self, n: u32) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(n)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    /// Whether both cannot be answered with yes. What is null equals no constant and has no
+    /// properties.
+    fn clashes(self, other: Kind) -> bool {
+        use Kind::*;
+        let is_constant = |kind| matches!(kind, False | True | Named);
+        self == Empty
+            || other == Empty
+            || is_constant(self) && is_constant(other)
+            || self == False && other == Itself
+            || self == Itself && other == False
     }
 
-    fn finish(&self) -> u64 {
-        // The table looks at both ends.
-        self.0 ^ self.0 >> 32
+    /// Whether yes means yes to the other one. What equals something that counts as true
+    /// counts as true itself.
+    fn implies(self, other: Kind) -> bool {
+        self == Kind::True && other == Kind::Itself
     }
 }
 
-type Quickly = BuildHasherDefault<Quick>;
+/// Whether `if (value)` runs, for a number, a text or a yes or no.
+fn counts_as(value: &str) -> Option<bool> {
+    match value {
+        "true" => Some(true),
+        "false" | "\"\"" => Some(false),
+        _ if value.starts_with('"') => Some(true),
+        // `NAN` can be read as a number as well.
+        _ if value.starts_with(|c: char| c == '-' || c.is_ascii_digit()) => {
+            value.parse::<f64>().ok().map(|n| n != 0.0)
+        }
+        _ => None,
+    }
+}
+
+/// What there is to know about a question by its number.
+#[derive(Clone, Copy)]
+struct About {
+    /// The number of the value, from 1.
+    subject: u32,
+    kind: Kind,
+}
+
+/// Fewer nodes than this are not worth to be looked through for garbage.
+const ROOM: usize = 100_000;
 
 #[derive(Default)]
 struct Diagram {
-    /// The first two stand for never and always.
-    nodes: Vec<Node>,
-    known: HashMap<Node, u32, Quickly>,
-    ands: HashMap<(u32, u32), u32, Quickly>,
-    nots: HashMap<u32, u32, Quickly>,
-    possible: HashMap<u32, bool, Quickly>,
+    /// The first one stands for never.
+    nodes: Vec<Known>,
+    /// Finds a node by what is in it: places of nodes, and nothing where there is a zero.
+    /// Its length is a power of two.
+    table: Vec<u32>,
+    /// Two conditions and what both together are.
+    ands: Vec<[u32; 3]>,
+    /// Results of the work that is done right now, with the number of that work.
+    results: Vec<(u32, u32)>,
+    work: u32,
+    /// Places of nodes that nobody has any more.
+    free: Vec<u32>,
+    /// Nodes made since the last time that garbage was taken out, and how many may be.
+    made: usize,
+    room: usize,
     atoms: Vec<Atom>,
+    about: Vec<About>,
+    subjects: HashMap<String, u32>,
     numbers: HashMap<Atom, u32>,
     /// Steps left before a function counts as too entangled.
     left: usize,
+    /// All steps so far.
+    taken: usize,
 }
 
 thread_local! {
     static DIAGRAM: RefCell<Diagram> = RefCell::new(Diagram::new());
+    /// How many conditions stand for each node.
+    static OWNERS: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
 }
 
 impl Diagram {
     fn new() -> Diagram {
-        let leaf = |id| Node {
-            atom: u32::MAX,
-            no: id,
-            yes: id,
-        };
         Diagram {
-            nodes: vec![leaf(NEVER), leaf(ALWAYS)],
+            nodes: vec![Known {
+                node: Node {
+                    atom: u32::MAX,
+                    no: NEVER,
+                    yes: NEVER,
+                },
+                oldest: u32::MAX,
+                newest: 0,
+                values: 0,
+                possible: [Some(false), Some(true)],
+            }],
+            table: vec![0; 1024],
+            ands: vec![[0; 3]; REMEMBERED],
             left: usize::MAX,
+            room: ROOM,
             ..Diagram::default()
+        }
+    }
+
+    /// The node, as this condition sees it.
+    fn at(&self, id: u32) -> Node {
+        let Node { atom, no, yes } = self.nodes[place(id)].node;
+        let turned = id & 1;
+        Node {
+            atom,
+            no: no ^ turned,
+            yes: yes ^ turned,
         }
     }
 
@@ -115,80 +272,85 @@ impl Diagram {
         if no == yes {
             return no;
         }
-        let node = Node { atom, no, yes };
-        let next = self.nodes.len() as u32;
-        let id = *self.known.entry(node).or_insert(next);
-        if id == next {
-            self.nodes.push(node);
-        }
-        id
-    }
-
-    fn and(&mut self, a: u32, b: u32) -> u32 {
-        match (a, b) {
-            (NEVER, _) | (_, NEVER) => return NEVER,
-            (ALWAYS, x) | (x, ALWAYS) => return x,
-            _ if a == b => return a,
-            _ => {}
-        }
-        let key = (a.min(b), a.max(b));
-        if let Some(id) = self.ands.get(&key) {
-            return *id;
-        }
-        // Whatever comes out from here on is thrown away, and must not be remembered.
-        if self.left == 0 {
-            return a;
-        }
-        self.left -= 1;
-        let (x, y) = (self.nodes[a as usize], self.nodes[b as usize]);
-        let atom = x.atom.min(y.atom);
-        let sides = |id: u32, n: Node| {
-            if n.atom == atom {
-                (n.no, n.yes)
-            } else {
-                (id, id)
-            }
+        let turned = no & 1;
+        let node = Node {
+            atom,
+            no: no ^ turned,
+            yes: yes ^ turned,
         };
-        let ((a_no, a_yes), (b_no, b_yes)) = (sides(a, x), sides(b, y));
-        let no = self.and(a_no, b_no);
-        let yes = self.and(a_yes, b_yes);
-        let id = self.node(atom, no, yes);
-        if self.left > 0 {
-            self.ands.insert(key, id);
+        let mut slot = self.slot(&node);
+        let mut at = self.table[slot];
+        if at == 0 {
+            if self.nodes.len() * 2 > self.table.len() {
+                self.table = vec![0; self.table.len() * 4];
+                self.fill();
+                slot = self.slot(&node);
+            }
+            self.made += 1;
+            at = self.free.last().copied().unwrap_or(self.nodes.len() as u32);
+            self.table[slot] = at;
+            let own = self.about[atom as usize].subject;
+            let (a, b) = (self.nodes[place(no)], self.nodes[place(yes)]);
+            let known = Known {
+                node,
+                oldest: own.min(a.oldest).min(b.oldest),
+                newest: own.max(a.newest).max(b.newest),
+                values: a.values | b.values | 1 << (own % 64),
+                possible: [None; 2],
+            };
+            match self.free.pop() {
+                Some(_) => self.nodes[at as usize] = known,
+                None => self.nodes.push(known),
+            }
         }
-        id
+        at << 1 | turned
     }
 
-    fn not(&mut self, a: u32) -> u32 {
-        if a <= ALWAYS {
-            return ALWAYS - a;
+    /// Where a node is in the table, or belongs.
+    fn slot(&self, node: &Node) -> usize {
+        let mut slot = mix([node.atom, node.no, node.yes]) & (self.table.len() - 1);
+        while self.table[slot] != 0 && self.nodes[self.table[slot] as usize].node != *node {
+            slot = (slot + 1) & (self.table.len() - 1);
         }
-        if let Some(id) = self.nots.get(&a) {
-            return *id;
-        }
-        let Node { atom, no, yes } = self.nodes[a as usize];
-        let (no, yes) = (self.not(no), self.not(yes));
-        let id = self.node(atom, no, yes);
-        self.nots.insert(a, id);
-        id
+        slot
     }
 
-    fn answered(&mut self, id: u32, atom: u32, yes: bool, known: &mut HashMap<u32, u32>) -> u32 {
-        let node = self.nodes[id as usize];
-        if id <= ALWAYS || node.atom > atom {
-            return id;
+    /// Puts all nodes into an empty table.
+    fn fill(&mut self) {
+        let mut free = vec![false; self.nodes.len()];
+        self.free.iter().for_each(|at| free[*at as usize] = true);
+        for at in (1..self.nodes.len()).filter(|at| !free[*at]) {
+            let slot = self.slot(&self.nodes[at].node);
+            self.table[slot] = at as u32;
         }
-        if node.atom == atom {
-            return if yes { node.yes } else { node.no };
+    }
+
+    /// Takes out all nodes that no condition needs.
+    fn clean(&mut self) {
+        let mut needed = vec![false; self.nodes.len()];
+        needed[0] = true;
+        let mut open: Vec<usize> = OWNERS.with(|all| {
+            let all = all.borrow();
+            let owned = (1..self.nodes.len()).filter(|at| all.get(*at).is_some_and(|n| *n > 0));
+            owned.collect()
+        });
+        while let Some(at) = open.pop() {
+            if !std::mem::replace(&mut needed[at], true) {
+                let node = self.nodes[at].node;
+                open.extend([place(node.no), place(node.yes)]);
+            }
         }
-        if let Some(new) = known.get(&id) {
-            return *new;
+        for all in &mut self.ands {
+            if all.iter().any(|id| !needed[place(*id)]) {
+                *all = [0; 3];
+            }
         }
-        let no = self.answered(node.no, atom, yes, known);
-        let then = self.answered(node.yes, atom, yes, known);
-        let new = self.node(node.atom, no, then);
-        known.insert(id, new);
-        new
+        let all = 1..self.nodes.len() as u32;
+        self.free = all.filter(|at| !needed[*at as usize]).collect();
+        self.table.fill(0);
+        self.fill();
+        self.made = 0;
+        self.room = ROOM.max(self.nodes.len() - self.free.len());
     }
 
     /// A condition that is the same wherever `care` holds, with as few questions as that allows.
@@ -202,13 +364,11 @@ impl Diagram {
         if let Some(new) = known.get(&(id, care)) {
             return *new;
         }
-        let (x, y) = (self.nodes[id as usize], self.nodes[care as usize]);
+        let (x, y) = (self.at(id), self.at(care));
         let new = match (y.no, y.yes) {
             _ if y.atom < x.atom => {
                 // It does not ask that, so either answer will do.
-                let neither = (self.not(y.no), self.not(y.yes));
-                let neither = self.and(neither.0, neither.1);
-                let care = self.not(neither);
+                let care = self.and(y.no ^ 1, y.yes ^ 1) ^ 1;
                 self.within(id, care, known)
             }
             _ if x.atom < y.atom => {
@@ -233,9 +393,90 @@ impl Diagram {
         let next = self.atoms.len() as u32;
         let number = *self.numbers.entry(atom.clone()).or_insert(next);
         if number == next {
+            let subject = self.subjects.len() as u32 + 1;
+            let subject = *self.subjects.entry(atom.subject.clone()).or_insert(subject);
+            let kind = Kind::of(&atom);
+            self.about.push(About { subject, kind });
             self.atoms.push(atom);
         }
         number
+    }
+
+    fn and(&mut self, a: u32, b: u32) -> u32 {
+        match (a, b) {
+            (NEVER, _) | (_, NEVER) => return NEVER,
+            (ALWAYS, x) | (x, ALWAYS) => return x,
+            _ if a == b => return a,
+            _ if a ^ b == 1 => return NEVER,
+            _ => {}
+        }
+        let (a, b) = (a.min(b), a.max(b));
+        let slot = mix([a, b, 0]) & (REMEMBERED - 1);
+        let [x, y, id] = self.ands[slot];
+        if (x, y) == (a, b) {
+            return id;
+        }
+        // Whatever comes out from here on is thrown away, and must not be remembered.
+        if self.left == 0 {
+            return a;
+        }
+        self.left -= 1;
+        self.taken += 1;
+        let (x, y) = (self.at(a), self.at(b));
+        let atom = x.atom.min(y.atom);
+        let sides = |id: u32, n: Node| match n.atom == atom {
+            true => (n.no, n.yes),
+            false => (id, id),
+        };
+        let ((a_no, a_yes), (b_no, b_yes)) = (sides(a, x), sides(b, y));
+        let no = self.and(a_no, b_no);
+        let yes = self.and(a_yes, b_yes);
+        let id = self.node(atom, no, yes);
+        if self.left > 0 {
+            self.ands[slot] = [a, b, id];
+        }
+        id
+    }
+
+    /// What is left of a condition once these questions have an answer.
+    fn answered(
+        &mut self,
+        id: u32,
+        answer: &dyn Fn(&Diagram, u32) -> Option<bool>,
+        subject: u32,
+    ) -> u32 {
+        self.work += 1;
+        self.results.resize(self.nodes.len(), (0, 0));
+        self.answer(id, answer, subject)
+    }
+
+    fn answer(
+        &mut self,
+        id: u32,
+        answer: &dyn Fn(&Diagram, u32) -> Option<bool>,
+        subject: u32,
+    ) -> u32 {
+        // Nothing from here on asks about it.
+        if self.nodes[place(id)].values & 1 << (subject % 64) == 0 {
+            return id;
+        }
+        let turned = id & 1;
+        let (work, new) = self.results[place(id)];
+        if work == self.work {
+            return new ^ turned;
+        }
+        let Node { atom, no, yes } = self.nodes[place(id)].node;
+        let new = match answer(self, atom) {
+            Some(true) => self.answer(yes, answer, subject),
+            Some(false) => self.answer(no, answer, subject),
+            None => {
+                let no = self.answer(no, answer, subject);
+                let yes = self.answer(yes, answer, subject);
+                self.node(atom, no, yes)
+            }
+        };
+        self.results[place(id)] = (self.work, new);
+        new ^ turned
     }
 
     /// The same condition here, where the questions can have another order.
@@ -243,63 +484,123 @@ impl Diagram {
         if id <= ALWAYS {
             return id;
         }
-        if let Some(id) = known.get(&id) {
-            return *id;
+        // A condition and its opposite are one node here as well.
+        let turned = id & 1;
+        if let Some(new) = known.get(&(id ^ turned)) {
+            return new ^ turned;
         }
-        let node = from.nodes[id as usize];
+        let Known { node, .. } = from.nodes[place(id)];
         let (no, yes) = (
             self.copy(from, node.no, known),
             self.copy(from, node.yes, known),
         );
         let number = self.number(from.atoms[node.atom as usize].clone());
-        let first = |id: u32| self.nodes[id as usize].atom;
-        if number < first(no) && number < first(yes) {
+        let first = |id: u32| self.nodes[place(id)].node.atom;
+        let new = if number < first(no) && number < first(yes) {
             // The order is the same here, so there is nothing to work out.
-            let new = self.node(number, no, yes);
-            known.insert(id, new);
-            return new;
-        }
-        let is = self.node(number, NEVER, ALWAYS);
-        let not = self.not(is);
-        let (yes, no) = (self.and(is, yes), self.and(not, no));
-        let neither = (self.not(yes), self.not(no));
-        let neither = self.and(neither.0, neither.1);
-        let new = self.not(neither);
-        known.insert(id, new);
-        new
+            self.node(number, no, yes)
+        } else {
+            let is = self.node(number, NEVER, ALWAYS);
+            let (yes, no) = (self.and(is, yes), self.and(is ^ 1, no));
+            self.and(yes ^ 1, no ^ 1) ^ 1
+        };
+        known.insert(id ^ turned, new);
+        new ^ turned
     }
 
-    fn support(&self, id: u32, seen: &mut HashSet<u32>, out: &mut BTreeSet<u32>) {
-        if id > ALWAYS && seen.insert(id) {
-            let node = self.nodes[id as usize];
+    fn support(&self, at: usize, seen: &mut HashSet<usize>, out: &mut BTreeSet<u32>) {
+        if at > 0 && seen.insert(at) {
+            let node = self.nodes[at].node;
             out.insert(node.atom);
-            self.support(node.no, seen, out);
-            self.support(node.yes, seen, out);
+            self.support(place(node.no), seen, out);
+            self.support(place(node.yes), seen, out);
         }
     }
 
     fn possible(&mut self, id: u32) -> bool {
-        if let Some(known) = self.possible.get(&id) {
-            return *known;
+        if id <= ALWAYS {
+            return id == ALWAYS;
         }
-        let mut atoms = BTreeSet::new();
-        self.support(id, &mut HashSet::new(), &mut atoms);
-        let atoms: Vec<u32> = atoms.into_iter().collect();
-        let mut rest = id;
-        for (i, a) in atoms.iter().enumerate() {
-            for b in &atoms[i + 1..] {
-                if clash(&self.atoms[*a as usize], &self.atoms[*b as usize]) {
-                    let (a, b) = (self.node(*a, NEVER, ALWAYS), self.node(*b, NEVER, ALWAYS));
-                    let both = self.and(a, b);
-                    let not_both = self.not(both);
-                    rest = self.and(rest, not_both);
-                }
+        let side = (id & 1) as usize;
+        if let Some(known) = self.nodes[place(id)].possible[side] {
+            return known;
+        }
+        let found = match self.has_example(id, &mut vec![], 0, &mut 2_000) {
+            Some(found) => found,
+            // The first questions are answered one by one. What is left of the condition
+            // then says nothing about them, so it is often one that is known already.
+            None => {
+                let node = self.at(id);
+                [(node.yes, true), (node.no, false)]
+                    .into_iter()
+                    .any(|(next, yes)| {
+                        let left = self.after(next, node.atom, yes);
+                        self.possible(left)
+                    })
+            }
+        };
+        self.nodes[place(id)].possible[side] = Some(found);
+        found
+    }
+
+    /// Looks for answers that make it hold and do not contradict each other or those that
+    /// were given before, of which `newest` is about the newest value. Mostly the first ones
+    /// do, which saves the work of a proof. `None` if there are too many to try.
+    fn has_example(
+        &mut self,
+        id: u32,
+        given: &mut Vec<(u32, bool)>,
+        newest: u32,
+        tries: &mut usize,
+    ) -> Option<bool> {
+        if id <= ALWAYS {
+            return Some(id == ALWAYS);
+        }
+        // No answer so far matters for the rest, which was mostly looked at before.
+        if !given.is_empty() && self.nodes[place(id)].oldest > newest {
+            return Some(self.possible(id));
+        }
+        *tries = tries.checked_sub(1)?;
+        let node = self.at(id);
+        let newest = newest.max(self.about[node.atom as usize].subject);
+        for (answer, next) in [(false, node.no), (true, node.yes)] {
+            if next == NEVER || !self.fits(given, node.atom, answer) {
+                continue;
+            }
+            given.push((node.atom, answer));
+            let found = self.has_example(next, given, newest, tries);
+            given.pop();
+            if found != Some(false) {
+                return found;
             }
         }
-        if self.left > 0 {
-            self.possible.insert(id, rest != NEVER);
-        }
-        rest != NEVER
+        Some(false)
+    }
+
+    /// What is left to ask after an answer, which also decides the questions that cannot be
+    /// answered freely any more.
+    fn after(&mut self, id: u32, number: u32, yes: bool) -> u32 {
+        let given = [(number, yes)];
+        let answer = |d: &Diagram, other: u32| match other == number {
+            true => Some(yes),
+            false if !d.fits(&given, other, true) => Some(false),
+            false if !d.fits(&given, other, false) => Some(true),
+            false => None,
+        };
+        let subject = self.about[number as usize].subject;
+        self.answered(id, &answer, subject)
+    }
+
+    /// Whether an answer contradicts none that were given before.
+    fn fits(&self, given: &[(u32, bool)], number: u32, answer: bool) -> bool {
+        let new = self.about[number as usize];
+        given.iter().all(|(number, yes)| {
+            let old = self.about[*number as usize];
+            old.subject != new.subject
+                || !(answer && *yes && new.kind.clashes(old.kind)
+                    || answer && !*yes && new.kind.implies(old.kind)
+                    || !answer && *yes && old.kind.implies(new.kind))
+        })
     }
 
     /// Whether these answers are enough for it to hold. They are in the order of their
@@ -308,7 +609,7 @@ impl Diagram {
         if id <= ALWAYS || !seen.insert(id) {
             return id != NEVER;
         }
-        let node = self.nodes[id as usize];
+        let node = self.at(id);
         match answers.binary_search_by_key(&node.atom, |(atom, _)| *atom) {
             Ok(at) if answers[at].1 => self.always(node.yes, answers, seen),
             Ok(_) => self.always(node.no, answers, seen),
@@ -334,7 +635,7 @@ impl Diagram {
             NEVER => {}
             ALWAYS => out.push(way.clone()),
             _ => {
-                let node = self.nodes[id as usize];
+                let node = self.at(id);
                 for (next, answer) in [(node.yes, true), (node.no, false)] {
                     way.push((node.atom, answer));
                     self.ways(next, way, out);
@@ -345,17 +646,29 @@ impl Diagram {
     }
 }
 
-/// Whether two questions cannot both be answered with yes. What is null equals no
-/// constant and has no properties.
+/// Whether two questions cannot both be answered with yes.
 pub fn clash(a: &Atom, b: &Atom) -> bool {
-    a.subject == b.subject
-        && (a.test == Test::Null
-            || b.test == Test::Null
-            || matches!((&a.test, &b.test), (Test::Is(_), Test::Is(_))))
+    a.subject == b.subject && Kind::of(a).clashes(Kind::of(b))
+}
+
+/// Whether yes to the first question means yes to the second.
+fn implies(a: &Atom, b: &Atom) -> bool {
+    a.subject == b.subject && Kind::of(a).implies(Kind::of(b))
 }
 
 fn diagram<T>(work: impl FnOnce(&mut Diagram) -> T) -> T {
     DIAGRAM.with(|d| work(&mut d.borrow_mut()))
+}
+
+/// A condition that comes out of some work on the diagram.
+fn made(work: impl FnOnce(&mut Diagram) -> u32) -> Guard {
+    Guard::of(diagram(|d| {
+        // Whoever asks still has the conditions that go into it.
+        if d.made > d.room {
+            d.clean();
+        }
+        work(d)
+    }))
 }
 
 /// Allows this many steps from here on.
@@ -368,20 +681,9 @@ pub fn left() -> usize {
     diagram(|d| d.left)
 }
 
-/// How many conditions there are, for `forget`.
-pub fn mark() -> usize {
-    diagram(|d| d.nodes.len())
-}
-
-/// Frees what is only there to be fast. With a mark the conditions made since then go as
-/// well, so nobody may have one of them any more. The questions keep their order.
-pub fn forget(since: Option<usize>) {
-    diagram(|d| {
-        (d.ands, d.nots, d.possible) = Default::default();
-        for node in d.nodes.split_off(since.unwrap_or(d.nodes.len())) {
-            d.known.remove(&node);
-        }
-    });
+/// How many steps were taken so far.
+pub fn taken() -> usize {
+    diagram(|d| d.taken)
 }
 
 /// Whether the steps are used up, and conditions since then are wrong.
@@ -401,23 +703,27 @@ impl Guard {
     }
 
     pub fn negate(self) -> Guard {
-        Guard(diagram(|d| d.not(self.0)))
+        Guard::of(self.0 ^ 1)
     }
 
     pub fn and(self, other: Guard) -> Guard {
-        Guard(diagram(|d| d.and(self.0, other.0)))
+        made(|d| d.and(self.0, other.0))
     }
 
     pub fn or(self, other: Guard) -> Guard {
-        self.negate().and(other.negate()).negate()
+        made(|d| d.and(self.0 ^ 1, other.0 ^ 1) ^ 1)
     }
 
     /// What is left of it once one question has an answer.
     pub fn answered(&self, atom: &Atom, yes: bool) -> Guard {
-        Guard(diagram(|d| match d.numbers.get(atom).copied() {
-            Some(number) => d.answered(self.0, number, yes, &mut HashMap::new()),
+        made(|d| match d.numbers.get(atom).copied() {
+            Some(number) => {
+                let subject = d.about[number as usize].subject;
+                let answer = |_: &Diagram, other: u32| (other == number).then_some(yes);
+                d.answered(self.0, &answer, subject)
+            }
             None => self.0,
-        }))
+        })
     }
 
     /// Whether one of these cases holds.
@@ -433,7 +739,7 @@ impl Guard {
     pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
         diagram(|d| {
             let mut numbers = BTreeSet::new();
-            d.support(self.0, &mut HashSet::new(), &mut numbers);
+            d.support(place(self.0), &mut HashSet::new(), &mut numbers);
             out.extend(numbers.into_iter().map(|n| d.atoms[n as usize].clone()));
         });
     }
@@ -443,11 +749,10 @@ impl Guard {
         diagram(|d| {
             let mut id = self.0;
             while id > ALWAYS {
-                let node = d.nodes[id as usize];
-                id = if yes.contains(&d.atoms[node.atom as usize]) {
-                    node.yes
-                } else {
-                    node.no
+                let node = d.at(id);
+                id = match yes.contains(&d.atoms[node.atom as usize]) {
+                    true => node.yes,
+                    false => node.no,
                 };
             }
             id == ALWAYS
@@ -491,14 +796,14 @@ impl Guard {
 
     /// A condition that is the same wherever `care` holds, and most often a shorter one.
     pub fn within(&self, care: &Guard) -> Guard {
-        diagram(|d| {
+        made(|d| {
             let left = std::mem::replace(&mut d.left, STEPS);
             let new = d.within(self.0, care.0, &mut HashMap::new());
             let is_done = d.left > 0;
             d.left = left;
             match is_done {
-                true => Guard(new),
-                false => self.clone(),
+                true => new,
+                false => self.0,
             }
         })
     }
@@ -549,7 +854,7 @@ impl Guard {
             if let Some(at) = known.get(&id) {
                 return *at;
             }
-            let node = from.nodes[id as usize];
+            let node = from.at(id);
             let (no, yes) = (
                 add(from, node.no, known, out),
                 add(from, node.yes, known, out),
@@ -573,14 +878,35 @@ impl Guard {
     pub fn possible(&self) -> bool {
         diagram(|d| d.possible(self.0))
     }
+
+    /// Whether both can hold at once. If they ask about different values, that takes no work.
+    pub fn agrees(&self, other: &Guard) -> bool {
+        let apart = diagram(|d| {
+            let values = |id| d.nodes[place(id)].values;
+            (values(self.0) & values(other.0) == 0)
+                .then(|| d.possible(self.0) && d.possible(other.0))
+        });
+        apart.unwrap_or_else(|| self.clone().and(other.clone()).possible())
+    }
+
+    /// What is left to ask after an answer, which also decides the questions that cannot be
+    /// answered freely any more. `None` if it contradicts the answers `before`.
+    pub fn after(&self, before: &[(Guard, bool)], atom: &Guard, yes: bool) -> Option<Guard> {
+        let (fits, number) = diagram(|d| {
+            let number = |g: &Guard| d.nodes[place(g.0)].node.atom;
+            let before: Vec<_> = before.iter().map(|(g, yes)| (number(g), *yes)).collect();
+            (d.fits(&before, number(atom), yes), number(atom))
+        });
+        fits.then(|| made(|d| d.after(self.0, number, yes)))
+    }
 }
 
 impl From<Atom> for Guard {
     fn from(atom: Atom) -> Guard {
-        Guard(diagram(|d| {
+        made(|d| {
             let number = d.number(atom);
             d.node(number, NEVER, ALWAYS)
-        }))
+        })
     }
 }
 
@@ -607,7 +933,9 @@ pub fn answers(atoms: &BTreeSet<Atom>) -> impl Iterator<Item = BTreeSet<Atom>> {
         let yes = atoms.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1);
         let yes: Vec<&Atom> = yes.map(|(_, a)| a).collect();
         let mut pairs = yes.iter().enumerate();
-        let clash = pairs.any(|(i, a)| yes[i + 1..].iter().any(|b| clash(a, b)));
+        let mut clash = pairs.any(|(i, a)| yes[i + 1..].iter().any(|b| clash(a, b)));
+        let no = || atoms.iter().filter(|a| !yes.contains(a));
+        clash |= yes.iter().any(|a| no().any(|b| implies(a, b)));
         (!clash).then(|| yes.into_iter().cloned().collect())
     })
 }
@@ -655,8 +983,7 @@ impl Diagram {
             _ => {}
         }
         // `a || b` is one way to say no.
-        let not = self.not(id);
-        if let [no] = &self.all_ways(not)[..] {
+        if let [no] = &self.all_ways(id ^ 1)[..] {
             let turned: Vec<_> = no.iter().map(|(a, yes)| vec![(a.clone(), !yes)]).collect();
             return describe(&turned);
         }
@@ -768,6 +1095,22 @@ mod tests {
         assert!(!is("s", "A").and(null("s")).possible());
         assert!(is("s", "A").and(is("t", "B")).possible());
         assert!(is("s", "A").negate().and(is("s", "B").negate()).possible());
+    }
+
+    #[test]
+    fn what_equals_a_true_value_is_true() {
+        let holds = Guard::atom("s", Test::Holds("s".into()));
+        assert!(!is("s", "1").and(holds.clone().negate()).possible());
+        assert!(!is("s", "0").and(holds.clone()).possible());
+        // `flag == Boolean.FALSE && !flag`
+        assert!(is("s", "FALSE").and(holds.clone().negate()).possible());
+        assert!(is("s", "FALSE").and(holds.clone()).possible());
+        assert!(!is("s", "\"\"").and(holds.clone()).possible());
+        assert!(is("s", "\"\"").and(holds.clone().negate()).possible());
+        let mut atoms = BTreeSet::new();
+        holds.or(is("s", "1")).atoms(&mut atoms);
+        // 1, another true value, or a false one.
+        assert_eq!(answers(&atoms).count(), 3);
     }
 
     #[test]

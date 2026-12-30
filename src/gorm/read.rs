@@ -345,8 +345,6 @@ impl<'p> Library<'p> for Gorm<'p> {
 
     const LEFTOVERS: bool = true;
 
-    const FREES: bool = true;
-
     const RECURSES: bool = false;
 
     fn reads(file: &File) -> bool {
