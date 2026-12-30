@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 mod eval;
 mod frontend;
 mod golang;

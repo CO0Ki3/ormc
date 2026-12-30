@@ -34,6 +34,11 @@ pub trait Statements {
         true
     }
 
+    /// The only database it is for, if the code says so.
+    fn database(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether it is the same query. Only for libraries whose queries come from thousands of
     /// callers, as in tests.
     fn same(&self, _other: &dyn Statements) -> bool {
@@ -129,6 +134,11 @@ pub trait Library<'p>: Sized {
     /// changes in place, keep it in the library and let the value be its number.
     type Part: Clone;
 
+    /// Whether the code is a script. Then what is left out is `undefined`, for which
+    /// `Value::Unit` stands, code outside of functions runs, members of `this` are only
+    /// found with it in front, and the library looks up every name that is no variable.
+    const SCRIPT: bool = false;
+
     // ---- where to look
 
     /// Whether functions in this file can make a query on their own.
@@ -188,6 +198,16 @@ pub trait Library<'p>: Sized {
 
     /// When a value counts as true, if that is not what its text says.
     fn truth(_me: &Interpreter<'p, Self>, _value: &Val<'p, Self>) -> Option<Guard> {
+        None
+    }
+
+    /// When a value is null, if that is not all to ask about it.
+    fn null(_me: &Interpreter<'p, Self>, _value: &Val<'p, Self>) -> Option<Guard> {
+        None
+    }
+
+    /// When two values are equal, if the language has rules of its own.
+    fn equal(_me: &Interpreter<'p, Self>, _a: &Val<'p, Self>, _b: &Val<'p, Self>) -> Option<Guard> {
         None
     }
 
@@ -257,6 +277,34 @@ pub trait Library<'p>: Sized {
         _span: Span,
     ) -> Val<'p, Self> {
         Self::member(me, part, name)
+    }
+
+    /// A member of any value, before all others are asked.
+    fn property(
+        _me: &mut Interpreter<'p, Self>,
+        _object: &Val<'p, Self>,
+        _name: &str,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// What `object?.` goes on with, if a value can stand for both cases.
+    fn safe(_me: &Interpreter<'p, Self>, _object: &Val<'p, Self>) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// The arguments that `...value` stands for.
+    fn all_of(
+        _me: &mut Interpreter<'p, Self>,
+        _value: &Val<'p, Self>,
+    ) -> Option<Args<'p, Self::Part>> {
+        None
+    }
+
+    /// The element that stands for all of them, if a loop over `values` has an unknown
+    /// number of rounds although they are known otherwise.
+    fn each_of(_me: &Interpreter<'p, Self>, _values: &Val<'p, Self>) -> Option<Val<'p, Self>> {
+        None
     }
 
     /// A member of a type without an object.
@@ -337,6 +385,20 @@ pub trait Library<'p>: Sized {
     /// Stands for all that a function sends, if it cannot be followed to its end.
     fn too_large(&self, why: &str, span: Span) -> Box<dyn Statements> {
         self.hole(why, span)
+    }
+
+    /// Whether an argument stands for this one and all after it, as in `f(...args)`.
+    fn is_open(_value: &Val<'p, Self>) -> bool {
+        false
+    }
+
+    /// The value of a field, if the library knows it already.
+    fn field(
+        _me: &mut Interpreter<'p, Self>,
+        _field: &'p Field,
+        _file: &'p File,
+    ) -> Option<Val<'p, Self>> {
+        None
     }
 
     /// What a call of a function gives that was followed to its end. `text` is the call.
@@ -566,6 +628,15 @@ pub trait Library<'p>: Sized {
         _span: Span,
     ) -> Val<'p, Self> {
         unknown(format!("{name} changes in a loop"))
+    }
+
+    /// Whether a loop starts a list again that is already followed for all of its rounds.
+    fn is_refilled(
+        _me: &Interpreter<'p, Self>,
+        _old: &Val<'p, Self>,
+        _new: &Val<'p, Self>,
+    ) -> bool {
+        false
     }
 
     /// Makes uncertain what a loop changes in another way than by an assignment to a name.
@@ -848,6 +919,8 @@ pub enum Closure<'p, P> {
     Lambda(&'p Lambda, Rc<Scope<'p, P>>),
     /// `Order::getId` or `this::find`
     Method(Option<Box<Value<'p, P>>>, String),
+    /// A function that is written elsewhere, by its name.
+    Named(Callee<'p>),
 }
 
 /// What has ended early, and with which value.
@@ -911,6 +984,17 @@ impl<'p, P> Scope<'p, P> {
         self.file
     }
 
+    pub fn set(&self, name: &str, value: Value<'p, P>) {
+        self.vars.borrow_mut().insert(name.into(), value);
+    }
+
+    pub fn get(&self, name: &str) -> Option<Value<'p, P>>
+    where
+        P: Clone,
+    {
+        self.vars.borrow().get(name).cloned()
+    }
+
     fn chain(self: &Rc<Self>) -> impl Iterator<Item = Rc<Scope<'p, P>>> {
         std::iter::successors(Some(self.clone()), |s| s.outer.clone())
     }
@@ -929,12 +1013,14 @@ pub const MADE: &str = "(made here)";
 const MADE_IF: &str = "(made if)";
 const DEPTH: usize = 40;
 pub const STEPS: usize = 20_000;
+/// How many times these steps functions may take together that code without source gets.
+const GIVEN: usize = 50;
 /// More different ones at one place are no help to anybody.
 const WAYS: usize = 1000;
 /// A value with more alternatives than this is not known. Ordinary code stays far below it,
 /// and where values are put together from others of this kind, there are soon millions.
-const CASES: usize = 1000;
-const TOO_MANY: &str = "too many cases to follow";
+pub const CASES: usize = 1000;
+pub const TOO_MANY: &str = "too many cases to follow";
 /// For a function in a file that has nothing to do with queries.
 const ASIDE: usize = 300;
 /// Steps to work out the conditions of one function.
@@ -951,7 +1037,8 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// What has to hold for the current statement to run.
     pub path: Guard,
     /// Lists older than these change in a loop with an unknown number of rounds.
-    loops: Vec<usize>,
+    /// For each loop how many lists there were before it, and the path to it.
+    loops: Vec<(usize, Guard)>,
     /// What holds because the code would fail otherwise.
     pub given: Guard,
     /// Files that can make a part of a query, by their address.
@@ -966,6 +1053,12 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// The statement that is followed right now.
     line: Span,
     depth: usize,
+    /// The functions without a name that were seen, by the line where they start.
+    lambdas: RefCell<HashMap<Span, Vec<(&'p Lambda, String)>>>,
+    /// The names in each of them.
+    used: RefCell<HashMap<*const Lambda, Vec<&'p str>>>,
+    /// The call that is followed right now.
+    pub at: Span,
     steps: usize,
     /// The most steps for the function that is followed, and for its conditions.
     most: (usize, usize),
@@ -987,6 +1080,11 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// How much the function that is followed has sent at each place, and which numbers that
     /// has in `sent` by the condition.
     places: HashMap<Span, (usize, HashMap<Guard, Vec<usize>>)>,
+    /// How many functions around this one were given to code without source.
+    given_away: usize,
+    /// Steps that all of these have taken together since the start, and those for
+    /// conditions.
+    given_steps: (usize, usize),
 }
 
 pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Sent> {
@@ -1007,6 +1105,9 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         reached: HashSet::new(),
         line: Span::NOWHERE,
         depth: 0,
+        lambdas: RefCell::default(),
+        used: RefCell::default(),
+        at: Span::NOWHERE,
         steps: 0,
         limit: STEPS,
         most: (STEPS, L::TANGLE),
@@ -1018,6 +1119,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         changed: HashMap::new(),
         rethrown: vec![],
         places: HashMap::new(),
+        given_away: 0,
+        given_steps: (0, 0),
     };
     let types = interpreter.names.types.clone();
     let direct = |f: &&'p File| L::relevant(&interpreter, f);
@@ -1043,6 +1146,13 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
             continue;
         }
         let mut called = None;
+        for owner in owners.iter().flatten() {
+            for field in &owner.decl.fields {
+                if L::can_send_value(&interpreter, file, field) {
+                    interpreter.entry_value(field, file, Some(*owner));
+                }
+            }
+        }
         for owner in owners {
             let functions = owner.map_or(&file.functions, |ty| &ty.decl.functions);
             let is_template = owner.is_some_and(|ty| L::is_template(&interpreter, ty));
@@ -1094,7 +1204,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         }
         for field in &file.fields {
             if L::can_send_value(&interpreter, file, field) {
-                interpreter.entry_value(field, file);
+                interpreter.entry_value(field, file, None);
             }
         }
     }
@@ -1152,7 +1262,20 @@ pub fn unknown<'p, P>(why: impl Into<String>) -> Value<'p, P> {
 impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// `owner` is the type that has the function, or inherits it.
     fn entry(&mut self, callee: Callee<'p>, owner: Option<Type<'p>>) {
-        if callee.function.body.is_none() {
+        let function = callee.function;
+        let Some(body) = &function.body else {
+            return;
+        };
+        if L::SCRIPT && function.name == "(module)" {
+            // One after the other, since a file can declare all pages of an application.
+            for stmt in body {
+                self.start(function.name.clone());
+                let sent = self.sent.len();
+                allow(self.most.1);
+                let scope = self.top_scope(callee.file, None, None);
+                self.stmts(std::slice::from_ref(stmt), &scope);
+                self.end(sent, stmt.span);
+            }
             return;
         }
         L::begin(self, callee, owner);
@@ -1223,11 +1346,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     /// A variable outside of functions, whose value can have functions in it.
-    fn entry_value(&mut self, field: &'p Field, file: &'p File) {
-        self.start(field.name.clone());
+    fn entry_value(&mut self, field: &'p Field, file: &'p File, owner: Option<Type<'p>>) {
+        // What is taken apart has no name of its own.
+        self.start(match owner {
+            Some(ty) => format!("{}.{}", ty.decl.name, field.name),
+            None if field.name.starts_with('(') => "(module)".into(),
+            None => field.name.clone(),
+        });
         let sent = self.sent.len();
         allow(self.most.1);
-        let value = self.field_value(field, file, None, &field.name);
+        let value = match &field.init {
+            // As a value for others it is muted, and here it is not.
+            Some(init) if L::SCRIPT => {
+                let this = owner.map(|ty| self.object(ty, "this".into(), false));
+                let scope = self.top_scope(file, owner, this);
+                self.eval(init, &scope)
+            }
+            _ => self.field_value(field, file, owner, &field.name),
+        };
         L::finish(self, None, value);
         self.end(sent, field.span);
     }
@@ -1243,6 +1379,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.catching = 0;
         self.rethrown.clear();
         self.places.clear();
+        self.given_steps = (0, 0);
         self.steps = 0;
         let spent = self.total + (taken() - self.before) / 5;
         let part = if spent > L::PLENTY { 4 } else { 1 };
@@ -1303,6 +1440,93 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
     }
 
+    /// Follows a function that code without source gets, with steps of its own. What is
+    /// in it does not have to share them with all others that are given away.
+    pub fn afresh(
+        &mut self,
+        span: Span,
+        work: impl FnOnce(&mut Self) -> Value<'p, L::Part>,
+    ) -> Value<'p, L::Part> {
+        // A test file can be one function with hundreds of others inside of it.
+        let (taken, conditions) = self.given_steps;
+        let is_much = taken > GIVEN * self.most.0 || conditions > GIVEN * self.most.1;
+        if self.given_away >= 2 || self.muted > 0 || is_much {
+            return work(self);
+        }
+        self.given_away += 1;
+        let (steps, limit) = (self.steps, self.limit);
+        (self.steps, self.limit) = (0, self.most.0);
+        if self.given_away > 0 {
+            self.given_steps.1 += self.most.1.saturating_sub(left());
+        }
+        allow(self.most.1);
+        let mut value = work(self);
+        self.given_steps.1 += self.most.1.saturating_sub(left());
+        let tangled = exhausted();
+        allow(self.most.1);
+        if self.steps > self.most.0 || tangled {
+            let why = match tangled {
+                true => "too many conditions to follow",
+                false => "too much code to follow",
+            };
+            let path = std::mem::replace(&mut self.path, Guard::ALWAYS);
+            self.send_unknown(why, span);
+            self.path = path;
+            value = unknown(why);
+        }
+        self.given_steps.0 += self.steps;
+        (self.steps, self.limit) = (steps, limit);
+        self.given_away -= 1;
+        value
+    }
+
+    /// Does something as if no function was being followed.
+    pub fn on_its_own<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let path = std::mem::replace(&mut self.path, Guard::ALWAYS);
+        let loops = std::mem::take(&mut self.loops);
+        let (steps, limit, depth) = (self.steps, self.limit, self.depth);
+        (self.steps, self.limit, self.depth) = (0, self.most.0, 0);
+        self.muted += 1;
+        let value = work(self);
+        self.muted -= 1;
+        (self.steps, self.limit, self.depth) = (steps, limit, depth);
+        (self.path, self.loops) = (path, loops);
+        value
+    }
+
+    /// The value of code that stands outside of functions.
+    pub fn eval_outside(&mut self, value: &'p Expr, file: &'p File) -> Value<'p, L::Part> {
+        let scope = self.top_scope(file, None, None);
+        self.eval(value, &scope)
+    }
+
+    fn top_scope(
+        &self,
+        file: &'p File,
+        ty: Option<Type<'p>>,
+        this: Option<Value<'p, L::Part>>,
+    ) -> Rc<Scope<'p, L::Part>> {
+        Rc::new(Scope {
+            vars: RefCell::default(),
+            outer: None,
+            this,
+            kind: Kind::Function,
+            frame: Rc::default(),
+            label: None,
+            file,
+            ty,
+            muted: self.muted,
+        })
+    }
+
+    /// What is there if nothing was given.
+    fn nothing() -> Value<'p, L::Part> {
+        match L::SCRIPT {
+            true => Value::Unit,
+            false => Value::Null,
+        }
+    }
+
     /// Something unknown sends a query.
     pub fn send_unknown(&mut self, why: &str, span: Span) {
         let hole = self.library.hole(why, span);
@@ -1352,7 +1576,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let Some(body) = &callee.function.body else {
             return unknown(format!("{} has no body", callee.function.name));
         };
-        let is_again = self.is_running(callee.function);
+        // With another function to call, it does something else the second time.
+        let is_other = L::SCRIPT && vars.values().any(|v| matches!(v, Value::Function(_)));
+        let running = self.running.iter();
+        let times = running
+            .filter(|f| std::ptr::eq(**f, callee.function))
+            .count();
+        let is_again = times > if is_other { 2 } else { 0 };
         if is_again && !L::recurses(self, callee) || L::skips(self, callee) {
             return symbol(format!("{}(...)", callee.function.name));
         }
@@ -1389,6 +1619,31 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         returned(&scope.frame)
     }
 
+    /// The arguments of a function in a script by its parameters. What is not given is
+    /// `undefined`, and `(...rest) => ...` has all that is left.
+    fn script_args(
+        &mut self,
+        params: &[String],
+        mut args: Vec<Value<'p, L::Part>>,
+    ) -> Vec<Value<'p, L::Part>> {
+        let open = args.iter().position(|v| L::is_open(v));
+        let count = params.len();
+        if let Some(rest) = params.last()
+            && rest.starts_with("...")
+        {
+            let rest = args.split_off(args.len().min(count - 1));
+            args.resize(count - 1, Value::Unit);
+            args.push(self.list(rest));
+        }
+        args.resize(count.max(args.len()), Value::Unit);
+        for i in open.unwrap_or(count)..count {
+            if !params[i].starts_with("...") {
+                args[i] = symbol(params[i].clone());
+            }
+        }
+        args
+    }
+
     /// Calls a function whose source is there.
     pub fn call(
         &mut self,
@@ -1401,7 +1656,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let own = !L::needs_caller(callee.function)
             && !vars.values().any(|v| L::is_specific(self, v))
             && !matches!(this, Some(ref v) if L::is_specific(self, v));
-        let aside = L::is_aside(self, callee.file, own) && !vars.values().any(|v| self.is_part(v));
+        // It can also get a function with queries in it, such as `(limit) => db.select()...`.
+        let matters =
+            |v: &Value<'p, L::Part>| self.is_part(v) || L::SCRIPT && L::is_specific(self, v);
+        let aside = L::is_aside(self, callee.file, own) && !vars.values().any(matters);
         // For its text, which takes long to make and is mostly not needed.
         let given = (vars.clone(), this.clone());
         let limit = self.limit;
@@ -1511,21 +1769,27 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 None => positional.push(value),
             }
         }
+        let open = positional.iter().position(|v| L::is_open(v));
         let mut positional = positional.into_iter().peekable();
         for (i, param) in params.iter().enumerate() {
             if vars.contains_key(&param.name) {
                 continue;
             }
             let rest = params.len() - i - 1;
-            let value = if param.vararg {
+            let value = if open.is_some_and(|open| i >= open) && !param.vararg {
+                self.typed(callee.file, param.ty.as_ref(), &param.name)
+            } else if param.vararg {
                 let count = positional.len().saturating_sub(rest);
                 let values: Vec<_> = positional.by_ref().take(count).collect();
                 match &values[..] {
                     // An array can stand for all of them.
-                    [one @ (Value::List(_) | Value::Unknown(_))] => one.clone(),
+                    [one @ (Value::List(_) | Value::Unknown(_))] if !L::SCRIPT => one.clone(),
                     _ => self.list(values),
                 }
-            } else if let Some(value) = positional.next() {
+            } else if let Some(value) = positional
+                .next()
+                .filter(|v| !(L::SCRIPT && param.default.is_some() && matches!(v, Value::Unit)))
+            {
                 value
             } else if let Some(default) = &param.default {
                 let scope = Rc::new(Scope {
@@ -1540,6 +1804,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     muted: self.muted,
                 });
                 self.eval(default, &scope)
+            } else if L::SCRIPT {
+                Value::Unit
             } else {
                 unknown(format!("no argument for {}", param.name))
             };
@@ -1587,7 +1853,18 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         args: Vec<Value<'p, L::Part>>,
         name: Option<&str>,
     ) -> Value<'p, L::Part> {
-        match self.settle(function.clone()) {
+        let function = self.settle(function.clone());
+        if L::SCRIPT && matches!(function, Value::Choice(_)) {
+            return self.each(function, &mut |me, function| {
+                me.apply_with(&function, this.clone(), args.clone(), name)
+            });
+        }
+        match function {
+            // A function of the library, given on as a value.
+            Value::Part(_) if L::SCRIPT => {
+                let args = args.into_iter().map(|v| (None, v)).collect();
+                L::call(self, function, "invoke", args, Span::NOWHERE)
+            }
             Value::Function(Closure::Lambda(lambda, outer)) => {
                 if self.depth >= DEPTH {
                     return unknown("functions call each other without end");
@@ -1595,10 +1872,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let mut vars = HashMap::new();
                 match &lambda.params {
                     Some(params) => {
-                        let rest = params.iter().skip(args.len());
-                        let rest = rest.filter_map(|p| Some((p.clone(), L::missing(p)?)));
-                        vars.extend(rest);
-                        vars.extend(params.iter().cloned().zip(args));
+                        if L::SCRIPT {
+                            let args = self.script_args(params, args);
+                            let names =
+                                params.iter().map(|p| p.trim_start_matches('.').to_string());
+                            vars.extend(names.zip(args));
+                        } else {
+                            let rest = params.iter().skip(args.len());
+                            let rest = rest.filter_map(|p| Some((p.clone(), L::missing(p)?)));
+                            vars.extend(rest);
+                            vars.extend(params.iter().cloned().zip(args));
+                        }
                     }
                     None => vars.extend(args.into_iter().next().map(|v| ("it".to_string(), v))),
                 }
@@ -1638,41 +1922,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
             }
             Value::Function(Closure::Method(object, name)) => {
-                let args = args.into_iter().map(|v| (None, v));
-                match object {
-                    Some(object) if !matches!(*object, Value::Type(_)) => {
-                        L::call(self, *object, &name, args.collect(), Span::NOWHERE)
-                    }
-                    Some(ty) if name == "new" => {
-                        L::call(self, *ty, "new", args.collect(), Span::NOWHERE)
-                    }
-                    // `Order::getId` takes the object as its first argument, a static
-                    // method does not.
-                    Some(ty) => {
-                        let mut args: Vec<_> = args.collect();
-                        if let Value::Type(ty_name) = &*ty
-                            && let Some(found) = self.type_anywhere(ty_name)
-                            && let Some(callee) = self.names.method(found, &name, args.len())
-                        {
-                            return self.call(callee, None, args);
-                        }
-                        if args.is_empty() {
-                            return unknown(format!("{name} without an object"));
-                        }
-                        let object = args.remove(0).1;
-                        // Whoever calls it with an element gives an index or nothing as well,
-                        // which a method without parameters does not take.
-                        if L::CONSTRUCTORS
-                            && let Value::Object(o) = &object
-                            && self.names.method(o.ty, &name, args.len()).is_none()
-                            && self.names.method(o.ty, &name, 0).is_some()
-                        {
-                            args.clear();
-                        }
-                        L::call(self, object, &name, args, Span::NOWHERE)
-                    }
-                    None => unknown(format!("the function {name}")),
+                // `f.call` of itself, for example, where no code is evaluated in between.
+                self.steps += L::SCRIPT as usize;
+                if self.depth >= DEPTH || self.steps > self.limit {
+                    return unknown("functions call each other without end");
                 }
+                let at = match L::SCRIPT {
+                    true => self.at,
+                    false => Span::NOWHERE,
+                };
+                let args = args.into_iter().map(|v| (None, v)).collect();
+                self.depth += 1;
+                let value = self.call_method(object.map(|o| *o), &name, args, at);
+                self.depth -= 1;
+                value
+            }
+            Value::Function(Closure::Named(callee)) => {
+                let args = args.into_iter().map(|v| (None, v)).collect();
+                self.call(callee, None, args)
             }
             Value::Unknown(why) => Value::Unknown(why),
             // A function that comes from the caller.
@@ -1683,6 +1950,43 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
                 self.opaque(&self.text(&other), None, args, Span::NOWHERE)
             }
+        }
+    }
+
+    /// Calls `Order::getId` or `this::find`.
+    fn call_method(
+        &mut self,
+        object: Option<Value<'p, L::Part>>,
+        name: &str,
+        mut args: Args<'p, L::Part>,
+        at: Span,
+    ) -> Value<'p, L::Part> {
+        match object {
+            Some(Value::Type(ty)) if name != "new" => {
+                // `Order::getId` takes the object as its first argument, a static method does
+                // not.
+                if let Some(found) = self.type_anywhere(&ty)
+                    && let Some(callee) = self.names.method(found, name, args.len())
+                {
+                    return self.call(callee, None, args);
+                }
+                if args.is_empty() {
+                    return unknown(format!("{name} without an object"));
+                }
+                let object = args.remove(0).1;
+                // Whoever calls it with an element gives an index or nothing as well, which a
+                // method without parameters does not take.
+                if L::CONSTRUCTORS
+                    && let Value::Object(o) = &object
+                    && self.names.method(o.ty, name, args.len()).is_none()
+                    && self.names.method(o.ty, name, 0).is_some()
+                {
+                    args.clear();
+                }
+                L::call(self, object, name, args, at)
+            }
+            Some(object) => L::call(self, object, name, args, at),
+            None => unknown(format!("the function {name}")),
         }
     }
 
@@ -1928,7 +2232,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let value = match (init, ty) {
                     (Some(init), _) => self.eval(init, scope),
                     // Assigned later.
-                    (None, _) => Value::Null,
+                    (None, _) => Self::nothing(),
                 };
                 let value = L::declare(self, name, value, init.as_ref(), stmt.span);
                 scope.vars.borrow_mut().insert(name.clone(), value);
@@ -1974,6 +2278,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     Value::List(id) => L::filled_with(self, id),
                     _ => None,
                 };
+                if let Some(element) = L::each_of(self, &values) {
+                    self.vary(scope, None, body, stmt.span);
+                    self.rounds(scope, |me, round| {
+                        round.vars.borrow_mut().insert(name.clone(), element);
+                        me.stmts(body, round);
+                    });
+                    return;
+                }
                 match values {
                     Value::List(id) if filled.is_none() && self.lists[id].len() <= L::ROUNDS => {
                         let (all, kind) = match L::CAREFUL {
@@ -1981,6 +2293,22 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                             false => (scope.clone(), Kind::Plain),
                         };
                         for (guard, value) in self.lists[id].clone() {
+                            // One of the elements can stand for any number of them.
+                            if L::SCRIPT {
+                                let alone = vec![(guard.clone(), value.clone())];
+                                let alone = self.guarded_list(alone);
+                                if let Some(element) = L::each_of(self, &alone) {
+                                    self.under(guard, |me| {
+                                        me.vary(&all, None, body, stmt.span);
+                                        me.rounds(&all, |me, round| {
+                                            round.vars.borrow_mut().insert(name.clone(), element);
+                                            me.stmts(body, round);
+                                        });
+                                        Value::Unit
+                                    });
+                                    continue;
+                                }
+                            }
                             self.under(guard, |me| {
                                 let round = me.nested(&all, kind);
                                 let value = L::declare(me, name, value, Some(list), stmt.span);
@@ -2141,6 +2469,31 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         L::vary_parts(self, body, scope, span);
     }
 
+    /// The same for a function that runs any number of times.
+    pub fn vary_called(&mut self, function: &Value<'p, L::Part>, span: Span) {
+        if let Value::Function(Closure::Lambda(lambda, scope)) = function {
+            self.vary(scope, None, &lambda.body, span);
+        }
+    }
+
+    /// The variables with a plain value that a function changes, and that value.
+    pub fn changed_by(
+        &self,
+        function: &Value<'p, L::Part>,
+    ) -> Vec<(String, Variable<'p, L::Part>)> {
+        let Value::Function(Closure::Lambda(lambda, scope)) = function else {
+            return vec![];
+        };
+        let mut names = BTreeSet::new();
+        assigned(&lambda.body, &mut names);
+        let found = names.into_iter().filter_map(|name| {
+            let variable = Self::variable(name, scope)?;
+            let is_plain = matches!(variable.1, Value::Bool(_) | Value::Literal(_));
+            is_plain.then(|| (name.to_string(), variable))
+        });
+        found.collect()
+    }
+
     pub fn vary_name(&mut self, name: &str, scope: &Rc<Scope<'p, L::Part>>, span: Span) {
         if let Some((s, old)) = Self::variable(name, scope) {
             let new = L::varies(self, name, &old, span);
@@ -2180,7 +2533,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     pub fn enter_loop(&mut self) {
-        self.loops.push(self.lists.len());
+        self.loops.push((self.lists.len(), self.path.clone()));
         self.library.enter_loop();
     }
 
@@ -2192,7 +2545,20 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     /// Whether a list is older than a loop that is being followed.
     pub fn is_outside(&self, list: usize) -> bool {
-        self.loops.last().is_some_and(|lists| list < *lists)
+        self.loops.last().is_some_and(|(lists, _)| list < *lists)
+    }
+
+    /// Whether it was made in the round of the loop around the current one, if any.
+    pub fn is_near(&self, list: usize) -> bool {
+        let around = self.loops.iter().rev().nth(1);
+        around.is_none_or(|(lists, _)| list >= *lists)
+    }
+
+    /// The path to the first loop that is younger than a list.
+    pub fn before_loops(&self, list: usize) -> Guard {
+        let mut younger = self.loops.iter().filter(|(lists, _)| list < *lists);
+        let path = younger.next().map(|(_, path)| path);
+        path.unwrap_or(&self.path).clone()
     }
 
     fn target(&self, from: &Exit, scope: &Rc<Scope<'p, L::Part>>) -> Rc<Scope<'p, L::Part>> {
@@ -2250,8 +2616,22 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         return;
                     }
                     if let Some(old) = old {
-                        let new = if L::is_same(&old, &value) {
+                        let plain = |v: &Value<'p, L::Part>| {
+                            matches!(
+                                v,
+                                Value::Null
+                                    | Value::Unit
+                                    | Value::Bool(_)
+                                    | Value::Literal(_)
+                                    | Value::Symbol(_)
+                            )
+                        };
+                        let new = if L::is_same(&old, &value)
+                            || in_loop && L::is_refilled(self, &old, &value)
+                        {
                             old
+                        } else if in_loop && L::SCRIPT && plain(&old) && plain(&value) {
+                            symbol(format!("{name} after some rounds"))
                         } else if in_loop {
                             unknown(format!("{name} changes in a loop"))
                         } else {
@@ -2282,6 +2662,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             _ if L::assign(self, target, &value, scope) => {}
             ExprKind::Member { object, name, .. } => {
                 let object = self.eval(object, scope);
+                if L::SCRIPT {
+                    let object = self.settle(object.clone());
+                    if !matches!(object, Value::Object(_)) {
+                        let key = Value::Literal(Literal::Text(name.clone()));
+                        L::set_index(self, &object, &key, value);
+                        return;
+                    }
+                }
                 // `cart` can be one that was found or a new one.
                 self.each(object, &mut |me, object| {
                     if let Value::Object(object) = object {
@@ -2423,6 +2811,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     pub fn is_null(&self, value: &Value<'p, L::Part>) -> Guard {
+        if let Some(null) = L::null(self, value) {
+            return null;
+        }
         match value {
             Value::Null | Value::Unit => Guard::ALWAYS,
             Value::Symbol(s) if s.nullable => Guard::atom(&s.text, Test::Null),
@@ -2486,7 +2877,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let items: Vec<_> = self.lists[*id].iter().map(|(_, v)| self.text(v)).collect();
                 format!("[{}]", items.join(", "))
             }
-            Value::Function(_) => "a function".into(),
+            Value::Function(Closure::Lambda(lambda, scope)) => self.lambda_text(lambda, scope),
+            Value::Function(Closure::Named(callee)) => callee.function.name.clone(),
+            Value::Function(Closure::Method(..)) => "a function".into(),
             Value::Choice(items) => {
                 // A case that gives nothing has thrown an error.
                 let gives = |v: &Value<'p, L::Part>| !L::CONSTRUCTORS || !matches!(v, Value::Unit);
@@ -2502,6 +2895,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     pub fn equal(&self, a: &Value<'p, L::Part>, b: &Value<'p, L::Part>) -> Guard {
+        if !matches!((a, b), (Value::Choice(_), _) | (_, Value::Choice(_)))
+            && let Some(equal) = L::equal(self, a, b)
+        {
+            return equal;
+        }
         match (a, b) {
             (Value::Choice(items), other) | (other, Value::Choice(items)) => {
                 let (mut found, mut before) = (Guard::NEVER, Guard::NEVER);
@@ -2566,14 +2964,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let object = self.eval(object, scope);
                 let (safe, span) = (*safe, expr.span);
                 self.each(object, &mut |me, object| match object {
-                    Value::Null if safe => Value::Null,
+                    Value::Null | Value::Unit if safe => Self::nothing(),
+                    object if safe && let Some(object) = L::safe(me, &object) => {
+                        me.member(&object, name)
+                    }
                     object => {
                         let null = me.is_null(&object);
                         let value = me.under(null.clone().negate(), |me| {
                             me.member_at(&object, name, span)
                         });
                         if safe {
-                            choice(null, Value::Null, value)
+                            choice(null, Self::nothing(), value)
                         } else {
                             value
                         }
@@ -2591,6 +2992,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         return value;
                     }
                     let args = self.args(args, scope);
+                    self.at = expr.span;
                     return self.call_name(name, args, scope, expr.span);
                 };
                 let is_super = matches!(object.kind, ExprKind::Super(_));
@@ -2600,11 +3002,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 };
                 if is_super {
                     let args = self.args(args, scope);
+                    self.at = expr.span;
                     return self.call_super(name, args, scope, expr.span);
                 }
                 let safe = *safe;
                 self.each(object, &mut |me, object| match object {
-                    Value::Null if safe => Value::Null,
+                    Value::Null | Value::Unit if safe => Self::nothing(),
+                    object if safe && let Some(object) = L::safe(me, &object) => {
+                        let args = me.args(args, scope);
+                        me.at = expr.span;
+                        me.call_on(object, name, args, scope, expr.span)
+                    }
                     object => {
                         let null = if safe {
                             me.is_null(&object)
@@ -2614,9 +3022,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         let value = me.under(null.clone().negate(), |me| {
                             // Extensions take null as well, and can end with it.
                             let args = me.args(args, scope);
+                            me.at = expr.span;
                             me.call_on(object, name, args, scope, expr.span)
                         });
-                        choice(null, Value::Null, value)
+                        choice(null, Self::nothing(), value)
                     }
                 })
             }
@@ -2630,7 +3039,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             ExprKind::Index { object, index } => {
                 let object = self.eval(object, scope);
                 let index = self.eval(index, scope);
-                if let (Value::List(id), Value::Literal(Literal::Number(n))) = (&object, &index)
+                // In a script the elements before it may not be there.
+                if !L::SCRIPT
+                    && let (Value::List(id), Value::Literal(Literal::Number(n))) = (&object, &index)
                     && let Some((_, value)) =
                         n.parse().ok().and_then(|n: usize| self.lists[*id].get(n))
                 {
@@ -2898,6 +3309,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         for arg in args {
             let value = self.eval(&arg.value, scope);
             let value = self.settle(value);
+            if arg.spread
+                && let Some(all) = L::all_of(self, &value)
+            {
+                out.extend(all);
+                continue;
+            }
             let items = match &value {
                 _ if !arg.spread => None,
                 value => match (L::spread(self, value), value) {
@@ -2926,6 +3343,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         expr: &Expr,
         scope: &Rc<Scope<'p, L::Part>>,
     ) -> Option<Value<'p, L::Part>> {
+        if L::SCRIPT {
+            return None;
+        }
         fn path(expr: &Expr) -> Option<String> {
             match &expr.kind {
                 ExprKind::Name(name) => Some(name.clone()),
@@ -2967,6 +3387,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             {
                 return value;
             }
+        }
+        if L::SCRIPT {
+            return L::name(self, name, scope.file).unwrap_or_else(|| symbol(name));
         }
         let mut around = scope.ty.filter(|_| !L::EXPLICIT);
         while let Some(ty) = around {
@@ -3057,6 +3480,21 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         ty: Option<Type<'p>>,
         text: &str,
     ) -> Value<'p, L::Part> {
+        self.field_value_in(field, file, ty, text, None)
+    }
+
+    /// The same for the field of an object that is known.
+    fn field_value_in(
+        &mut self,
+        field: &'p Field,
+        file: &'p File,
+        ty: Option<Type<'p>>,
+        text: &str,
+        this: Option<Value<'p, L::Part>>,
+    ) -> Value<'p, L::Part> {
+        if let Some(value) = L::field(self, field, file) {
+            return value;
+        }
         if self.depth >= DEPTH {
             return unknown(format!("{} depends on itself", field.name));
         }
@@ -3065,7 +3503,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return self.typed(file, field.ty.as_ref(), text);
         }
         if field.init.is_some() || field.getter.is_some() {
-            let this = ty.map(|ty| self.object(ty, "this".into(), false));
+            let this = this.or_else(|| ty.map(|ty| self.object(ty, "this".into(), false)));
             self.fields.push(field);
             let value = self.field_of(field, file, ty, this);
             self.fields.pop();
@@ -3153,6 +3591,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         is_known.then(|| choice(missing, Value::Null, value))
     }
 
+    /// Whether the code of a file adds something to a field, or gives it another value.
+    pub fn is_changed(&mut self, field: &Field, file: &'p File) -> bool {
+        self.changes(file).contains_key(field.name.as_str())
+    }
+
     /// The fields to which the code of a file does something.
     fn changes(&mut self, file: &'p File) -> &HashMap<&'p str, Change<'p>> {
         self.changed.entry(file).or_insert_with(|| changed(file))
@@ -3170,18 +3613,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         if self.depth >= DEPTH {
             return unknown(format!("{} depends on itself", field.name));
         }
-        let scope = Rc::new(Scope {
-            vars: RefCell::default(),
-            outer: None,
-            this,
-            kind: Kind::Function,
-            frame: Rc::default(),
-            label: None,
-            file,
-            ty,
-            muted: self.muted,
-        });
+        let scope = self.top_scope(file, ty, this);
         self.depth += 1;
+        // In a script it is followed on its own as well.
+        self.muted += L::SCRIPT as usize;
         let value = match (&field.init, &field.getter) {
             (_, Some(body)) => {
                 self.stmts(body, &scope);
@@ -3190,6 +3625,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             (Some(init), _) => self.eval(init, &scope),
             _ => unknown(format!("{} has no value", field.name)),
         };
+        self.muted -= L::SCRIPT as usize;
         self.depth -= 1;
         value
     }
@@ -3204,6 +3640,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         name: &str,
         span: Span,
     ) -> Value<'p, L::Part> {
+        if let Some(value) = L::property(self, object, name) {
+            return value;
+        }
         match object {
             Value::Object(o) => {
                 if let Some(value) = L::object_member(self, o, name, span) {
@@ -3221,6 +3660,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
                 let text = match o.text.as_str() {
                     "this" => name.to_string(),
+                    // `({ status }) => ...` in a script, where only the members have names.
+                    "(0)" if L::SCRIPT => name.to_string(),
                     text => format!("{text}.{name}"),
                 };
                 // `filter.name` reads what `getName` would give.
@@ -3228,6 +3669,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     // The initial value of an object from outside may have changed.
                     Some((field, owner)) if o.text != "this" && field.getter.is_none() => {
                         self.typed(owner.file, field.ty.as_ref(), &text)
+                    }
+                    // A script has empty lists and the like to fill them later, and other
+                    // files can do that as well.
+                    Some((field, owner))
+                        if L::SCRIPT && field.init.as_ref().is_some_and(is_start) =>
+                    {
+                        self.typed(owner.file, field.ty.as_ref(), &text)
+                    }
+                    Some((field, owner)) if L::SCRIPT && field.getter.is_some() => {
+                        let this = Some(object.clone());
+                        self.field_value_in(field, owner.file, Some(owner), &text, this)
                     }
                     Some((field, owner)) => self.kept_value(field, owner.file, Some(owner), &text),
                     None => symbol(text),
@@ -3375,6 +3827,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     }
                 }
             }
+        }
+        if L::SCRIPT {
+            return L::call_function(self, name, args, scope.file, scope.ty, span);
         }
         let mut around = scope.ty.filter(|_| !L::EXPLICIT);
         while let Some(ty) = around {
@@ -3686,6 +4141,59 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.muted > 0
     }
 
+    /// Two functions are not the same question, as in `all.some(isOpen) && !all.some(isLate)`.
+    /// Neither is one that is made twice with other values, as in
+    /// `const having = (role) => all.filter((a) => a.role === role)`.
+    fn lambda_text(&self, lambda: &'p Lambda, scope: &Rc<Scope<'p, L::Part>>) -> String {
+        let Some(first) = lambda.body.first().filter(|_| L::SCRIPT) else {
+            return "a function".into();
+        };
+        let with = self.captured(lambda, scope);
+        let mut lambdas = self.lambdas.borrow_mut();
+        let same_line = lambdas.entry(first.span).or_default();
+        let is_same = |(l, w): &(&Lambda, String)| std::ptr::eq(*l, lambda) && *w == with;
+        let known = same_line.iter().position(is_same);
+        let index = known.unwrap_or_else(|| {
+            same_line.push((lambda, with));
+            same_line.len() - 1
+        });
+        match index {
+            0 => format!("a function at line {}", first.span.line),
+            n => format!("function {} at line {}", n + 1, first.span.line),
+        }
+    }
+
+    /// The simple values from outside that a function uses.
+    fn captured(&self, lambda: &'p Lambda, scope: &Rc<Scope<'p, L::Part>>) -> String {
+        let mut used = self.used.borrow_mut();
+        let used = used.entry(lambda).or_insert_with(|| {
+            let mut names = vec![];
+            each_stmt(&lambda.body, &mut |node| {
+                if let Node::Expr(e) = node
+                    && let ExprKind::Name(name) = &e.kind
+                    && !names.contains(&&**name)
+                {
+                    names.push(name);
+                }
+            });
+            names
+        });
+        let mut all = String::new();
+        for name in used {
+            let found = scope.chain().find_map(|s| {
+                s.vars.borrow().get(*name).map(|v| match v {
+                    Value::Symbol(s) => s.text.clone(),
+                    Value::Literal(_) | Value::Bool(_) => self.text(v),
+                    _ => String::new(),
+                })
+            });
+            if let Some(text) = found.filter(|t| !t.is_empty()) {
+                all += &format!("{name}={text};");
+            }
+        }
+        all
+    }
+
     /// The query goes to the database, under the current condition.
     pub fn send(&mut self, query: Box<dyn Statements>, span: Span) {
         let Some(query) = L::sends(self, query, span) else {
@@ -3904,6 +4412,13 @@ fn changed(file: &File) -> HashMap<&str, Change<'_>> {
     let mut names = HashMap::new();
     file.each(&mut |node| match node {
         Node::Stmt(s) => {
+            // `settings.mode = mode`
+            if let StmtKind::Assign { target, .. } = &s.kind
+                && let ExprKind::Member { object, .. } = &target.kind
+                && let ExprKind::Name(name) = &object.kind
+            {
+                names.entry(name.as_str()).or_insert(Change::Filled);
+            }
             if let StmtKind::Assign { target, value } = &s.kind
                 && let Some(name) = own(target)
             {
@@ -3930,6 +4445,24 @@ fn changed(file: &File) -> HashMap<&str, Change<'_>> {
         }
     });
     names
+}
+
+/// Whether a value is one that a field has until it gets another one.
+pub fn is_start(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Literal(Literal::Null | Literal::Bool(_)) => true,
+        ExprKind::Literal(Literal::Number(n)) => n == "0",
+        ExprKind::Literal(Literal::Text(text)) => text.is_empty(),
+        ExprKind::Array(items) => items.is_empty(),
+        ExprKind::New { ty, args } => ty.name == "Object" && args.is_empty(),
+        ExprKind::Name(name) => name == "undefined",
+        _ => false,
+    }
+}
+
+/// Whether something in a `try` at this place throws.
+pub fn fails(at: Span) -> Guard {
+    Guard::from(throws(at))
 }
 
 /// Whether nothing goes on after the handler.

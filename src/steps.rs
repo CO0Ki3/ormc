@@ -100,6 +100,7 @@ fn query(out: &mut String, one: &Sent) {
     let mysql = sql(one, Dialect::MySql);
     let postgresql = sql(one, Dialect::PostgreSql);
     let both = match mysql == postgresql {
+        true if let Some(name) = one.query.database() => vec![(name, mysql)],
         true => vec![("MySQL and PostgreSQL", mysql)],
         false => vec![("MySQL", mysql), ("PostgreSQL", postgresql)],
     };
