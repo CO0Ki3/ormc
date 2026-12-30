@@ -633,6 +633,12 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         me.library.has_queries(file) || me.library.has_calls(file, function)
     }
 
+    fn needs_caller(function: &Function) -> bool {
+        // What extends every repository only has an entity if somebody calls it.
+        let receiver = function.receiver.as_ref();
+        function.is_private || receiver.is_some_and(super::spring::is_base)
+    }
+
     fn is_aside(me: &Interpreter<'p, Self>, file: &'p File, own: bool) -> bool {
         // The order has what others send as well.
         if me.library.order.is_some() {

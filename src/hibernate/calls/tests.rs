@@ -1343,6 +1343,33 @@ fn a_transaction_that_only_reads_writes_less() {
 }
 
 #[test]
+fn a_function_for_every_repository_can_call_another_one() {
+    let shared = "package shop.util
+        fun <T, ID> CrudRepository<T, ID>.maybe(id: ID): T? = findById(id).orElse(null)
+        fun <T, ID> CrudRepository<T, ID>.one(id: ID): T = maybe(id)!!";
+    let shop = "package shop
+        import shop.util.one
+        @Entity class Cart(var name: String, @Id val id: Long)
+        interface Carts : JpaRepository<Cart, Long>
+        @Service class Shop(private val carts: Carts) {
+            @Transactional fun change(id: Long) { carts.one(id).name = \"b\" }
+            fun read(id: Long) = carts.one(id)
+        }";
+    let files = [("Shared.kt", shared), ("Shop.kt", shop)];
+    let select = "from cart c1_0 where c1_0.id=?";
+    let text = order(&files);
+    for function in ["Shop.change\n", "Shop.read\n"] {
+        let own = text.split("\n\n").find(|own| own.contains(function));
+        assert!(own.is_some_and(|own| own.contains(select)), "{text}");
+    }
+    let text = report(&files);
+    assert!(text.contains(select), "{text}");
+    assert!(text.contains("update cart set name=? where id=?"), "{text}");
+    // Nobody can say what these ask for on their own.
+    assert!(!text.contains("unknown"), "{text}");
+}
+
+#[test]
 fn a_repository_can_have_functions_of_its_own() {
     let shop = |id: &str, more: &str, code: &str| {
         format!(
@@ -1373,8 +1400,19 @@ fn a_repository_can_have_functions_of_its_own() {
             "fun one(carts: Carts, id: Long) = carts.findById(id).get()",
             "id",
         ),
+        // These have no entity of their own. The report has it with who calls them.
+        (
+            "fun <T, ID> CrudRepository<T, ID>.one(id: ID): T = findById(id).orElseThrow()",
+            "id",
+        ),
+        (
+            "inline fun <reified T, ID> JpaRepository<T, ID>.one(id: ID): T {
+                 return findByIdOrNull(id) ?: throw IllegalStateException()
+             }",
+            "id",
+        ),
     ] {
-        let code = match more.contains("Carts.one") {
+        let code = match more.contains(".one(") {
             true => format!("carts.one({by}).name = \"b\""),
             false => "one(carts, id).name = \"b\"".into(),
         };
@@ -1392,6 +1430,10 @@ fn a_repository_can_have_functions_of_its_own() {
         );
         let text = report(&[("Shop.kt", &files)]);
         assert!(text.contains("update cart set name=?"), "{more} {text}");
+        assert!(
+            text.contains(&format!("from cart c1_0 where c1_0.{by}=?")),
+            "{more} {text}"
+        );
     }
     // A new one is never null.
     let code = "carts.save(Cart(name, UUID.randomUUID()))";

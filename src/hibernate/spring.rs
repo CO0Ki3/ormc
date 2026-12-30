@@ -89,6 +89,11 @@ pub fn find(program: &Program, model: &Rc<Model>) -> Vec<Sent> {
     sent
 }
 
+/// Whether a type is one of those that every repository extends.
+pub fn is_base(ty: &TypeRef) -> bool {
+    REPOSITORIES.contains(&last(&ty.name))
+}
+
 /// The class of the entity of a repository with the file that names it. It may go through
 /// interfaces with type parameters.
 fn entity_of<'p>(names: &Names<'p>, ty: Type<'p>, depth: usize) -> Option<(String, &'p File)> {

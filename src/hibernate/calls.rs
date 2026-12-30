@@ -627,6 +627,8 @@ pub fn callers(
     let sends = |name: &str| {
         SENDS.contains(&name) || name.ends_with("InBatch") || name == "persistAndFlush"
     };
+    let shared = shared_extensions(names, &sends);
+    let sends = |name: &str| sends(name) || shared.contains(name);
     let holds = |ty: &Option<crate::program::TypeRef>| {
         let name = ty.as_ref().map_or("", |ty| last(&ty.name));
         repositories.contains(name)
@@ -739,6 +741,32 @@ pub fn callers(
     found
 }
 
+/// Names of the functions that extend every repository, such as
+/// `fun <T, ID> CrudRepository<T, ID>.orThrow(id: ID): T = findById(id).orElseThrow()`.
+/// Only who calls one knows what it asks for.
+fn shared_extensions<'p>(names: &Names<'p>, sends: &dyn Fn(&str) -> bool) -> HashSet<&'p str> {
+    let all: Vec<_> = outside_of_types(names)
+        .map(|callee| callee.function)
+        .filter(|f| f.receiver.as_ref().is_some_and(super::spring::is_base))
+        .map(|f| (&*f.name, called_in(f)))
+        .collect();
+    let mut found = HashSet::new();
+    loop {
+        let before = found.len();
+        for (name, called) in &all {
+            if called
+                .iter()
+                .any(|n| sends(n) || n != name && found.contains(n))
+            {
+                found.insert(*name);
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
 /// Functions that load an object and change it in a transaction, by their address. That is
 /// written without any call. The object can come from a method that a repository declares, or
 /// from a function of somebody else.
@@ -814,6 +842,7 @@ fn changing<'p>(
     let extends = |f: &&Function| {
         let receiver = f.receiver.as_ref().map(|ty| last(&ty.name));
         receiver.is_some_and(|name| repositories.contains(name))
+            || f.receiver.as_ref().is_some_and(super::spring::is_base)
     };
     let outside = outside_of_types(names).map(|callee| callee.function);
     loaders.extend(outside.filter(extends).map(|f| &*f.name));
@@ -979,7 +1008,12 @@ pub fn reaching<'p>(
         let types = types.chain(function.params.iter().filter_map(|p| p.ty.as_ref()));
         words.extend(types.map(|ty| last(&ty.name)));
         let mut types = words.iter().filter(|word| repositories.contains(**word));
-        let sends = types.next().is_some() && called.iter().any(|name| sends.contains(name));
+        let is_shared = function
+            .receiver
+            .as_ref()
+            .is_some_and(super::spring::is_base);
+        let is_near = is_shared || types.next().is_some();
+        let sends = is_near && called.iter().any(|name| sends.contains(name));
         if sends || callers.contains(&(function as *const Function)) {
             found.insert(function);
             wanted.entry(&function.name).or_default().insert(OUTSIDE);

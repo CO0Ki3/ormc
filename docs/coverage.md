@@ -157,7 +157,9 @@ ormc does not report, and gives no hole for:
   `UserDetailsService` behind `authenticationManager.authenticate`. It has a list of its own,
 - a change that code without source makes in an object. ormc only knows `BeanUtils.copyProperties`,
   `modelMapper.map` and the `@MappingTarget` of MapStruct,
-- calls of a repository whose entity is a type parameter, as in a base class for services.
+- calls of a repository whose entity is a type parameter, as in a base class for services, or in
+  a `default` method of an interface that other repositories extend. Kotlin functions such as
+  `fun <T, ID> CrudRepository<T, ID>.orThrow(id: ID)` are followed.
 
 ### How it was checked
 

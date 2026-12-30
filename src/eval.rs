@@ -3268,8 +3268,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         if callee.function.receiver.is_none() {
                             return self.call(callee, this, args);
                         }
-                    } else if let Some(value) = L::own_call(self, &o, name, &args, span) {
-                        return value;
+                    } else {
+                        // `maybe(id)` in an extension, for another one of the same object.
+                        let this = Value::Object(o.clone());
+                        let top = || self.names.top_function(scope.file, name, args.len(), true);
+                        if !L::has_member(self, &this, name)
+                            && let Some(callee) = top()
+                        {
+                            return self.call(callee, Some(this), args);
+                        }
+                        // `IllegalStateException()` makes an object.
+                        let is_type = name.starts_with(char::is_uppercase);
+                        let value = match is_type {
+                            true => None,
+                            false => L::own_call(self, &o, name, &args, span),
+                        };
+                        if let Some(value) = value {
+                            return value;
+                        }
                     }
                 }
                 this => {
