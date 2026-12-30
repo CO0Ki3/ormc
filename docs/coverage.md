@@ -1,0 +1,209 @@
+# What ormc covers
+
+What it reports for each ORM, what it assumes, what it leaves out, and how that was checked.
+The [README](../README.md#how-far-to-trust-it) has the short version.
+
+- [Hibernate and Spring Data](#hibernate-and-spring-data)
+- [SQLAlchemy](#sqlalchemy)
+- [GORM](#gorm)
+
+A **hole** is a part of a statement that ormc did not understand. It looks like
+`/* unknown: ... */`, with the reason below the statement. A query is **understood in full** if
+it has none. That does not have to mean that it is right, so random ones were compared with
+their source as well.
+
+## Hibernate and Spring Data
+
+### What is loaded after a query
+
+An association with `FetchType.EAGER` that a query does not fetch is loaded right after
+it, and that is the default of `@ManyToOne` and `@OneToOne`. ormc prints these statements
+below the query, with a count in words since it depends on the rows:
+
+```
+src/main/java/shop/OrderRepository.java:12 OrderRepository.findByStatus
+  select o1_0.id,... from orders o1_0 where o1_0.status=?
+  then for each distinct orders.buyer_id that is not null and not loaded yet
+  select c1_0.id,... from customers c1_0 where c1_0.id=?
+```
+
+If a page fetches a list with its rows, Hibernate sends no limit. It takes all rows and cuts
+the page in memory, which ormc says in a note.
+
+Some associations are loaded at once although they are `LAZY`: the side of a `@OneToOne`
+with `mappedBy`, and any that leads to a final class. The classes of Kotlin are final
+unless a plugin opens them, so ormc looks for that in the build files. It reads
+`default_batch_fetch_size` from `application.yml` and the like, if they are in the given
+folders or in `resources` next to them, and keeps nothing else of these files. It does not
+look above the root of the project. If no such file is found, it takes the setting for not
+there. Settings that are made in code, `hibernate.max_fetch_depth` and entities
+that are enhanced when the project is built are not noticed.
+
+### Calls without a query
+
+Calls such as `save`, `findById` and `delete` have no query. ormc shows what they send after the
+queries, and equal ones only once, with the places of the calls below:
+
+```
+Carts.findById
+  select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?
+  called in src/main/java/shop/CartService.java:30, 45
+
+Carts.save
+  if cart is not new
+  select c1_0.id,... from cart c1_0 left join cart_item i1_0 on c1_0.id=i1_0.cart_id where c1_0.id=?
+  then for each new one of cart.items
+  insert into cart_item (amount,cart_id) values (?,?)
+  then if something in cart changed
+  update cart set owner=? where id=?
+  ...
+  if cart is new
+  insert into cart (owner) values (?)
+  then for each new one of cart.items
+  insert into cart_item (amount,cart_id) values (?,?)
+  called in src/main/java/shop/CartService.java:37
+```
+
+If the code says that the object is new, or that it comes from the same transaction, there is
+no such condition. [examples/calls](../examples/calls) has one of each. A call that depends on a
+condition in the code stands on its own. Calls in tests are left out, unless the tests are all
+that ormc was asked for. What gets one object by its id is not sent if the session has that
+object already, which the report says once at the top.
+
+If a function changes an object of the session and nobody saves it, the end of the transaction
+writes that. ormc does not print these statements yet, but says so in a note:
+
+```
+src/main/java/shop/CartService.java:49 CartService.rename
+  note: it changes owner of cart, which the session has, and that is written at the end of the transaction
+```
+
+### Orders from outside
+
+The order that a `Pageable` or a `Sort` asks for comes from its callers in the given
+files, without those in tests. Callers elsewhere are not known. If a build file names
+Spring Data REST, which answers requests with the methods of any repository, the order
+stays unknown.
+
+### Names and casts
+
+For Java and Kotlin it assumes the naming strategy of Spring Boot. A value
+that is computed in the database is written without the casts that Hibernate puts
+around some parameters.
+
+### Left out
+
+ormc does not report, and gives no hole for:
+
+- an association that is loaded later, when the code reads it,
+- in which order one flush writes what several calls have changed,
+- new objects in one that is deleted, which are stored for a moment,
+- what `@PrePersist` and listeners change, and that nothing is written in a transaction that
+  only reads,
+- calls of a repository whose entity is a type parameter, as in a base class for services.
+
+### How it was checked
+
+- Only version 6.6.4 is recorded. If a project uses 5 or 7, ormc says at the top of the report
+  that aliases, joins and loads can differ.
+- [tests/hibernate](../tests/hibernate) calls 396 queries with all combinations of
+  arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
+  of them, and for PostgreSQL for all but two, which it reports as not understood.
+- 163 more queries run on tables with rows, since only then Hibernate loads what a query
+  leaves out. ormc predicts 159 of them and what follows, for both databases and with batches
+  on or off. It reports the other four as not understood.
+- A table of 1,205 queries has 15 kinds of associations in every clause, with JPQL,
+  QueryDSL, criteria and names of methods. ormc predicts all of them.
+- For `save`, `findById`, `delete` and the others without a query, 47 kinds of entities get
+  each of 31 calls, with the object in up to 14 states. Together with some flows these are
+  1,489 functions. ormc predicts 1,382 of them, and reports the other 107 as not understood.
+  A service with 49 more functions is recorded too. An independent reader wrote 44 of them.
+- In 522 public repositories it finds about 26,900 such calls outside of tests, and understands
+  93% of them in full. Of the calls in the source that go to a repository of entities, it
+  finds about 95%.
+- Of 30 such calls drawn at random, that reader found 24 right, before the mistakes were fixed.
+  After that, a second reader took 35 others and found 28 right. Those mistakes are fixed as well.
+- In the same repositories it finds about 26,000 queries and understands 86% of
+  them in full. The rest have a part marked `/* unknown: ... */` in the statement,
+  with the reason below it.
+- Understood does not have to mean right. Of 120 such queries drawn at random and
+  compared with their source, 10 were wrong. Those are fixed, others will be there. A
+  separate check of 28 random queries with what they load found 25 right, before the
+  mistakes were fixed.
+
+## SQLAlchemy
+
+### What it reports
+
+Next to queries, ormc reports what a session sends when it stores, changes or deletes
+an object, and what it loads for a relationship or reads again after a commit. A change
+stands where it is written, which is the next query or the commit and can be in a function
+that calls the one with the change. It does not follow `merge()`, what a delete does to
+other objects, a list that replaces what is stored, `subqueryload()`, and models that are
+only read from the database when the code runs. They give a hole.
+
+### What it assumes
+
+It assumes that a new value differs from the old one, and that an object is not in the
+session yet when `get()` asks for it. If neither is so, SQLAlchemy sends less.
+
+### Left out
+
+It does not report, and gives no hole for:
+
+- what a context manager writes at its end if its source is not among the files,
+- what a template or a serializer loads when it reads an object,
+- what event listeners and triggers do, and the statements of a transaction.
+
+### How it was checked
+
+- [tests/sqlalchemy](../tests/sqlalchemy) calls 172 functions of a small shop and 287 single
+  queries on a real SQLAlchemy 2.0.59. ormc predicts the same statements for 445 of the
+  459 on MySQL and for 442 on PostgreSQL. It reports the others as not understood. For 66
+  more functions, which change objects, it also predicts when each statement is sent.
+- In 288 public repositories it finds about 47,500 queries and understands 86% of them in
+  full, or 80% if every repository counts the same. Three large repositories have 44% of
+  the queries. The work was based on these repositories, so expect less from others.
+- Of 20 understood queries drawn at random and compared with their source, 3 were wrong:
+  two statements and one condition. A separate check of 24 others found 22 right. That
+  sample had no `UPDATE`, no joins and no eager loading, and next to it an `UPDATE` was
+  missing without a word. These are fixed, except for code that fails before it sends the
+  statement, which ormc does not notice. Others will be there.
+
+## GORM
+
+### What it reads
+
+ormc reads models with their tags and associations, chains that are built step by
+step or in scopes, preloads, joins, subqueries, transactions, associations that are
+saved with a row, soft delete and raw SQL. A `*gorm.DB` that is used twice keeps the
+conditions of the first query, like in GORM.
+
+### What it assumes and leaves out
+
+It assumes that a `*gorm.DB` from outside of the code has no conditions, that a limit
+from outside is not negative, and that a function without source does not change a
+structure that has values already, unless its name says so. Of a structure from
+outside it shows what its associations save, and has a hole for what is below those. It
+does not report, and gives no hole for:
+
+- what `AutoMigrate` and the `Migrator` send, and what plugins and callbacks do,
+- queries of the code that `gorm.io/gen` makes, and those in tests,
+- what is only sent if two goroutines run in another order than they are written.
+
+### How it was checked
+
+- [tests/gorm](../tests/gorm) calls 331 functions with all combinations of arguments on a
+  real GORM 1.31.2, also with queries that find nothing and statements that fail. For
+  both databases ormc predicts the same statements for 324 of them, and for 8 of these
+  also some for rows that the test never finds. It reports the other 7 as not understood.
+- In 248 public repositories it finds about 85,600 queries and understands 87% of them in
+  full, or 81% if every repository counts the same. Three large repositories have 26% of
+  the queries. The work was based on these repositories, so expect less from others.
+- Of 20 understood queries drawn at random and compared with their source, 1 was wrong. A
+  separate check of 26 others found 22 right: in the 4 others, statements were missing
+  without a word, such as an `UPDATE` after a `Create`. These are fixed. Of ten queries
+  that the fixes had changed, 3 had a mistake in one of their cases, and these are fixed
+  as well. Others will be there.
+- A script with regular expressions found about 22,200 functions in these repositories that
+  send something. For 2% of them ormc reports nothing.
