@@ -183,9 +183,9 @@ fn all_sent<'s>(steps: &'s [Step], sure: bool, out: &mut Vec<&'s Sent>) {
     }
 }
 
-/// How often the code reads an association that is loaded then. The lists say that they leave
-/// this out.
-const LATER: usize = 38;
+/// How often something is loaded that the lists leave out: with `refresh()`, which is a hole,
+/// and when a merge writes what it cascades to.
+const LATER: usize = 2;
 
 /// What ormc does not do, or does not say.
 const OTHER: [(&str, &str); 6] = [
@@ -209,6 +209,7 @@ fn compare(dialect: Dialect, hibernate: &str) {
     let (orders, _) = crate::hibernate::all_orders(&program, dialect);
     let orders: BTreeMap<&str, &Order> = orders.iter().map(|o| (&*o.function, o)).collect();
     let (mut wrong, mut count, mut later) = (String::new(), 0, 0);
+    let mut unsaid = String::new();
     for (function, states) in recorded(hibernate) {
         let mut own = vec![];
         if let Some(order) = orders.get(&*function) {
@@ -232,6 +233,9 @@ fn compare(dialect: Dialect, hibernate: &str) {
             };
             let is_known = missing.iter().all(|line| by_key(&line));
             later += missing.len();
+            for (at, sql) in &missing {
+                let _ = writeln!(unsaid, "{function} [{state}] {at} {sql}");
+            }
             let lines: Vec<Sent> = lines
                 .iter()
                 .filter(|l| !missing.contains(l))
@@ -266,7 +270,7 @@ fn compare(dialect: Dialect, hibernate: &str) {
         }
     }
     assert!(wrong.is_empty(), "{count} differ\n{wrong}");
-    assert_eq!(later, LATER);
+    assert_eq!(later, LATER, "{unsaid}");
 }
 
 #[test]

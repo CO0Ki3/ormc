@@ -12,7 +12,7 @@ use super::mapping::PropertyKind;
 use super::order::{Item, Kind, Recorder, Trace};
 use super::querydsl::{Args, Part, QueryDsl, V};
 use crate::eval::{Interpreter, MADE, Object, Reach, Statements, Value, lower_first, symbol};
-use crate::guard::{Guard, Test, allow, answers, exhausted, left};
+use crate::guard::{Atom, Guard, Test, allow, answers, exhausted, left};
 use crate::names::{Callee, Names, last};
 use crate::program::{Annotation, Expr, ExprKind, File, Function, Literal, Span, TypeKind};
 use std::cell::RefCell;
@@ -308,6 +308,21 @@ impl<'p> Sessions<'p> {
     /// What the function that is followed on its own does with a transaction.
     pub fn root_reads(&self) -> Option<bool> {
         self.all.first().and_then(|s| s.tx)
+    }
+
+    pub fn in_loop(&self) -> bool {
+        !self.rounds.is_empty()
+    }
+
+    /// How many functions were around when an object was found.
+    pub fn depth_of(&self, object: &Object<'p, Part>) -> usize {
+        self.position(object).map_or(0, |at| self.tracked[at].depth)
+    }
+
+    /// Whether a function around the code is reported on its own, and gets what was found by
+    /// then from its caller.
+    pub fn is_from_outside(&self, depth: usize) -> bool {
+        self.frames.iter().skip(depth).any(|frame| frame.own)
     }
 
     /// The loop that starts now.
@@ -707,15 +722,23 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         Some(Value::Choice(out))
     }
 
-    /// Follows the method only for the tables that its queries need. It is reported on its own.
-    pub fn look_into(&mut self, object: &Object<'p, Part>, name: &str, args: &Args<'p>) {
+    /// Follows the method only for the tables that its queries need, and for what they fetch.
+    /// It is reported on its own.
+    pub fn look_into(
+        &mut self,
+        object: &Object<'p, Part>,
+        name: &str,
+        args: &Args<'p>,
+    ) -> Option<V<'p>> {
+        let mut value = None;
         self.apart(|me| {
             let (given, thrown) = (me.given.clone(), me.thrown.clone());
             me.muted += 1;
-            me.call_each(object, name, args);
+            value = me.call_each(object, name, args);
             me.muted -= 1;
             (me.given, me.thrown) = (given, thrown);
         });
+        value
     }
 
     pub fn open_session(&mut self, tx: Option<bool>) {
@@ -1166,20 +1189,28 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return;
         }
         let when = self.state_of(object, REFERENCE).and(self.path.clone());
+        // Nobody reads anything of null.
+        let null = Atom {
+            subject: object.text.clone(),
+            test: Test::Null,
+        };
+        let when = when.answered(&null, false);
         if !when.possible() || !self.library.sessions.is_one() {
             return;
         }
         if let Some(entity) = self.entity_of_object(object) {
             let path = std::mem::replace(&mut self.path, when);
             let span = self.caller();
-            self.send_call(Verb::Find, &entity, None, false, span);
+            if self.load_later(object, span).is_none() {
+                self.send_call(Verb::Find, &entity, None, false, span);
+            }
             self.set_state(object, LOADED);
             self.path = path;
         }
     }
 
     /// The present line. In a method of an entity, it is the one that calls it.
-    fn caller(&self) -> Span {
+    pub fn caller(&self) -> Span {
         let frames = self.library.sessions.frames.iter().rev();
         let setters = frames.map_while(|f| f.called_at);
         setters.last().unwrap_or_else(|| self.place(Span::NOWHERE))
@@ -1586,6 +1617,21 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
         self.library.reaches.insert(key, out.clone());
         out
+    }
+
+    /// What the rows of such a method have with them.
+    pub fn declared_fetches(&mut self, name: &str, at: Span) -> Vec<(Guard, String)> {
+        let declared = self.library.declared.clone();
+        let (program, model) = (self.program, self.library.model.clone());
+        let all = declared.get_or_init(|| super::spring::find(program, &model));
+        let own = all
+            .iter()
+            .filter(|one| one.function == name && one.span == at);
+        let own: Vec<_> = own.collect();
+        match own.is_empty() {
+            true => super::later::nobody_knows(),
+            false => own.iter().flat_map(|one| one.query.fetched()).collect(),
+        }
     }
 
     // ---- what the order of a function has

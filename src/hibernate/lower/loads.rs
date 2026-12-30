@@ -199,6 +199,43 @@ pub(super) fn collection_of(
     ById { one, then }
 }
 
+/// What the code needs when it reads an association, and what follows that.
+pub fn later(
+    owner: &str,
+    property: &Property,
+    model: &Model,
+    dialect: &dyn sql::Dialect,
+    span: Span,
+) -> Vec<Load> {
+    if property.loading.is_none() {
+        return vec![];
+    }
+    let open = Open {
+        owner: owner.into(),
+        property,
+        alias: None,
+        from: None,
+    };
+    all_loads(vec![open], None, model, dialect, span, false)
+}
+
+/// Whether an association is there as soon as its owner is.
+pub fn comes_along(property: &Property, model: &Model) -> bool {
+    let Some(loading) = &property.loading else {
+        return true;
+    };
+    match &property.kind {
+        _ if loading.fetch != Fetch::Later => true,
+        PropertyKind::Inverse { .. } => loading.is_one,
+        PropertyKind::ToOne { .. } if loading.refers_to.is_some() || loading.same_key => true,
+        PropertyKind::ToOne { entity, .. } => {
+            let entity = model.entities.get(entity);
+            entity.is_none_or(|e| e.is_final != Some(false))
+        }
+        _ => false,
+    }
+}
+
 fn all_loads(
     open: Vec<Open>,
     query: Option<(&Lowering, &Select)>,

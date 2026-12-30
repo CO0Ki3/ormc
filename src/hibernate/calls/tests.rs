@@ -1747,3 +1747,135 @@ fn a_function_for_unknown_code_does_not_have_to_run() {
         assert!(text.contains("update cart set name=?"), "{code} {text}");
     }
 }
+
+/// What is loaded because the code reads it, by the lines of the methods `f` with these bodies.
+fn read_later(bodies: &[&str]) -> Vec<Vec<String>> {
+    let model = "package shop;
+        @Entity class Person { private Long id; String name;
+            @Id public Long getId() { return id; } public String getName() { return name; } }
+        @Entity class Tag { @Id Long id; @ManyToOne(fetch = FetchType.LAZY) Note note; String text;
+            String getText() { return text; } }
+        @Entity class Note { @Id Long id; @ManyToOne(fetch = FetchType.LAZY) Person author;
+            @OneToMany(mappedBy = \"note\") List<Tag> tags;
+            Person getAuthor() { return author; } List<Tag> getTags() { return tags; } }
+        interface Notes extends JpaRepository<Note, Long>, Own { List<Note> findByIdGreaterThan(Long id);
+            @EntityGraph(attributePaths = \"author\") List<Note> findByIdLessThan(Long id);
+            @Query(\"select n from Note n join fetch n.tags t\") List<Note> withTags(); }
+        interface Own { List<Note> plain(); List<Note> withAuthor(); List<Note> somehow(); }";
+    let own = "package shop; import com.querydsl.jpa.impl.JPAQueryFactory; import static shop.QNote.note;
+        class OwnImpl implements Own { JPAQueryFactory q;
+            public List<Note> plain() { return q.selectFrom(note).fetch(); }
+            public List<Note> withAuthor() { return q.selectFrom(note).join(note.author).fetchJoin().fetch(); }
+            public List<Note> somehow() { return elsewhere.find(); } }";
+    let functions = bodies
+        .iter()
+        .enumerate()
+        .map(|(n, body)| format!("@Transactional public Object f{n}(Long id) {{ {body} }}\n"));
+    let shop = format!(
+        "package shop; class Shop {{ Notes notes;\n{}}}",
+        functions.collect::<String>()
+    );
+    let files = [
+        ("Note.java", model),
+        ("OwnImpl.java", own),
+        ("Shop.java", &shop),
+    ];
+    let text = report(&files);
+    let blocks: Vec<&str> = text.split("\n\n").collect();
+    let of = |n: usize| {
+        let place = format!("Shop.java:{} Shop.f{n}\n", n + 2);
+        let own = blocks.iter().filter(|block| block.starts_with(&place));
+        let lines = own.flat_map(|block| block.lines());
+        let lines = lines.filter(|line| line.contains("loaded yet"));
+        lines.map(|line| line.trim().to_string()).collect()
+    };
+    (0..bodies.len()).map(of).collect()
+}
+
+#[test]
+fn what_the_code_reads_is_loaded_then() {
+    const AUTHOR: &str = "for each distinct note.author_id that is not null and not loaded yet";
+    const TAGS: &str = "for each distinct note.id whose tags are not loaded yet";
+    let one = |what: &str| format!("if notes.findById(id).get().{what} is not loaded yet");
+    let unsure = format!("{AUTHOR}, unless it came with the query");
+    let cases: Vec<(&str, Vec<String>)> = vec![
+        (
+            "return notes.findById(id).get().getAuthor().getName();",
+            vec![one("author")],
+        ),
+        // A stand-in knows its id, wherever the annotation is.
+        (
+            "return notes.findById(id).get().getAuthor().getId();",
+            vec![],
+        ),
+        (
+            "Note n = notes.findById(id).get(); if (n.getAuthor() == null) return 0; return n.getAuthor().getName();",
+            vec![one("author")],
+        ),
+        ("return notes.findById(id).get().getTags();", vec![]),
+        (
+            "return notes.findById(id).get().getTags().size();",
+            vec![one("tags")],
+        ),
+        // The other side has the key.
+        (
+            "notes.findById(id).get().getTags().add(new Tag()); return 0;",
+            vec![],
+        ),
+        (
+            "for (Note n : notes.findByIdGreaterThan(id)) n.getTags().size(); return 0;",
+            vec![TAGS.into()],
+        ),
+        (
+            "return notes.findByIdGreaterThan(id).stream().map(n -> n.getAuthor().getName()).toList();",
+            vec![AUTHOR.into()],
+        ),
+        (
+            "return notes.findByIdLessThan(id).stream().map(n -> n.getAuthor().getName()).toList();",
+            vec![],
+        ),
+        (
+            "for (Note n : notes.withTags()) n.getTags().size(); return 0;",
+            vec![],
+        ),
+        (
+            "return notes.plain().stream().map(n -> n.getAuthor().getName()).toList();",
+            vec![AUTHOR.into()],
+        ),
+        (
+            "return notes.withAuthor().stream().map(n -> n.getAuthor().getName()).toList();",
+            vec![],
+        ),
+        (
+            "return notes.somehow().stream().map(n -> n.getAuthor().getName()).toList();",
+            vec![unsure],
+        ),
+    ];
+    let bodies: Vec<&str> = cases.iter().map(|(body, _)| *body).collect();
+    for ((body, want), found) in cases.iter().zip(read_later(&bodies)) {
+        assert_eq!(&found, want, "{body}");
+    }
+}
+
+/// A change with QueryDSL is sent by `execute()`.
+#[test]
+fn a_list_has_the_changes_of_querydsl() {
+    let own = "package shop; import com.querydsl.jpa.impl.JPAQueryFactory; import static shop.QCart.cart;
+        interface More { void removeAll(String name); }
+        interface Baskets extends JpaRepository<Cart, Long>, More {}
+        class MoreImpl implements More { JPAQueryFactory q;
+            public void removeAll(String name) { q.delete(cart).where(cart.name.eq(name)).execute(); } }";
+    let shop = "package shop; class Shop { Baskets baskets;
+        @Transactional public void f(String name) { baskets.count(); baskets.removeAll(name); } }";
+    let text = order(&[
+        ("Cart.java", NAMED),
+        ("More.java", own),
+        ("Shop.java", shop),
+    ]);
+    let of = text.split("\n\n").find(|list| list.contains("Shop.f\n"));
+    let of = of.unwrap_or_default();
+    assert!(
+        of.contains("More.java:5  delete ") && of.contains("count(*)"),
+        "{text}"
+    );
+}

@@ -874,6 +874,131 @@ Reads.java:158 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_
 Reads.java:163 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
 Reads.java:165 select nextval('bill_ids')
 Reads.java:165 insert into bill (note,id) values (?,?)
+-- Lazies.one []
+Lazies.java:36 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Lazies.java:37 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.onlyItsId []
+Lazies.java:41 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- Lazies.onlyIfThere []
+Lazies.java:46 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- Lazies.twice []
+Lazies.java:51 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Lazies.java:52 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.knownBefore [the same]
+Lazies.java:58 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:59 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- Lazies.knownBefore [another]
+Lazies.java:58 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:59 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Lazies.java:60 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.ifWanted [wanted]
+Lazies.java:64 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Lazies.java:66 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.ifWanted [not]
+Lazies.java:64 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- Lazies.oneOfOne []
+Lazies.java:72 select p1_0.id,p1_0.label,p1_0.receipt_id from parcel p1_0 where p1_0.id=?
+Lazies.java:73 select r1_0.id,r1_0.text from receipt r1_0 where r1_0.id=?
+-- Lazies.upAndUp []
+Lazies.java:77 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Lazies.java:78 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:78 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.byHelper []
+Lazies.java:82 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Lazies.java:87 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.size []
+Lazies.java:93 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:94 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.isEmpty []
+Lazies.java:98 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:99 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.onlyGiven []
+Lazies.java:103 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+-- Lazies.loop []
+Lazies.java:108 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:110 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.loopTwice []
+Lazies.java:117 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:119 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.stream []
+Lazies.java:129 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:130 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.streamOfNames []
+Lazies.java:134 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:135 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:135 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.tags []
+Lazies.java:139 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:140 select t1_0.product_id,t1_0.tags from product_tags t1_0 where t1_0.product_id=?
+-- Lazies.products [some]
+Lazies.java:144 select s1_0.code,s1_0.label from shelf s1_0 where s1_0.code=?
+Lazies.java:145 select p1_0.shelf_code,p1_1.id,p1_1.name,p1_1.stock,p1_1.version from shelf_product p1_0 join product p1_1 on p1_1.id=p1_0.products_id where p1_0.shelf_code=?
+-- Lazies.products [none]
+Lazies.java:144 select s1_0.code,s1_0.label from shelf s1_0 where s1_0.code=?
+Lazies.java:145 select p1_0.shelf_code,p1_1.id,p1_1.name,p1_1.stock,p1_1.version from shelf_product p1_0 join product p1_1 on p1_1.id=p1_0.products_id where p1_0.shelf_code=?
+-- Lazies.stamps []
+Lazies.java:149 select p1_0.id,p1_0.label,p1_0.receipt_id from parcel p1_0 where p1_0.id=?
+Lazies.java:150 select s1_0.parcel_id,s1_0.id,s1_0.price from stamp s1_0 where s1_0.parcel_id=?
+-- Lazies.itemsOfAll []
+Lazies.java:157 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0
+Lazies.java:158 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:158 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:158 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.itemsOfOpen []
+Lazies.java:165 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.status=?
+Lazies.java:166 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:166 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.ownersOfAll []
+Lazies.java:175 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0
+Lazies.java:176 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:176 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+-- Lazies.ownersInStream []
+Lazies.java:182 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0
+Lazies.java:182 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:182 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+-- Lazies.ownersByReference []
+Lazies.java:186 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0
+Lazies.java:186 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:186 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+-- Lazies.idsOfAll []
+Lazies.java:190 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0
+-- Lazies.namesOfAll []
+Lazies.java:195 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0
+Lazies.java:196 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:197 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:196 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:197 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:196 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.views []
+Lazies.java:204 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0
+Lazies.java:267 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:267 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:267 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.viewsByConstructor []
+Lazies.java:208 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0
+Lazies.java:263 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:263 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:263 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.fetched []
+Lazies.java:215 select distinct c1_0.id,i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id,c1_0.owner,c1_0.status from cart c1_0 join cart_item i1_0 on c1_0.id=i1_0.cart_id
+-- Lazies.fetchedOneLevel []
+Lazies.java:223 select distinct c1_0.id,i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id,c1_0.owner,c1_0.status from cart c1_0 join cart_item i1_0 on c1_0.id=i1_0.cart_id
+Lazies.java:225 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:225 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.fetchedByGraph []
+Lazies.java:232 select ci1_0.id,ci1_0.amount,c1_0.id,c1_0.owner,c1_0.status,ci1_0.product_id from cart_item ci1_0 left join cart c1_0 on c1_0.id=ci1_0.cart_id where ci1_0.amount=?
+-- Lazies.notInTheGraph []
+Lazies.java:236 select ci1_0.id,ci1_0.amount,c1_0.id,c1_0.owner,c1_0.status,ci1_0.product_id from cart_item ci1_0 left join cart c1_0 on c1_0.id=ci1_0.cart_id where ci1_0.amount=?
+Lazies.java:236 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:236 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.joinedOnly []
+Lazies.java:240 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 join cart c1_0 on c1_0.id=ci1_0.cart_id where c1_0.owner=?
+Lazies.java:240 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+-- Lazies.fetchedOne []
+Lazies.java:246 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,p1_0.id,p1_0.name,p1_0.stock,p1_0.version from cart_item ci1_0 join product p1_0 on p1_0.id=ci1_0.product_id where ci1_0.id=?
+-- Lazies.loadedWithTheList []
+Lazies.java:252 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Lazies.java:254 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
 -- Merges.basketEmpty []
 Merges.java:189 select b1_0.id,b1_0.name,l1_0.basket_id,l1_0.id from basket b1_0 left join basket_line l1_0 on b1_0.id=l1_0.basket_id where b1_0.id=?
 end of Merges.basketEmpty: update basket set name=? where id=?

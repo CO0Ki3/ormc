@@ -45,6 +45,25 @@ look above the root of the project. If no such file is found, it takes the setti
 there. Settings that are made in code, `hibernate.max_fetch_depth` and entities
 that are enhanced when the project is built are not noticed.
 
+### What is loaded when the code reads it
+
+A `LAZY` association that the query did not fetch is only a stand-in. Reading more of it than
+its id sends a statement, and in a loop over the rows that is one for each of them (N+1). ormc
+follows the objects of a transaction and prints it at the line that reads:
+
+```
+src/main/java/shop/OrderService.java:31 OrderService.names
+  for each distinct orders.buyer_id that is not null and not loaded yet
+  select c1_0.id,... from customers c1_0 where c1_0.id=?
+```
+
+- A collection is loaded when the code looks into it, also with `size()` and `isEmpty()`. Adding
+  to a list with `mappedBy` does not load it, and adding to a set does.
+- What came along with `join fetch`, `fetchJoin()` or `@EntityGraph` is not loaded again. If a
+  method of the program makes the query, ormc looks into that. Where it cannot tell, it says
+  `unless it came with the query`.
+- How often is said in words, since it depends on the rows.
+
 ### Calls without a query
 
 Calls such as `save`, `findById` and `delete` have no query. ormc shows what they send after the
@@ -153,7 +172,10 @@ around some parameters.
 
 ormc does not report, and gives no hole for:
 
-- an association that is loaded later, when the code reads it,
+- an association that is loaded later, if there is no transaction around the code that reads
+  it. A web application with Spring Boot loads it then as well, unless
+  `spring.jpa.open-in-view` is false,
+- what a library reads of an object, such as one that writes JSON or copies it into another,
 - new objects in one that is deleted, which are stored for a moment,
 - what `@PrePersist` and listeners change,
 - what a web application writes of an object that was changed without a transaction. Spring Boot
@@ -169,6 +191,15 @@ ormc does not report, and gives no hole for:
 
 ### How it was checked
 
+- [tests/hibernate/flushes](../tests/hibernate/flushes) has 38 cases of code that reads
+  associations, in loops, streams, helpers and constructors, next to those about flushes. On a
+  real Hibernate, ormc predicts every statement that is loaded then and its place, on both
+  databases, except for two that it does not say: one after `refresh()`, which is a hole, and
+  one that a merge needs when it deletes.
+- In 522 public repositories it finds about 3,300 places where that happens, 1,200 of them in a loop. Of
+  49 drawn at random and compared with their source by the model that wrote the code, 47 were
+  right. The two mistakes, an id with its annotation at the getter and a query in a class of the
+  program that fetches, are fixed.
 - Only version 6.6.4 is recorded. If a project uses 5 or 7, ormc says at the top of the report
   that aliases, joins and loads can differ.
 - [tests/hibernate](../tests/hibernate) calls 396 queries with all combinations of

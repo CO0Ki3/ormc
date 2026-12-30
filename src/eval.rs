@@ -34,6 +34,11 @@ pub trait Statements {
         true
     }
 
+    /// Which associations of its rows it takes along, as paths, and when.
+    fn fetched(&self) -> Vec<(Guard, String)> {
+        vec![]
+    }
+
     /// The only database it is for, if the code says so.
     fn database(&self) -> Option<&'static str> {
         None
@@ -2036,10 +2041,17 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             Some(Value::Type(ty)) if name != "new" => {
                 // `Order::getId` takes the object as its first argument, a static method does
                 // not.
-                if let Some(found) = self.type_anywhere(&ty)
-                    && let Some(callee) = self.names.method(found, name, args.len())
-                {
-                    return self.call(callee, None, args);
+                if let Some(found) = self.type_anywhere(&ty) {
+                    if let Some(callee) = self.names.method(found, name, args.len()) {
+                        return self.call(callee, None, args);
+                    }
+                    if let Some(callee) = self.names.method(found, name, 1)
+                        && name != "compareTo"
+                        && self.takes_element(callee.function, &args)
+                    {
+                        args.truncate(1);
+                        return self.call(callee, None, args);
+                    }
                 }
                 if args.is_empty() {
                     return unknown(format!("{name} without an object"));
@@ -2056,9 +2068,35 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
                 L::call(self, object, name, args, at)
             }
-            Some(object) => L::call(self, object, name, args, at),
+            Some(object) => {
+                if let Value::Type(ty) = &object
+                    && let Some(found) = self.type_anywhere(ty)
+                {
+                    let mut all = found.decl.constructors.iter();
+                    if all.any(|c| self.takes_element(c, &args)) {
+                        args.truncate(1);
+                    }
+                }
+                L::call(self, object, name, args, at)
+            }
             None => unknown(format!("the function {name}")),
         }
+    }
+
+    /// Whoever has an element gives an index as well, for a function that wants it. This one
+    /// only takes the element.
+    fn takes_element(&self, function: &Function, args: &Args<'p, L::Part>) -> bool {
+        let [(_, Value::Object(element)), _, ..] = &args[..] else {
+            return false;
+        };
+        let [param] = &function.params[..] else {
+            return false;
+        };
+        let is_it = |ty: &TypeRef| {
+            let lineage = self.names.lineage(element.ty);
+            lineage.iter().any(|t| t.decl.name == last(&ty.name))
+        };
+        L::CONSTRUCTORS && param.ty.as_ref().is_some_and(is_it)
     }
 
     pub fn type_anywhere(&self, name: &str) -> Option<Type<'p>> {

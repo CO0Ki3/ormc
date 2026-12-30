@@ -35,6 +35,15 @@ examples/querydsl/Search.java:20 Search.find
   select o1_0.id,... from orders o1_0 order by o1_0.placed_at desc
 ```
 
+It also finds what an ORM sends when nobody asked for a query, such as the statement for each row
+of a loop (N+1):
+
+```
+OrderService.java:31 OrderService.names
+  for each distinct orders.buyer_id that is not null and not loaded yet
+  select c1_0.id,... from customers c1_0 where c1_0.id=?
+```
+
 ## Quick start
 
 There is no release yet. To build ormc you need [Rust](https://rustup.rs) and a C compiler.
@@ -86,8 +95,8 @@ are in one repository. Without it, 85% are understood.
 
 - **What ormc does not understand, it says**: the statement has a part like
   `/* unknown: ... */`, with the reason below it.
-- **Some statements are missing without a word**, above all what Hibernate loads later, when the
-  code reads an association, and what listeners, callbacks and triggers do.
+- **Some statements are missing without a word**, above all what Hibernate loads outside of a
+  transaction or for a library, and what listeners, callbacks and triggers do.
 - **Expect less from your own code.** ormc was improved with these repositories.
 
 [docs/coverage.md](docs/coverage.md) has the details for each ORM: what ormc reports, what it
@@ -165,7 +174,6 @@ From this ormc prints four statements, one for each combination of the two condi
 
 | | |
 | --- | --- |
-| Next | What is loaded later, and in a loop: N+1 ([#30](https://github.com/CO0Ki3/ormc/issues/30)) |
 | Next | One statement with optional parts instead of one for each case ([#33](https://github.com/CO0Ki3/ormc/issues/33)) |
 | Later | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |
 | Later | Output for other programs ([#10](https://github.com/CO0Ki3/ormc/issues/10)) |

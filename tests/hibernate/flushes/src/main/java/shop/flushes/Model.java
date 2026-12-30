@@ -3,7 +3,7 @@ package shop.flushes;
 import jakarta.persistence.*;
 import java.util.*;
 import org.springframework.data.jpa.repository.*;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Query; import org.springframework.data.jpa.repository.EntityGraph;
 
 /** The database gives the id with the insert. */
 @Entity
@@ -34,7 +34,7 @@ class CartItem {
     public Long getId() { return id; }
     public int getAmount() { return amount; }
     public void setAmount(int amount) { this.amount = amount; }
-    public Product getProduct() { return product; }
+    public Product getProduct() { return product; } public Cart getCart() { return cart; }
     public void setProduct(Product product) { this.product = product; }
 }
 
@@ -124,7 +124,7 @@ class Receipt {
     private String text;
     protected Receipt() {}
     public Receipt(String text) { this.text = text; }
-    public void setText(String text) { this.text = text; }
+    public void setText(String text) { this.text = text; } public String getText() { return text; }
 }
 
 /** With a version, and its loads have the key. */
@@ -238,4 +238,11 @@ interface Wares extends JpaRepository<Ware, Long> { List<Ware> findByName(String
 interface Routes extends JpaRepository<Route, Long> {
     List<Route> findByName(String name);
     List<Route> findByStops(String stop);
+}
+
+/** Queries that take along what they are asked for. */
+interface CartReads extends org.springframework.data.repository.Repository<CartItem, Long> {
+    @Query("select distinct c from Cart c join fetch c.items") List<Cart> withItems();
+    @EntityGraph(attributePaths = "cart") List<CartItem> findByAmount(int amount);
+    @Query("select i from CartItem i join i.cart c where c.owner = ?1") List<CartItem> joined(String owner);
 }

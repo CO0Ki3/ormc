@@ -65,9 +65,9 @@ pub enum LineKind {
 
 /// What is true for all of the lists.
 const ABOUT: &str = "\
-What an association loads when the code reads it is not in these lists. What gets one object by
-its id is not sent if the session has that object already. A query asks for `is null` instead if
-its argument is null. After an error nothing more is sent, which the conditions do not repeat.
+What gets one object by its id is not sent if the session has that object already. A query asks
+for `is null` instead if its argument is null. After an error nothing more is sent, which the
+conditions do not repeat.
 
 ";
 

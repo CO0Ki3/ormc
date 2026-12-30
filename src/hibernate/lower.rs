@@ -4,7 +4,7 @@
 mod loads;
 mod writes;
 
-pub use loads::{Load, after_query, after_rows};
+pub use loads::{Load, after_query, after_rows, comes_along, later};
 pub use writes::{Change, Held, Known, Phase, Step, What, common, steps};
 
 use super::mapping::{Entity, Model, Property, PropertyKind};

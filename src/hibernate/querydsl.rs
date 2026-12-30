@@ -47,6 +47,8 @@ pub struct QueryDsl<'p> {
     pub embedded: Vec<(Object<'p, Part>, Object<'p, Part>, String)>,
     /// What the sessions have, and what waits in them.
     pub sessions: Sessions<'p>,
+    /// What came with lists, and what is still to be loaded.
+    pub lists: super::later::Lists<'p>,
     /// Functions that others call.
     pub inlined: Inlined,
     /// What the repositories declare, once somebody asks, and the tables that it needs.
@@ -168,6 +170,10 @@ impl Statements for Hibernate {
         let query = self.query.choose(yes);
         let sql = super::lower::lower(&query, &self.model, super::words(dialect));
         super::notes(&sql)
+    }
+
+    fn fetched(&self) -> Vec<(Guard, String)> {
+        super::later::fetched(&self.query)
     }
 
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<Load> {
@@ -567,6 +573,7 @@ impl<'p> QueryDsl<'p> {
             kept: vec![],
             rows: HashMap::new(),
             sessions: Sessions::default(),
+            lists: super::later::Lists::default(),
             inlined: Inlined::default(),
             declared: Rc::default(),
             reaches: HashMap::new(),
@@ -743,6 +750,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         self.specs.clear();
         self.kept.clear();
         self.rows.clear();
+        self.lists = super::later::Lists::default();
         self.inner.clear();
         self.sessions.reset(match self.order.is_some() {
             true => ORDER,
@@ -1084,6 +1092,11 @@ impl<'p> Library<'p> for QueryDsl<'p> {
             Value::Constant(name, None) if name == "UUID" => Value::Type(name),
             object => object,
         };
+        me.look_at_list(&object, name);
+        if name == "addAll" {
+            args.iter()
+                .for_each(|(_, v)| me.look_at_list(v, "iterator"));
+        }
         match me.call_member(object, name, args, span) {
             // A text is never null.
             Value::Symbol(text) if name == "toString" => Value::Symbol(eval::Symbol {
@@ -1197,6 +1210,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn elements(me: &mut Interpreter<'p, Self>, values: &V<'p>, _span: Span) -> Option<V<'p>> {
+        me.look_at_list(values, "iterator");
         let text = me.text(values);
         me.row_or_made(&text, &text, "each of")
     }
@@ -1796,6 +1810,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         self.remember_inner(&query, span);
         if let Some(entity) = entity {
             let text = format!("the result of line {}", span.line);
+            self.rows_with(&text, super::later::fetched(&query));
             self.library.rows.insert(text, entity);
         }
         for one in statements(&self.library.model.clone(), query) {
@@ -2282,6 +2297,10 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             "ArrayList" | "LinkedList" | "HashSet" | "LinkedHashSet" => match args.first() {
                 None | Some((_, Value::Literal(_))) => self.list(vec![]),
                 Some((_, value)) => self.each(value.clone(), &mut |me, value| match value {
+                    Value::Symbol(_) => {
+                        me.look_at_list(&value, "iterator");
+                        value
+                    }
                     Value::List(id) => me.guarded_list(me.lists[id].clone()),
                     value => value,
                 }),

@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a field of this name says about the object. No language allows such names.
-const STATE: &str = "(state)";
+pub const STATE: &str = "(state)";
 /// It comes from the database, and not from somebody else who may have read what is in it.
 const FOUND: &str = "(found)";
 /// In front of the name of a collection that somebody has read.
@@ -436,6 +436,10 @@ impl Statements for Own {
         self.query.loads(yes, dialect)
     }
 
+    fn fetched(&self) -> Vec<(Guard, String)> {
+        self.query.fetched()
+    }
+
     fn notes(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Vec<String> {
         let mut notes = self.query.notes(yes, dialect);
         notes.extend(self.note.clone());
@@ -738,6 +742,46 @@ pub fn callers(
     let readers = readers.filter(|f| called_in(f).iter().any(|name| writers.contains(name)));
     let readers: Vec<_> = readers.map(|f| f as *const Function).collect();
     found.extend(readers);
+    found.extend(looking(names, transactional, repositories, is_of_interest));
+    found
+}
+
+/// Functions with a transaction that ask a repository for something that it declares. What
+/// they do with the rows can load more, and nobody else says so.
+fn looking(
+    names: &Names,
+    transactional: &HashMap<*const Function, Tx>,
+    repositories: &HashSet<String>,
+    is_of_interest: &dyn Fn(usize) -> bool,
+) -> HashSet<*const Function> {
+    let is_repository = |ty: &&Type| repositories.contains(&ty.decl.name);
+    // With the interfaces that a repository extends, which the program implements itself.
+    let all = names.types.iter().filter(is_repository);
+    let all = all.flat_map(|ty| names.lineage(*ty));
+    let declared: HashSet<&str> = all
+        .flat_map(|ty| &ty.decl.functions)
+        .filter(|f| f.body.is_none())
+        .map(|f| &*f.name)
+        .collect();
+    let mut found = HashSet::new();
+    for ty in names.types.iter().filter(|ty| is_of_interest(ty.id)) {
+        let own = ty.decl.functions.iter().filter(|f| f.body.is_some());
+        let own: Vec<_> = own.map(|f| (f, called_in(f))).collect();
+        let mut asks: HashSet<&str> = declared.clone();
+        loop {
+            let before = asks.len();
+            let new = own.iter().filter(|(_, called)| !called.is_disjoint(&asks));
+            let new: Vec<&str> = new.map(|(f, _)| &*f.name).collect();
+            asks.extend(new);
+            if asks.len() == before {
+                break;
+            }
+        }
+        let own = own.into_iter().filter(|(f, called)| {
+            transactional.contains_key(&(*f as *const Function)) && !called.is_disjoint(&asks)
+        });
+        found.extend(own.map(|(f, _)| f as *const Function));
+    }
     found
 }
 
@@ -936,7 +980,8 @@ pub fn reaching<'p>(
     is_out: &dyn Fn(&File) -> bool,
     is_near: &dyn Fn(usize) -> bool,
 ) -> HashSet<*const Function> {
-    const SENDS: [&str; 14] = [
+    const SENDS: [&str; 15] = [
+        "execute",
         "getResultList",
         "resultList",
         "getSingleResult",
@@ -1356,15 +1401,28 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let (field, owner) = self.names.field(object.ty, name)?;
         // A stand-in only knows its id.
         let is_id = |a: &Annotation| matches!(last(&a.name), "Id" | "EmbeddedId");
-        if !field.is_static && !field.annotations.iter().any(is_id) {
+        let entity = self.entity_of_object(object);
+        let entity = entity.and_then(|key| self.library.model.entities.get(&key));
+        let is_id = field.annotations.iter().any(is_id)
+            || entity.is_some_and(|e| e.ids().any(|id| id.name == name));
+        if !field.is_static && !is_id {
             self.load_reference(object);
         }
         let many = ["OneToMany", "ManyToMany", "ElementCollection"];
-        let is_loaded = || self.state_of(object, LOADED) == Guard::ALWAYS;
+        // It can be loaded only where the code is right now.
+        let is_loaded = || {
+            let not = self.state_of(object, LOADED).negate();
+            !self.path.clone().and(not).possible()
+        };
         let mut asked = field.annotations.iter();
         if asked.any(|a| many.contains(&last(&a.name))) {
-            let target = self.target_of(object, name).filter(|_| is_loaded());
+            let is_loaded = is_loaded();
+            let target = self.target_of(object, name).filter(|_| is_loaded);
             let text = format!("{}.{name}", object.text);
+            if is_loaded {
+                let is_set = field.ty.as_ref().is_some_and(|ty| ty.name.contains("Set"));
+                self.collection_waits(object, name, is_set, &text);
+            }
             self.library
                 .rows
                 .extend(target.map(|entity| (text, entity)));
@@ -1379,9 +1437,15 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             let text = format!("{}.{name}", object.text);
             let nullable = field.ty.as_ref();
             let nullable = nullable.is_some_and(|ty| crate::jvm::nullable(owner.file, ty));
+            let is_known = self.known_as(&text, &target).is_some();
             let path = std::mem::replace(&mut self.path, Guard::ALWAYS);
             let value = self.found(&target, text, nullable);
             self.path = path;
+            if let Value::Object(child) = &value
+                && !is_known
+            {
+                self.stands_in(object, name, child);
+            }
             let mut fields = object.fields.borrow_mut();
             fields.insert(name.into(), value.clone());
             return Some(value);
@@ -1983,6 +2047,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         if let Value::Object(object) = &value {
             object.fields.borrow_mut().insert(FOUND.into(), Value::Unit);
             self.store(object);
+            self.came_with(object);
         }
         value
     }
@@ -2285,11 +2350,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 if value.is_some() {
                     return value;
                 }
-            } else if self.needs_reach() {
-                self.look_into(&object, name, args);
+            } else {
+                let fetched = self.fetches_of(&object, name, args);
+                self.rows_with(&text, fetched);
             }
         }
-        if let Some(function) = declared.filter(|f| is_reported(f)) {
+        if let Some(function) = declared.filter(|f| part.is_some() || is_reported(f)) {
             let mut cleared = false;
             let clears = |a: &crate::program::Arg| {
                 a.name.as_deref() == Some("clearAutomatically") && a.value.to_string() == "true"
@@ -2308,7 +2374,23 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             if cleared {
                 self.let_go(None, false);
             }
-            return Some(match returned(function, &class)? {
+            if part.is_none() {
+                let name = format!("{}.{}", repository.ty.decl.name, function.name);
+                let fetched = self.declared_fetches(&name, function.span);
+                self.rows_with(&text, fetched);
+            }
+            // A query can give another entity than the one of the repository.
+            let other = || {
+                let ty = function.returns.as_ref()?;
+                let model = &self.library.model;
+                ty.args.first().into_iter().chain([ty]).find_map(|ty| {
+                    let name = last(&ty.name);
+                    Some((returned(function, name)?, model.find(file, name)?.clone()))
+                })
+            };
+            let own = returned(function, &class).map(|how| (how, entity));
+            let (how, entity) = own.or_else(other)?;
+            return Some(match how {
                 Returned::One => self.found(&entity, text, true),
                 Returned::Optional => {
                     let found = self.found(&entity, text, false);

@@ -162,6 +162,10 @@ public class Main {
         flow(Reads.class, name, state, call);
     }
 
+    private static void lazy(String name, String state, Call<Lazies> call) {
+        flow(Lazies.class, name, state, call);
+    }
+
     private static void merge(String name, Call<Merges> call) {
         flow(Merges.class, name, "", call);
     }
@@ -418,6 +422,45 @@ public class Main {
         read("callsItself", "", s -> s.callsItself(1L));
         read("saveIfAny", "", s -> s.saveIfAny());
         read("changeIfAny", "", s -> s.changeIfAny(1L));
+
+        lazy("one", "", s -> s.one(1L));
+        lazy("onlyItsId", "", s -> s.onlyItsId(1L));
+        lazy("onlyIfThere", "", s -> s.onlyIfThere(1L));
+        lazy("twice", "", s -> s.twice(1L));
+        lazy("knownBefore", "the same", s -> s.knownBefore(1L, 1L));
+        lazy("knownBefore", "another", s -> s.knownBefore(1L, 2L));
+        lazy("ifWanted", "wanted", s -> s.ifWanted(1L, true));
+        lazy("ifWanted", "not", s -> s.ifWanted(1L, false));
+        lazy("oneOfOne", "", s -> s.oneOfOne(1L));
+        lazy("upAndUp", "", s -> s.upAndUp(1L));
+        lazy("byHelper", "", s -> s.byHelper(1L));
+        lazy("size", "", s -> s.size(1L));
+        lazy("isEmpty", "", s -> s.isEmpty(1L));
+        lazy("onlyGiven", "", s -> s.onlyGiven(1L));
+        lazy("loop", "", s -> s.loop(1L));
+        lazy("loopTwice", "", s -> s.loopTwice(1L));
+        lazy("stream", "", s -> s.stream(1L));
+        lazy("streamOfNames", "", s -> s.streamOfNames(1L));
+        lazy("tags", "", s -> s.tags(1L));
+        lazy("products", "some", s -> s.products("b"));
+        lazy("products", "none", s -> s.products("a"));
+        lazy("stamps", "", s -> s.stamps(1L));
+        lazy("itemsOfAll", "", s -> s.itemsOfAll());
+        lazy("itemsOfOpen", "", s -> s.itemsOfOpen("open"));
+        lazy("ownersOfAll", "", s -> s.ownersOfAll());
+        lazy("ownersInStream", "", s -> s.ownersInStream());
+        lazy("ownersByReference", "", s -> s.ownersByReference());
+        lazy("idsOfAll", "", s -> s.idsOfAll());
+        lazy("namesOfAll", "", s -> s.namesOfAll());
+        lazy("views", "", s -> s.views());
+        lazy("viewsByConstructor", "", s -> s.viewsByConstructor());
+        lazy("fetched", "", s -> s.fetched());
+        lazy("fetchedOneLevel", "", s -> s.fetchedOneLevel());
+        lazy("fetchedByGraph", "", s -> s.fetchedByGraph());
+        lazy("notInTheGraph", "", s -> s.notInTheGraph());
+        lazy("joinedOnly", "", s -> s.joinedOnly());
+        lazy("fetchedOne", "", s -> s.fetchedOne(1L));
+        lazy("loadedWithTheList", "", s -> s.loadedWithTheList(1L));
 
         merge("basketEmpty", s -> s.basketEmpty());
         merge("basketNull", s -> s.basketNull());

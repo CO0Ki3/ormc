@@ -292,6 +292,28 @@ prog.project {
 }
 ```
 
+## `Checkout.order`, line 38
+
+### 4. SQL
+
+MySQL and PostgreSQL:
+
+```sql
+select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?;
+```
+
+## `Checkout.order`, line 39
+
+Another statement of the same function.
+
+### 4. SQL
+
+MySQL and PostgreSQL:
+
+```sql
+select p1_0.id,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?;
+```
+
 ## `Products.findByStockLessThan`, line 83
 
 ### 2. Query IR
@@ -372,9 +394,9 @@ examples/order/Checkout.java:35 Checkout.order
 What each function sends with all that it calls, in the order in which it is sent. This is what `ormc --order` prints.
 
 ```
-What an association loads when the code reads it is not in these lists. What gets one object by
-its id is not sent if the session has that object already. A query asks for `is null` instead if
-its argument is null. After an error nothing more is sent, which the conditions do not repeat.
+What gets one object by its id is not sent if the session has that object already. A query asks
+for `is null` instead if its argument is null. After an error nothing more is sent, which the
+conditions do not repeat.
 
 examples/order/Checkout.java:17 Journal.write
   in one transaction
@@ -383,6 +405,9 @@ examples/order/Checkout.java:17 Journal.write
 examples/order/Checkout.java:35 Checkout.order
   in one transaction
   Checkout.java:36  select c1_0.id,c1_0.status from cart c1_0 where c1_0.id=?
+  Checkout.java:38  select ... from cart_item i1_0 where i1_0.cart_id=?  -- if carts.findById(id).orElseThrow().items is not loaded yet
+  for each of carts.findById(id).orElseThrow().items
+    Checkout.java:39  select ... from product p1_0 where p1_0.id=?  -- for each distinct cart_item.product_id that is not null and not loaded yet
   in a transaction of its own, Journal.write
     Checkout.java:18  insert into entry (text)
   before this query
