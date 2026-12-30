@@ -150,8 +150,6 @@ ormc does not report, and gives no hole for:
 
 - an association that is loaded later, when the code reads it,
 - new objects in one that is deleted, which are stored for a moment,
-- what comes after `if (!found.isEmpty()) throw ...` if a loop has filled the list, since ormc
-  takes such a list for one that has something in it,
 - what `@PrePersist` and listeners change,
 - what a web application writes of an object that was changed without a transaction. Spring Boot
   keeps the session for the whole request, unless `spring.jpa.open-in-view` is false,

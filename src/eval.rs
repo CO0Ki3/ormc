@@ -1000,6 +1000,14 @@ impl<'p, P> Scope<'p, P> {
     }
 }
 
+/// A loop around the code that is followed.
+struct Loop {
+    /// How many lists there were before it.
+    lists: usize,
+    path: Guard,
+    line: u32,
+}
+
 /// The arguments of a call by the parameters, and its object.
 type Given<'p, P> = (HashMap<String, Value<'p, P>>, Option<Value<'p, P>>);
 
@@ -1037,8 +1045,9 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// What has to hold for the current statement to run.
     pub path: Guard,
     /// Lists older than these change in a loop with an unknown number of rounds.
-    /// For each loop how many lists there were before it, and the path to it.
-    loops: Vec<(usize, Guard)>,
+    loops: Vec<Loop>,
+    /// The line of the loop that starts next.
+    next_loop: Option<u32>,
     /// What holds because the code would fail otherwise.
     pub given: Guard,
     /// Files that can make a part of a query, by their address.
@@ -1097,6 +1106,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         sent: vec![],
         path: Guard::ALWAYS,
         loops: vec![],
+        next_loop: None,
         given: Guard::ALWAYS,
         relevant: HashSet::new(),
         function: String::new(),
@@ -2325,6 +2335,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         self.vary(scope, None, body, stmt.span);
                         let text = format!("for each of {}", self.text(&values));
                         L::round(self, &text);
+                        self.next_loop = Some(stmt.span.line);
                         self.rounds(scope, |me, round| {
                             round.vars.borrow_mut().insert(name.clone(), element);
                             me.stmts(body, round);
@@ -2339,6 +2350,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             } => {
                 self.vary(scope, test.as_ref(), body, stmt.span);
                 L::round(self, "in each round of a loop");
+                self.next_loop = Some(stmt.span.line);
                 self.rounds(scope, |me, round| {
                     if *at_least_once {
                         me.stmts(body, round);
@@ -2533,7 +2545,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     pub fn enter_loop(&mut self) {
-        self.loops.push((self.lists.len(), self.path.clone()));
+        self.loops.push(Loop {
+            lists: self.lists.len(),
+            path: self.path.clone(),
+            line: self.next_loop.take().unwrap_or(self.at.line),
+        });
         self.library.enter_loop();
     }
 
@@ -2545,20 +2561,31 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     /// Whether a list is older than a loop that is being followed.
     pub fn is_outside(&self, list: usize) -> bool {
-        self.loops.last().is_some_and(|(lists, _)| list < *lists)
+        self.loops.last().is_some_and(|l| list < l.lists)
     }
 
     /// Whether it was made in the round of the loop around the current one, if any.
     pub fn is_near(&self, list: usize) -> bool {
         let around = self.loops.iter().rev().nth(1);
-        around.is_none_or(|(lists, _)| list >= *lists)
+        around.is_none_or(|l| list >= l.lists)
     }
 
     /// The path to the first loop that is younger than a list.
     pub fn before_loops(&self, list: usize) -> Guard {
-        let mut younger = self.loops.iter().filter(|(lists, _)| list < *lists);
-        let path = younger.next().map(|(_, path)| path);
+        let mut younger = self.loops.iter().filter(|l| list < l.lists);
+        let path = younger.next().map(|l| &l.path);
         path.unwrap_or(&self.path).clone()
+    }
+
+    /// Whether the loops that are younger than a list have a round, which nobody knows.
+    pub fn loops_run(&self, list: usize) -> Guard {
+        let younger = self.loops.iter().filter(|l| list < l.lists);
+        let runs = younger.map(|l| {
+            let name = format!("the loop at line {}", l.line);
+            let runs = Test::Holds(format!("{name} runs"));
+            Guard::atom(name, runs)
+        });
+        runs.fold(Guard::ALWAYS, Guard::and)
     }
 
     fn target(&self, from: &Exit, scope: &Rc<Scope<'p, L::Part>>) -> Rc<Scope<'p, L::Part>> {

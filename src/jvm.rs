@@ -341,7 +341,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 };
                 if self.is_outside(id) {
                     L::filled(self, id, value);
-                    new = vec![(Guard::ALWAYS, unknown("a loop adds to it"))];
+                    new = vec![(self.loops_run(id), unknown("a loop adds to it"))];
                 }
                 for (guard, value) in new {
                     let guard = self.path.clone().and(guard);

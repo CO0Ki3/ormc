@@ -1225,6 +1225,32 @@ const NAMED: &str = "package shop; import jakarta.persistence.EntityManager;
     class OwnImpl implements Own { EntityManager em;
         public void own(String name) { em.createQuery(\"select c from Cart c\").getResultList(); } }";
 
+/// Nobody knows whether a loop has a round, so a list that it fills can be empty.
+#[test]
+fn a_list_that_a_loop_fills_can_be_empty() {
+    for code in [
+        "for (Long id : ids) { all.add(id); }",
+        "ids.forEach(id -> all.add(id));",
+    ] {
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts;
+                @Transactional public void f(List<Long> ids) {{
+                    List<Long> all = new ArrayList<>();
+                    {code}
+                    if (all.isEmpty()) {{ carts.count(); return; }}
+                    carts.findAll(); }} }}"
+        );
+        let text = order(&[("Cart.java", NAMED), ("Shop.java", &shop)]);
+        let want = "
+  if !(the loop at line 4 runs)
+    Shop.java:5  select count(*) from cart c1_0
+  if the loop at line 4 runs
+    Shop.java:6  select c1_0.id,c1_0.name from cart c1_0
+";
+        assert!(text.contains(want), "{text}");
+    }
+}
+
 #[test]
 fn a_list_has_what_other_functions_send() {
     let find = "select c1_0.id,c1_0.name from cart c1_0";
