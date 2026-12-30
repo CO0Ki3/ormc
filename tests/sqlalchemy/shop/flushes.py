@@ -496,3 +496,38 @@ def read_of_one_of_two(session: Session, a: bool, b: bool):
     if b:
         return len(order.lines)
     return [line.sku for line in order.lines]
+
+
+@contextmanager
+def _lock(a: bool):
+    held = False
+    try:
+        held = bool(a)
+        yield held
+    finally:
+        held = False
+
+
+def in_lock(session: Session, a: bool):
+    with _lock(a) as held:
+        if not held:
+            return
+        session.get(Tag, 1)
+
+
+def _found_or_new(session: Session, a: bool):
+    tag = session.get(Tag, 1) if a else None
+    if tag is None:
+        tag = Tag(label="x")
+        session.add(tag)
+        session.flush()
+    return tag
+
+
+def change_again(session: Session, a: bool):
+    tag = _found_or_new(session, a)
+    tag.label = "y"
+    session.commit()
+    if a:
+        tag.label = "z"
+        session.commit()

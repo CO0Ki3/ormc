@@ -10,7 +10,7 @@ use crate::eval::{
 use crate::guard::{Guard, Test};
 use crate::names::{Callee, Names, Type, last, parent};
 use crate::program::{
-    BinaryOp, ExprKind, File, Function, Literal, Param, Span, TypeKind, TypeRef, UnaryOp,
+    BinaryOp, ExprKind, File, Function, Literal, Node, Param, Span, TypeKind, TypeRef, UnaryOp,
 };
 use crate::python::{Python, State, import, missing};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -36,7 +36,7 @@ pub struct SqlAlchemy<'p> {
     /// The object whose constructor runs.
     pub building: Option<String>,
     /// What the session has not written yet.
-    pub work: Work,
+    pub work: Work<'p>,
     /// Whether a query writes it first.
     pub autoflush: bool,
     /// Whether a commit makes the session read its objects again, if that is known.
@@ -342,6 +342,21 @@ fn table_member<'p>(source: &Source, base: &Source, name: &str) -> V<'p> {
         _ if matches!(base, Source::Derived(_)) => expr(Expr::Attr(source.clone(), name.into())),
         _ => unknown(format!("{name} of a table")),
     }
+}
+
+/// Whether a function gives its values one by one.
+fn yields(callee: Callee) -> bool {
+    let mut found = false;
+    callee.function.each(&mut |node| {
+        if let Node::Expr(e) = node
+            && let ExprKind::Call {
+                object: None, name, ..
+            } = &e.kind
+        {
+            found |= name.starts_with("yield");
+        }
+    });
+    found
 }
 
 fn has_star(file: &File) -> bool {
@@ -710,7 +725,15 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
         }
         if name == "yield" {
             // What comes next runs when the caller is done.
-            me.library.work.yielded = true;
+            let work = &mut me.library.work;
+            work.yielded = true;
+            let value = args.into_iter().next().map_or(Value::Null, |(_, v)| v);
+            let value = match work.given.take() {
+                Some(before) => choice(me.path.clone(), value, before),
+                None => value,
+            };
+            me.library.work.given = Some(value);
+            return Value::Null;
         }
         if name == "super" {
             me.build(&args);
@@ -751,6 +774,22 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
     }
 
     fn escape(_: &mut Me<'p>, _: &Part, _: &str, _: Span) {}
+
+    fn result(
+        me: &mut Me<'p>,
+        callee: Callee<'p>,
+        value: V<'p>,
+        text: impl FnOnce(&Me<'p>) -> String,
+    ) -> V<'p> {
+        // A generator has given nothing yet, but it is there.
+        if !matches!(value, Value::Unit) || me.library.work.given.is_none() || !yields(callee) {
+            return value;
+        }
+        let text = text(me);
+        let given = me.library.work.given.take();
+        me.library.work.opened = given.map(|value| (text.clone(), value));
+        symbol(text)
+    }
 
     fn hole(&self, why: &str, span: Span) -> Box<dyn Statements> {
         Box::new(super::Hole {

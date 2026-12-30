@@ -328,6 +328,16 @@ pub trait Library<'p>: Sized {
         self.hole(why, span)
     }
 
+    /// What a call of a function gives that was followed to its end. `text` is the call.
+    fn result(
+        _me: &mut Interpreter<'p, Self>,
+        _callee: Callee<'p>,
+        value: Val<'p, Self>,
+        _text: impl FnOnce(&Interpreter<'p, Self>) -> String,
+    ) -> Val<'p, Self> {
+        value
+    }
+
     /// A query of which nothing is known but the reason for that.
     fn hole(&self, why: &str, span: Span) -> Box<dyn Statements>;
 
@@ -895,6 +905,9 @@ impl<'p, P> Scope<'p, P> {
     }
 }
 
+/// The arguments of a call by the parameters, and its object.
+type Given<'p, P> = (HashMap<String, Value<'p, P>>, Option<Value<'p, P>>);
+
 /// A variable, with the scope that has it.
 type Variable<'p, P> = (Rc<Scope<'p, P>>, Value<'p, P>);
 
@@ -1355,22 +1368,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             && !vars.values().any(|v| L::is_specific(self, v))
             && !matches!(this, Some(ref v) if L::is_specific(self, v));
         let aside = L::is_aside(self, callee.file, own) && !vars.values().any(|v| self.is_part(v));
-        // The order of a map is another one each time.
-        let mut names: Vec<&String> = vars.keys().collect();
-        let place = |name: &String| callee.function.params.iter().position(|p| p.name == *name);
-        names.sort_by_key(|name| (place(name).unwrap_or(usize::MAX), *name));
-        let texts: Vec<_> = names.iter().map(|n| self.text(&vars[*n])).collect();
-        let object = this.as_ref().map(|this| self.text(this));
+        // For its text, which takes long to make and is mostly not needed.
+        let given = (vars.clone(), this.clone());
         let limit = self.limit;
         if aside {
             self.limit = limit.min(self.steps + ASIDE);
         }
         let beside = own && L::BESIDE < usize::MAX;
         let (budget, before) = (L::BESIDE.min(left()), left());
-        let changed: Vec<_> = match beside || aside {
-            true => vars.values().chain(&this).cloned().collect(),
-            false => vec![],
-        };
         if beside {
             self.limit = self.limit.min(self.steps + L::BESIDE);
             allow(budget);
@@ -1389,15 +1394,28 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         self.muted -= own as usize;
         let mut gave_up = (aside || beside) && self.steps > self.limit;
+        gave_up |= beside && exhausted();
+        let text = match gave_up {
+            true => self.call_text(callee, &given),
+            false => String::new(),
+        };
         if beside {
-            gave_up |= exhausted();
             allow(before - (budget - left()));
-            if gave_up {
-                self.forget(changed.clone());
-            }
+        }
+        // The order of a map is another one each time, and where a function is given up
+        // depends on what was worked out before.
+        let mut changed: Vec<(&String, &Value<'p, L::Part>)> = vec![];
+        if gave_up {
+            changed.extend(&given.0);
+            changed.sort_by_key(|(name, _)| *name);
+        }
+        let changed = changed.into_iter().map(|(_, value)| value);
+        let changed: Vec<_> = changed.chain(given.1.iter().filter(|_| gave_up)).collect();
+        if beside {
+            self.forget(changed.iter().map(|value| (*value).clone()).collect());
         }
         if gave_up {
-            for value in &changed {
+            for value in changed {
                 if let Value::Object(object) = self.settle(value.clone()) {
                     if L::FIELDS {
                         object.fields.borrow_mut().remove(MADE);
@@ -1409,11 +1427,22 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.limit = limit;
         if gave_up {
             L::gave_up(self, callee);
-            let object = object.map_or(String::new(), |o| format!("{o}."));
-            let name = &callee.function.name;
-            return symbol(format!("{object}{name}({})", texts.join(", ")));
+            return symbol(text);
         }
-        value
+        let text = |me: &Self| me.call_text(callee, &given);
+        L::result(self, callee, value, text)
+    }
+
+    /// A call with its arguments and its object.
+    fn call_text(&self, callee: Callee<'p>, (vars, this): &Given<'p, L::Part>) -> String {
+        // The order of a map is another one each time.
+        let mut names: Vec<&String> = vars.keys().collect();
+        let place = |name: &String| callee.function.params.iter().position(|p| p.name == *name);
+        names.sort_by_key(|name| (place(name).unwrap_or(usize::MAX), *name));
+        let texts: Vec<_> = names.iter().map(|n| self.text(&vars[*n])).collect();
+        let object = this.as_ref().map(|this| self.text(this));
+        let object = object.map_or(String::new(), |o| format!("{o}."));
+        format!("{object}{}({})", callee.function.name, texts.join(", "))
     }
 
     /// Code that was followed only in part may have changed these.

@@ -117,7 +117,7 @@ struct Edge {
 
 /// What a session knows.
 #[derive(Default)]
-pub struct Work {
+pub struct Work<'p> {
     changes: Vec<Change>,
     pairs: Vec<Pair>,
     edges: Vec<Edge>,
@@ -127,6 +127,10 @@ pub struct Work {
     expired: BTreeMap<String, (Guard, Guard)>,
     /// Whether a generator has given back what it is asked for, and runs on.
     pub yielded: bool,
+    /// What the function that is followed has yielded so far.
+    pub given: Option<V<'p>>,
+    /// The last call of a function that yields, and what `with` gets from it.
+    pub opened: Option<(String, V<'p>)>,
     /// When the commit behind that runs.
     late: Option<Guard>,
     /// The same for each `with` around the code.
@@ -145,7 +149,7 @@ pub struct Owner {
     pub relation: String,
 }
 
-impl Work {
+impl Work<'_> {
     /// Whether a flush may have something to write.
     pub fn waits(&self) -> bool {
         let some = |v: &Values| !v.set.is_empty() || !v.holes.is_empty();
@@ -842,7 +846,10 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             let late = work.late.take();
             work.around.push(late);
             work.quiet += is_quiet as usize;
-            return object;
+            return match work.opened.take() {
+                Some((call, value)) if call == text => value,
+                _ => object,
+            };
         }
         work.quiet -= is_quiet as usize;
         let late = work.around.pop().flatten();

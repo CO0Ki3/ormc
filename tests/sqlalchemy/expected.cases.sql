@@ -52,6 +52,14 @@ UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
+-- flushes.change_again
+INSERT INTO tags (label) VALUES (?)
+UPDATE tags SET label=? WHERE tags.id = ?
+-- flushes.change_again a
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags WHERE tags.id = ?
+UPDATE tags SET label=? WHERE tags.id = ?
+SELECT tags.id AS tags_id FROM tags WHERE tags.id = ?
+UPDATE tags SET label=? WHERE tags.id = ?
 -- flushes.change_and_call
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
@@ -216,6 +224,9 @@ SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status
 -- flushes.in_context_manager a
 SELECT orders.id AS orders_id, orders.buyer_id AS orders_buyer_id, orders.status AS orders_status, orders.total AS orders_total, orders.note AS orders_note, orders.placed_at AS orders_placed_at, orders.created_at AS orders_created_at, orders.updated_at AS orders_updated_at FROM orders WHERE orders.id = ?
 UPDATE orders SET note=?, updated_at=now() WHERE orders.id = ?
+-- flushes.in_lock
+-- flushes.in_lock a
+SELECT tags.id AS tags_id, tags.label AS tags_label FROM tags WHERE tags.id = ?
 -- flushes.in_loop
 SELECT orders.id, orders.buyer_id, orders.status, orders.total, orders.note, orders.placed_at, orders.created_at, orders.updated_at FROM orders
 SELECT count(tags.id) AS count_1 FROM tags
