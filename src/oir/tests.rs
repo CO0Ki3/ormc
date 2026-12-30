@@ -920,7 +920,11 @@ fn a_damaged_file_gives_an_error_and_no_panic() {
 #[test]
 fn the_page_about_the_language_is_right() {
     let page = include_str!("../../docs/oir.md");
-    let examples = page.split("```oir\n").skip(1);
+    let readme = include_str!("../../README.md");
+    assert!(readme.contains("```oir\n"));
+    let examples = [page, readme]
+        .into_iter()
+        .flat_map(|p| p.split("```oir\n").skip(1));
     let examples: Vec<_> = examples.map(|e| e.split("```").next().unwrap()).collect();
     assert!(examples.len() > 9);
     for example in examples {

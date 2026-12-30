@@ -228,13 +228,64 @@ source ─ frontend ─▶ program IR ─ ORM interpreter ─▶ query IR ─ re
 [examples](examples) shows every step for a few small programs, and `ormc steps PATH`
 does it for your own code.
 
-`ormc --emit prog PATH -o shop.oir` stops once the code is read, `--emit sql` stops once
-there are statements, and `ormc shop.oir` goes on from such a file. So a tool for another
-language only has to write the program, and one for another ORM the statements with their
-conditions. [docs/oir.md](docs/oir.md) describes the language of these files.
+### Files between the steps: `.oir`
 
-A new language needs a frontend, a new ORM an implementation of `Library` in
-`src/eval.rs`, a new database a renderer. Two rules hold throughout:
+A compiler such as gcc can stop after a step and write a file, and go on from that file later.
+ormc does the same with `.oir`:
+
+```
+ormc --emit prog src/main -o shop.oir     # stop once the code is read
+ormc --emit sql src/main -o shop.oir      # or once there are statements
+ormc shop.oir                             # go on from the file
+```
+
+Formats for programs do not know what a query is, and formats for queries describe one that is
+finished. ormc needs what lies between: a query whose parts are only there under a condition. So
+that is what the language is about:
+
+```oir
+oir 1
+use sql = 1
+
+file Orders = "Shop/OrderQueries.cs"
+
+@Orders:42 sql.statement OrderQueries.Search {
+  text "SELECT o.id, o.total FROM orders AS o"
+  list " WHERE ", " AND " {
+    text "o.email = ?", ?email when email != null
+    text "o.status = ?", ?status when status != null
+  }
+}
+```
+
+From this ormc prints four statements, one for each combination of the two conditions.
+
+- **Every part can have a condition** (`when`) and a place in the source (`@Orders:42`).
+- **What nobody understood is written down** as `hole "reason"`.
+- **It has dialects, like MLIR.** `prog` is for programs and `sql` for statements. They share the
+  syntax and the conditions, and neither has to fit into the other.
+- **It is open to other tools.** The example is from C#, which ormc cannot read. A tool for
+  another language only has to write `prog`, and one for another ORM `sql`.
+
+[docs/oir.md](docs/oir.md) is the reference, and says
+[why it looks like this](docs/oir.md#why-it-looks-like-this).
+
+### Design
+
+Most of the design comes from compilers. Languages, ORMs and databases are kept apart, so that a
+new one of them does not change the others.
+
+| Idea | In ormc | More |
+| --- | --- | --- |
+| Frontends and one IR | Every language becomes the same program IR. A new language is a new frontend. | [Two small IRs](docs/decisions.md#two-small-irs-of-our-own) |
+| Symbolic execution | `src/eval.rs` follows both sides of every branch, with symbols instead of values. It runs nothing. | [What only running can tell](docs/decisions.md#what-only-running-can-tell) |
+| Strategy | The interpreter knows no ORM. It asks a `Library` what a call means, and each ORM implements that trait. | [One interpreter for all ORMs](docs/decisions.md#one-interpreter-for-all-orms) |
+| Passes | A query becomes SQL in small steps: entities, then a tree of tables and joins, then text. | [Passes inside of Hibernate](docs/decisions.md#passes-inside-of-hibernate) |
+| A dialect for each database | What MySQL and PostgreSQL spell differently is in one place for each ORM. | [Passes inside of Hibernate](docs/decisions.md#passes-inside-of-hibernate) |
+| Binary decision diagrams | Conditions are kept in `src/guard.rs` so that equal ones are the same node, and a contradiction is seen at once. | |
+| The real ORM as the reference | The rules for the SQL are recorded from the real ORM, and CI compares them again. | [How far to trust it](#how-far-to-trust-it) |
+
+Two rules hold throughout:
 
 - What ormc does not understand becomes a visible hole with a reason. It is
   never dropped, since a query without its filter is a different query.
