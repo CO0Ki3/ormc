@@ -87,7 +87,7 @@ type       = name { "." name } [ "<" type { "," type } ">" ] [ "?" ]
 condition  = both { "or" both }
 both       = no { "and" no }
 no         = "not" no | "(" condition ")" | question | "$" NUMBER | "true" | "false"
-question   = code [ ( "==" | "!=" ) ( code | "null" ) ]
+question   = code [ ( "==" | "!=" ) ( code | "null" | "undefined" ) ]
            | ( "holds" | "being" ) "(" code "," code ")"
 code       = ( name | NUMBER | TEXT | "true" | "false" ) { "." name }
 
@@ -119,8 +119,8 @@ NUMBER     = a digit, then what 0x1F, 1.5e-3 and 1_000 have; or n"..." for any o
 The end of a line stands between two operations, and after each line at the top of the
 file. In a value, a name from this list needs backticks unless it comes after a dot:
 `and or not in is as new type this super null true false if then else do fn lambda hole
-when`. In a condition only `and or not null true false when` do, since there is nothing but
-code. `type` and others can be functions, as in `super(1)`.
+when`. In a condition only `and or not null undefined true false when` do, since there is
+nothing but code. `type` and others can be functions, as in `super(1)`.
 
 ### Lines
 
@@ -146,15 +146,23 @@ before.
 | Question | Meaning |
 | --- | --- |
 | `email == null` | whether a value is null |
+| `email == undefined` | whether it is not there at all, in languages that tell this from null |
 | `status == PAID` | whether it equals a constant |
 | `` `name.isBlank()` `` | any other, as the code has it |
 | ``holds(name, `name.isBlank()`)`` | the same, and that it is about `name` |
 | `being(cart, new)` | whether it is in this state. The report says `cart is new`. |
 
-ormc lists a statement for every combination of answers that can occur. What is null equals
-nothing else and has no properties, and a value equals only one constant. To know that, it
-needs what a question is about. Without `holds` it would list a statement for a `name` that
-is null and blank.
+ormc lists a statement for every combination of answers that can occur. To know which can,
+it needs what a question is about. Without `holds` it would list a statement for a `name`
+that is null and blank. These rules hold for every language and every statement, so none has
+to say which of them it wants:
+
+- What is null or undefined is only one of the two, equals nothing else and has no
+  properties. As a question of its own, as in `when name`, it does not hold.
+- A value equals only one constant.
+- What equals a number or a text holds as a question of its own, and what equals `""`, `0` or
+  `false` does not. Nothing is known about a constant with a name such as `PAID`. If a language sees that in another way, as Ruby does, its question is one about
+  the value and not the value: ``holds(name, `name is truthy`)``.
 
 A condition with many cases is written in steps. `$1` stands for the one with that number,
 which has to be there before it. Its size depends on which question comes first. If the

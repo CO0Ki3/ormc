@@ -1,8 +1,8 @@
 //! The dialect `sql`: statements as text in pieces, some of which depend on a condition.
 
-use super::{Arg, Given, Kind, Op, Result, Term, wrong};
+use super::{Arg, Given, Kind, Op, Result, SAFE, Term, wrong};
 use crate::eval::{Sent, Statements};
-use crate::guard::{Atom, Guard, Test, add_new};
+use crate::guard::{Atom, Guard, InFile, Test, add_new};
 use crate::hibernate::{FLUSH, NOTE};
 use crate::program::{Program, Span};
 use crate::report::{Asked, Dialect, Found, Load, Statement, is_alone, is_many, places, variants};
@@ -179,12 +179,13 @@ impl Text {
 /// One statement for each case of each query. What is from a file already stays as it is.
 pub fn lower(found: &Found, dialect: Dialect) -> Found {
     let mut out = vec![];
+    let mut file = InFile::new();
     for all in places(&found.sent) {
         let known = all
             .iter()
             .map(|one| Some((one.guard.clone(), one.query.text()?.clone())));
         let texts: Option<Vec<_>> = known.collect();
-        let texts = texts.unwrap_or_else(|| cases(&all, dialect));
+        let texts = texts.unwrap_or_else(|| cases(&all, dialect, &mut file));
         out.extend(texts.into_iter().map(|(guard, text)| Sent {
             function: all[0].function.clone(),
             span: all[0].span,
@@ -201,8 +202,25 @@ pub fn lower(found: &Found, dialect: Dialect) -> Found {
 
 pub(super) const TOO_LARGE: &str = "a condition that is too large to write";
 
-/// What one place in the code can send.
-fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
+/// What one place in the code can send, as the next in the file.
+fn cases(all: &[&Sent], dialect: Dialect, file: &mut InFile) -> Vec<(Guard, Text)> {
+    // Those that nobody could read, by their number.
+    let mut large = BTreeSet::new();
+    loop {
+        let out = cases_with(all, dialect, &large);
+        let mut again = false;
+        for (i, (guard, text)) in out.iter().enumerate() {
+            file.add(&text.order);
+            let is_short = guard.cases(&text.order).is_some();
+            again |= !is_short && !file.can_have(guard, SAFE) && large.insert(i);
+        }
+        if !again {
+            return out;
+        }
+    }
+}
+
+fn cases_with(all: &[&Sent], dialect: Dialect, large: &BTreeSet<usize>) -> Vec<(Guard, Text)> {
     let (found, asked) = variants(all, dialect);
     let Asked {
         mut atoms,
@@ -214,10 +232,10 @@ fn cases(all: &[&Sent], dialect: Dialect) -> Vec<(Guard, Text)> {
     let call = all[0].query.call().map(String::from);
     let call = call.filter(|_| flush.is_none());
     let is_alone = is_alone(all);
-    for mut variant in found {
+    for (i, mut variant) in found.into_iter().enumerate() {
         let is_too_large =
             |guard: &Guard| guard.cases(&atoms).is_none() && guard.steps(&atoms).is_none();
-        if is_too_large(&variant.guard) {
+        if large.contains(&i) || is_too_large(&variant.guard) {
             // It is sent only if something holds, but the file cannot say what.
             let atom = Atom {
                 subject: TOO_LARGE.into(),

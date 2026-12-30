@@ -54,6 +54,8 @@ pub struct Term {
 pub enum Kind {
     Name(String),
     Null,
+    /// Only in a condition.
+    Undefined,
     Bool(bool),
     Number(String),
     Text(String),
@@ -292,6 +294,8 @@ pub struct Given {
 
 /// Steps to work out one condition of a file.
 const STEPS: usize = 1_000_000;
+/// What is written takes no more than this, so that it can be read for sure.
+const SAFE: usize = STEPS / 2;
 
 impl Given {
     pub fn read(&mut self, op: &Op) -> Result<()> {
@@ -353,6 +357,7 @@ impl Given {
             Kind::Infix(sign @ ("==" | "!="), subject, value) => {
                 let test = match &value.kind {
                     Kind::Null => Test::Null,
+                    Kind::Undefined => Test::Undefined,
                     _ => Test::Is(value.as_code()?),
                 };
                 let is = ask(subject.as_code()?, test);
@@ -494,6 +499,7 @@ fn answer(atom: &Atom, yes: bool, span: Span) -> Term {
     };
     let question = match &atom.test {
         Test::Null => return equals(new(Kind::Null)),
+        Test::Undefined => return equals(new(Kind::Undefined)),
         Test::Is(value) => return equals(Term::code(value, span)),
         Test::Holds(text) if *text == atom.subject => code(text),
         Test::Holds(text) => about("holds", text),

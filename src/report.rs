@@ -245,7 +245,7 @@ fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> 
     let mut given = vec![];
     let mut yes = BTreeSet::new();
     for atom in atoms {
-        let wanted = (atom.test == Test::Null) != much;
+        let wanted = matches!(atom.test, Test::Null | Test::Undefined) != much;
         let is = Guard::from(atom.clone());
         let after = rest.after(&given, &is, wanted).filter(Guard::possible);
         let answer = after.is_some() == wanted;

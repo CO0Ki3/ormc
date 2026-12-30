@@ -1058,7 +1058,7 @@ fn read_expr(term: &Term) -> Result<Expr> {
             }
         }
         K::Hole(why) => ExprKind::Unknown(why.clone()),
-        K::Param(_) | K::Given(_) => {
+        K::Undefined | K::Param(_) | K::Given(_) => {
             return wrong(*place, "this is not for a program");
         }
     };

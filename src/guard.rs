@@ -14,6 +14,8 @@ pub struct Atom {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Test {
     Null,
+    /// Not there at all, in languages that tell this from null.
+    Undefined,
     /// Equal to a constant.
     Is(String),
     /// In what state it is, in a word: `new`.
@@ -131,7 +133,7 @@ const REMEMBERED: usize = 1 << 16;
 /// What decides whether two questions about the same value contradict each other.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// Null.
+    /// Null or undefined.
     Empty,
     /// Equal to what counts as false.
     False,
@@ -147,7 +149,7 @@ enum Kind {
 impl Kind {
     fn of(atom: &Atom) -> Kind {
         match &atom.test {
-            Test::Null => Kind::Empty,
+            Test::Null | Test::Undefined => Kind::Empty,
             Test::Is(value) => match counts_as(value) {
                 Some(true) => Kind::True,
                 Some(false) => Kind::False,
@@ -910,6 +912,35 @@ impl From<Atom> for Guard {
     }
 }
 
+/// The questions in the order in which a file has them. Whoever reads the file works out its
+/// conditions in this order, which can take far more steps than in another one.
+pub struct InFile(Diagram);
+
+impl InFile {
+    pub fn new() -> InFile {
+        InFile(Diagram::new())
+    }
+
+    /// The next questions of the file, of which some can be there already.
+    pub fn add(&mut self, atoms: &[Atom]) {
+        for atom in atoms {
+            self.0.number(atom.clone());
+        }
+    }
+
+    /// Whether a condition takes no more steps than this.
+    pub fn can_have(&mut self, guard: &Guard, steps: usize) -> bool {
+        let own = &mut self.0;
+        own.left = steps;
+        diagram(|from| own.copy(from, guard.0, &mut HashMap::new()));
+        // Only the questions are of use for the next one.
+        own.nodes.truncate(1);
+        own.table.fill(0);
+        own.ands.fill([0; 3]);
+        own.left > 0
+    }
+}
+
 /// Adds the questions that are not there yet.
 pub fn add_new(order: &mut Vec<Atom>, atoms: impl IntoIterator<Item = Atom>) {
     for atom in atoms {
@@ -944,6 +975,7 @@ impl std::fmt::Display for Atom {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match &self.test {
             Test::Null => write!(f, "{} == null", self.subject),
+            Test::Undefined => write!(f, "{} == undefined", self.subject),
             Test::Is(value) => write!(f, "{} == {value}", self.subject),
             Test::Being(state) => write!(f, "{} is {state}", self.subject),
             Test::Holds(text) => write!(f, "{text}"),
@@ -956,6 +988,7 @@ fn answer(atom: &Atom, yes: bool) -> String {
     match &atom.test {
         _ if yes => atom.to_string(),
         Test::Null => format!("{} != null", atom.subject),
+        Test::Undefined => format!("{} != undefined", atom.subject),
         Test::Is(value) => format!("{} != {value}", atom.subject),
         Test::Being(state) => format!("{} is not {state}", atom.subject),
         Test::Holds(text) if text.contains(' ') => format!("!({text})"),
@@ -1100,6 +1133,7 @@ mod tests {
     #[test]
     fn what_equals_a_true_value_is_true() {
         let holds = Guard::atom("s", Test::Holds("s".into()));
+        let undefined = Guard::atom("s", Test::Undefined);
         assert!(!is("s", "1").and(holds.clone().negate()).possible());
         assert!(!is("s", "0").and(holds.clone()).possible());
         // `flag == Boolean.FALSE && !flag`
@@ -1107,10 +1141,12 @@ mod tests {
         assert!(is("s", "FALSE").and(holds.clone()).possible());
         assert!(!is("s", "\"\"").and(holds.clone()).possible());
         assert!(is("s", "\"\"").and(holds.clone().negate()).possible());
+        assert!(!undefined.clone().and(holds.clone()).possible());
+        assert!(!undefined.clone().and(null("s")).possible());
         let mut atoms = BTreeSet::new();
-        holds.or(is("s", "1")).atoms(&mut atoms);
-        // 1, another true value, or a false one.
-        assert_eq!(answers(&atoms).count(), 3);
+        holds.or(is("s", "1")).or(undefined).atoms(&mut atoms);
+        // 1, another true value, undefined or another false value.
+        assert_eq!(answers(&atoms).count(), 4);
     }
 
     #[test]

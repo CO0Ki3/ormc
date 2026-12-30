@@ -20,6 +20,10 @@ const WORDS: [&str; 14] = [
 /// Those of them that can be a function as well, as in `super(a)`: right before a
 /// parenthesis they mean nothing else.
 const FUNCTIONS: [&str; 7] = ["in", "is", "as", "new", "type", "this", "super"];
+/// What is not there at all, in languages that tell this from null.
+const UNDEFINED: &str = "undefined";
+/// Operations whose operands are questions.
+const ASK: [&str; 2] = ["asks", "given"];
 /// Operations that belong to the one before, and have its line if they say no other.
 const GO_ON: [&str; 4] = ["elif", "else", "catch", "finally"];
 
@@ -106,7 +110,12 @@ pub fn unquoted(text: &str) -> Option<String> {
 }
 
 fn name(name: &str, is_free: bool) -> String {
-    match is_name(name) && (is_free || !WORDS.contains(&name)) {
+    // Only a condition has a word for it. In a program it is a name like all others.
+    let is_word = match is_free {
+        true => name == UNDEFINED,
+        false => WORDS.contains(&name),
+    };
+    match is_name(name) && !is_word {
         true => name.into(),
         false => quote(name, '`'),
     }
@@ -254,7 +263,9 @@ impl Writer {
                 (0, _) => " ",
                 _ => ", ",
             });
+            self.asks = ASK.contains(&&*op.name);
             self.arg(arg, span, depth, i == 0);
+            self.asks = false;
         }
         self.when(&op.when, depth);
         if let Some(body) = &op.body {
@@ -377,6 +388,7 @@ impl Writer {
         match &term.kind {
             Kind::Name(text) => self.put(&name(text, self.asks)),
             Kind::Null => self.put("null"),
+            Kind::Undefined => self.put(UNDEFINED),
             Kind::Bool(is) => self.put(&is.to_string()),
             Kind::Number(text) if is_number(text) => self.put(text),
             Kind::Number(text) => self.put(&format!("n{}", quoted(text))),
@@ -887,12 +899,14 @@ impl Parser {
             place,
             ..Op::new(&self.dotted(name)?, self.around)
         };
+        self.asks = ASK.contains(&&*op.name);
         if !ends(self) {
             op.args.push(self.arg()?);
             while self.take(",") {
                 op.args.push(self.arg()?);
             }
         }
+        self.asks = false;
         if !ends(self) {
             return self.expected("a comma, `when`, `{` or the end of the line");
         }
@@ -1106,6 +1120,7 @@ impl Parser {
             Tok::Ticked(name) => name,
             Tok::Name(name) => match &*name {
                 "null" => return Ok(Kind::Null),
+                UNDEFINED if self.asks => return Ok(Kind::Undefined),
                 "true" | "false" => return Ok(Kind::Bool(name == "true")),
                 word if LOGIC.contains(&word) => return self.no_value(at),
                 word if !self.asks && WORDS.contains(&word) => {

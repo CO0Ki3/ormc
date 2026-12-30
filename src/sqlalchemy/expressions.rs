@@ -141,7 +141,7 @@ fn doubt(guard: &Guard) -> Option<String> {
             Test::Holds(text) | Test::Is(text) | Test::Being(text) => {
                 format!("{} {text}", atom.subject)
             }
-            Test::Null => atom.subject.clone(),
+            Test::Null | Test::Undefined => atom.subject.clone(),
         };
         let mut words = text.split_whitespace();
         let word = words.find(|w| is_foreign(w.trim_matches(['(', ')', '!', ','])))?;
