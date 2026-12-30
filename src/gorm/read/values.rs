@@ -10,7 +10,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
     pub(super) fn argument(&mut self, value: &V<'p>) -> Given {
         match value {
             Value::Null | Value::Unit => Given::Null,
-            Value::Unknown(why) => Given::Hole(why.clone()),
+            Value::Unknown(why) => Given::Hole(why.to_string()),
             Value::Function(_) => Given::Hole("a function as a value".into()),
             Value::Symbol(s) => match self.go_type(value).map(|ty| self.go_kind(&ty)) {
                 Some(Kind::List(of, false)) if !is_byte(&of) => Given::List(s.text.clone()),
@@ -360,7 +360,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 }
                 return !asked.is_empty();
             }
-            Value::Unknown(why) => out.push(Cond::Hole(why.clone())),
+            Value::Unknown(why) => out.push(Cond::Hole(why.to_string())),
             Value::List(id) => {
                 let items = self.lists[*id].clone();
                 let structures = |v: &V<'p>| {

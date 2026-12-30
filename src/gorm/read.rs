@@ -566,9 +566,9 @@ impl<'p> Library<'p> for Gorm<'p> {
                 }
             }
             Value::Unknown(why) if FINISH.contains(&name) => {
-                let why = why.clone();
+                let (why, after) = (why.to_string(), me.unknown_after(why, name, &args));
                 me.send_unknown(&why, span);
-                object
+                after
             }
             // The type is somewhere else, but the name and the call fit.
             Value::Symbol(s)
@@ -585,7 +585,7 @@ impl<'p> Library<'p> for Gorm<'p> {
                 if FINISH.contains(&name) {
                     me.send_unknown(&why, span);
                 }
-                Value::Unknown(why)
+                Value::Unknown(why.into())
             }
             Value::Object(o) if CHAIN.contains(&name) || FINISH.contains(&name) => {
                 // `type Store struct { *gorm.DB }`
@@ -747,7 +747,7 @@ impl<'p> Library<'p> for Gorm<'p> {
 
     fn varied(me: &mut Me<'p>, name: &str, before: &V<'p>, new: &V<'p>) -> Option<V<'p>> {
         if let Value::Part(Part::Db(_)) = before {
-            return Some(Value::Unknown(format!("{name} changes in a loop")));
+            return Some(Value::Unknown(format!("{name} changes in a loop").into()));
         }
         me.go_varied(before, new);
         None

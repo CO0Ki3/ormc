@@ -991,7 +991,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             Value::Part(Part::Expr(e)) => e,
             Value::Part(Part::Query(q)) => Expr::Scalar(Box::new(q)),
             Value::Part(Part::Func(path)) => Expr::Hole(format!("func.{}", path.join(".")), span),
-            Value::Unknown(why) => Expr::Hole(why, span),
+            Value::Unknown(why) => Expr::Hole(why.to_string(), span),
             Value::Choice(items) => {
                 let mut all = vec![];
                 for (guard, value) in items {

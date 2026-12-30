@@ -730,8 +730,8 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
 
     /// A function without source that may run the query it gets.
     fn outside_call(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
-        if matches!(object, Value::Unknown(_)) {
-            return object;
+        if let Value::Unknown(why) = &object {
+            return self.unknown_after(why, name, &args);
         }
         let text = self.text(&object);
         self.outside(&format!("{text}.{name}"), args, span)
@@ -756,7 +756,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                 Some(q.with(Guard::ALWAYS, Kind::Columns(vec![e]), span))
             }
             Value::Unknown(why) => {
-                Some(Query::default().with(Guard::ALWAYS, Kind::Hole(why), span))
+                Some(Query::default().with(Guard::ALWAYS, Kind::Hole(why.to_string()), span))
             }
             Value::Choice(items) => {
                 let mut all: Option<Query> = None;

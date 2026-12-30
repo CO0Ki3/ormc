@@ -335,7 +335,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
         let first = values.next().unwrap_or(Value::Unit);
         let text = |me: &Self, why: &str, value: &V<'p>| {
             let why = match value {
-                Value::Unknown(inner) => inner.clone(),
+                Value::Unknown(inner) => inner.to_string(),
                 value => format!("{why} {}", me.text(value)),
             };
             Sql::Hole(why, span)

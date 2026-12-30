@@ -508,7 +508,9 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                             Expr::Tuple(inner.collect())
                         }
                         // What a loop puts into a list of values are values.
-                        Value::Unknown(why) if why == "a loop adds to it" => Expr::Params(why),
+                        Value::Unknown(why) if *why == "a loop adds to it" => {
+                            Expr::Params(why.to_string())
+                        }
                         item => match self.operand(&item, span) {
                             // In a list, `None` is a value like others.
                             Expr::Choice(_) => Expr::Param(self.text(&item)),
@@ -543,7 +545,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                     not,
                 }
             }
-            Value::Unknown(why) => hole(why, span),
+            Value::Unknown(why) => hole(why.to_string(), span),
             value => {
                 // An empty list asks in another way.
                 let any = self.truth(&value);
@@ -1642,7 +1644,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         let args = self.flat(args);
         self.add_guarded(q, &args, span, &mut |me, value| match value {
             Value::Part(Part::Eager(eager)) => Kind::Options(eager.clone()),
-            Value::Unknown(why) => Kind::Hole(why.clone()),
+            Value::Unknown(why) => Kind::Hole(why.to_string()),
             value => Kind::Hole(format!("the option {}", me.text(value))),
         })
     }

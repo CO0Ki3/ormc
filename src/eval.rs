@@ -883,7 +883,49 @@ pub enum Value<'p, P> {
     Function(Closure<'p, P>),
     /// The first one whose condition holds.
     Choice(Vec<(Guard, Value<'p, P>)>),
-    Unknown(String),
+    Unknown(Why),
+}
+
+/// Why a value is not known, and what the code has done with it since. The report only says
+/// why. But `orders.isEmpty()` and `orders.get(0).isPaid()` are different questions, even if
+/// nothing is known about `orders`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Why {
+    why: String,
+    since: String,
+}
+
+impl Why {
+    /// The same after a member, a call or an index.
+    pub fn then(&self, what: &str) -> Why {
+        Why {
+            why: self.why.clone(),
+            since: clip(format!("{}{what}", self.since)),
+        }
+    }
+}
+
+impl std::ops::Deref for Why {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.why
+    }
+}
+
+impl From<String> for Why {
+    fn from(why: String) -> Why {
+        Why {
+            why,
+            since: String::new(),
+        }
+    }
+}
+
+impl From<&str> for Why {
+    fn from(why: &str) -> Why {
+        why.to_string().into()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1266,7 +1308,7 @@ pub fn symbol<'p, P>(text: impl Into<String>) -> Value<'p, P> {
 }
 
 pub fn unknown<'p, P>(why: impl Into<String>) -> Value<'p, P> {
-    Value::Unknown(why.into())
+    Value::Unknown(why.into().into())
 }
 
 impl<'p, L: Library<'p>> Interpreter<'p, L> {
@@ -1735,6 +1777,22 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         L::result(self, callee, value, text)
     }
 
+    /// `(1, name)`
+    pub fn arguments(&self, args: &Args<'p, L::Part>) -> String {
+        let args: Vec<_> = args.iter().map(|(_, v)| self.text(v)).collect();
+        format!("({})", args.join(", "))
+    }
+
+    /// What comes out if a method of an unknown value is called.
+    pub fn unknown_after(
+        &self,
+        why: &Why,
+        name: &str,
+        args: &Args<'p, L::Part>,
+    ) -> Value<'p, L::Part> {
+        Value::Unknown(why.then(&format!(".{name}{}", self.arguments(args))))
+    }
+
     /// A call with its arguments and its object.
     fn call_text(&self, callee: Callee<'p>, (vars, this): &Given<'p, L::Part>) -> String {
         // The order of a map is another one each time.
@@ -1951,7 +2009,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let args = args.into_iter().map(|v| (None, v)).collect();
                 self.call(callee, None, args)
             }
-            Value::Unknown(why) => Value::Unknown(why),
+            Value::Unknown(why) => {
+                let args = args.into_iter().map(|v| (None, v)).collect();
+                Value::Unknown(why.then(&self.arguments(&args)))
+            }
             // A function that comes from the caller.
             other => {
                 let args = args.into_iter().map(|v| (None, v)).collect();
@@ -2917,7 +2978,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     false => some.join(" or "),
                 }
             }
-            Value::Unknown(why) => format!("unknown ({why})"),
+            Value::Unknown(Why { why, since }) => format!("unknown ({why}){since}"),
         })
     }
 
@@ -3752,7 +3813,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     false => symbol("size"),
                 }
             }
-            Value::Unknown(_) => object.clone(),
+            Value::Unknown(why) => Value::Unknown(why.then(&format!(".{name}"))),
             other => {
                 let text = self.text(other);
                 let known = L::symbol_member(self, &text, name);

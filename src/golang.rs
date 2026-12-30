@@ -2134,7 +2134,10 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             let text = format!("{}[{}]", self.text(object), self.text(index));
             let text = text.replace(" ..< ", ":");
             return Some(match object {
-                Value::Unknown(_) => object.clone(),
+                Value::Unknown(why) => {
+                    let at = format!("[{}]", self.text(index).replace(" ..< ", ":"));
+                    Value::Unknown(why.then(&at))
+                }
                 _ => match self.go_type(object) {
                     Some(ty) => self.go_typed(&ty, &text),
                     None => symbol(text),
@@ -2157,7 +2160,10 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     _ => None,
                 }
             }
-            Value::Unknown(_) => Some(object.clone()),
+            Value::Unknown(why) => {
+                let at = format!("[{}]", self.text(index));
+                Some(Value::Unknown(why.then(&at)))
+            }
             // One of several results.
             Value::Symbol(s) => {
                 let ty = self.library.go().known.borrow().get(&s.text).cloned();

@@ -304,7 +304,10 @@ impl<'p, L: Python<'p>> Interpreter<'p, L> {
         }
         let Value::List(id) = object else {
             return match object {
-                Value::Unknown(_) => Some(object.clone()),
+                Value::Unknown(why) => {
+                    let at = format!("[{}]", self.text(index));
+                    Some(Value::Unknown(why.then(&at)))
+                }
                 _ => None,
             };
         };
@@ -427,7 +430,7 @@ impl<'p, L: Python<'p>> Interpreter<'p, L> {
                 }
                 self.python_symbol(object, name, args, span)
             }
-            Value::Unknown(why) => Value::Unknown(why),
+            Value::Unknown(why) => self.unknown_after(&why, name, &args),
             Value::Literal(Literal::Text(text)) if args.is_empty() => {
                 Value::Literal(Literal::Text(match name {
                     "lower" | "casefold" => text.to_lowercase(),
@@ -712,7 +715,7 @@ impl<'p, L: Python<'p>> Interpreter<'p, L> {
                 }
             }
             ("(default)", 2) => match first_or() {
-                Value::Unknown(why) if why == MISSING => second?,
+                Value::Unknown(why) if *why == MISSING => second?,
                 value => value,
             },
             ("except", _) => symbol("the exception"),

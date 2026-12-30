@@ -24,7 +24,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
             }
             Value::Unit if role == Role::Bound => Sql::Param("undefined".into()),
             Value::Unit => Sql::Nothing,
-            Value::Unknown(why) => hole(why),
+            Value::Unknown(why) => hole(why.to_string()),
             Value::Part(Part::Sql(sql)) => self.grown(sql),
             Value::Part(Part::Table(source)) => Sql::Table(source),
             Value::Part(Part::Query(id)) => self.embedded(id),
@@ -175,7 +175,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
                 let all = all.collect();
                 let holes = rest.iter().map(|v| {
                     let why = match v {
-                        Value::Unknown(why) => why.clone(),
+                        Value::Unknown(why) => why.to_string(),
                         v => format!("what {} has", self.text(v)),
                     };
                     (Guard::ALWAYS, why)
@@ -190,7 +190,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
                 holes: vec![(
                     Guard::ALWAYS,
                     match value {
-                        Value::Unknown(why) => why.clone(),
+                        Value::Unknown(why) => why.to_string(),
                         value => format!("what {} has", self.text(value)),
                     },
                 )],
@@ -217,7 +217,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
     pub(super) fn values_of(&mut self, value: &V<'p>, span: Span) -> Fields {
         let Some((members, rest)) = self.js_members(value) else {
             let why = match value {
-                Value::Unknown(why) => why.clone(),
+                Value::Unknown(why) => why.to_string(),
                 value => format!("which columns {} has", self.text(value)),
             };
             return Fields {
@@ -232,7 +232,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
         }
         for value in rest {
             let why = match &value {
-                Value::Unknown(why) => why.clone(),
+                Value::Unknown(why) => why.to_string(),
                 value => format!("which columns {} has", self.text(value)),
             };
             fields.holes.push((Guard::ALWAYS, why));

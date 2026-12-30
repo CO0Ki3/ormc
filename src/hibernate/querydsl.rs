@@ -1341,7 +1341,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             Value::Part(_) | Value::Type(_) | Value::Function(_) => {
                 Expr::Hole(format!("{} as a value", self.text(value)))
             }
-            Value::Unknown(why) => Expr::Hole(why.clone()),
+            Value::Unknown(why) => Expr::Hole(why.to_string()),
         }
     }
 
@@ -1401,6 +1401,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             Value::Type(ty) if ty == "Specification" => self.spec_static(name, &args),
             Value::Type(ty) => self.static_call(&ty, name, args, span),
             Value::Unknown(why) => {
+                let after = self.unknown_after(&why, name, &args);
                 // What it does with every element, it does to an unknown number of them.
                 if args.iter().any(|(_, v)| matches!(v, Value::Function(_))) {
                     self.enter_loop();
@@ -1418,7 +1419,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 if sends.contains(&name) {
                     self.send_unknown(&why, span);
                 }
-                Value::Unknown(why)
+                after
             }
             Value::Symbol(_) if name == "applyPagination" && args.len() == 2 => {
                 self.paginate(&args, span)

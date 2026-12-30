@@ -123,7 +123,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 L::leaves(self, o);
                 self.symbol_call(object, name, args, span)
             }
-            Value::Unknown(why) => Value::Unknown(why),
+            Value::Unknown(why) => self.unknown_after(&why, name, &args),
             Value::Null => unknown(format!("{name}() of null")),
             _ => self.symbol_call(object, name, args, span),
         }

@@ -1225,6 +1225,26 @@ const NAMED: &str = "package shop; import jakarta.persistence.EntityManager;
     class OwnImpl implements Own { EntityManager em;
         public void own(String name) { em.createQuery(\"select c from Cart c\").getResultList(); } }";
 
+/// `all.isEmpty()` and `all.get(0).isOpen()` are not the same question, although nothing is
+/// known about `all`.
+#[test]
+fn what_comes_from_something_unknown_differs() {
+    let shop = "package shop; class Shop { Carts carts; EntityManager em;
+        List<Cart> odd() { return new JPASQLQuery<>(em, t).select(QCart.cart).from(QCart.cart).fetch(); }
+        @Transactional public void first() {
+            List<Cart> all = odd();
+            if (all.isEmpty()) throw new IllegalStateException();
+            if (all.get(0).isOpen()) carts.count(); }
+        @Transactional public void only() {
+            List<Cart> all = odd();
+            if (all.size() == 1) { if (!all.get(0).isOpen()) carts.count(); } } }";
+    let text = order(&[("Cart.java", NAMED), ("Shop.java", shop)]);
+    for line in [6, 9] {
+        let sent = format!("Shop.java:{line}  select count(*) from cart c1_0");
+        assert!(text.contains(&sent), "{text}");
+    }
+}
+
 /// Nobody knows whether a loop has a round, so a list that it fills can be empty.
 #[test]
 fn a_list_that_a_loop_fills_can_be_empty() {

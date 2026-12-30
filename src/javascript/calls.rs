@@ -376,7 +376,10 @@ impl<'p, L: Script<'p>> Interpreter<'p, L> {
         self.each(function, &mut |me, function| match function {
             Value::Function(_) => me.apply(&function, args.clone()),
             Value::Part(ref part) if L::js(part).is_none() => me.apply(&function, args.clone()),
-            Value::Unknown(why) => Value::Unknown(why),
+            Value::Unknown(why) => {
+                let args = args.iter().map(|v| (None, v.clone())).collect();
+                Value::Unknown(why.then(&me.arguments(&args)))
+            }
             _ => {
                 let args = args.iter().map(|v| (None, v.clone())).collect();
                 me.js_opaque(name, args, span)
@@ -472,10 +475,10 @@ impl<'p, L: Script<'p>> Interpreter<'p, L> {
                 return self.computed(format!("{name}() of nothing"));
             }
             Value::Unknown(why) => {
-                let why = why.clone();
+                let after = self.unknown_after(why, name, &args);
                 // Functions that it gets may still send something.
                 self.js_opaque(name, args, span);
-                return Value::Unknown(why);
+                return after;
             }
             Value::Symbol(s) => match s.text.as_str() {
                 "Object" => return self.js_object_call(name, args, span),
@@ -1069,7 +1072,7 @@ impl<'p, L: Script<'p>> Interpreter<'p, L> {
                 if let Some(to) = to.filter(|to| !only_reads(to)) {
                     let why = format!("{to} gets the list and may change it");
                     let known =
-                        |v: &Value<'p, L::Part>| matches!(v, Value::Unknown(w) if *w == why);
+                        |v: &Value<'p, L::Part>| matches!(v, Value::Unknown(w) if **w == why);
                     if !self.lists[id].iter().any(|(_, v)| known(v)) {
                         let adds = Test::Holds(format!("{to} adds to the list"));
                         let guard = self.path.clone().and(Guard::atom(to, adds));

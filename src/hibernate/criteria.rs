@@ -105,7 +105,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 Some(out)
             }
             Value::Symbol(_) | Value::Object(_) | Value::Constant(..) => open(self.text(value)),
-            Value::Unknown(why) => open(why.clone()),
+            Value::Unknown(why) => open(why.to_string()),
             _ => None,
         }
     }

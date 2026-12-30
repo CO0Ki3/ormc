@@ -315,7 +315,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
     }
 
     pub(super) fn association(&mut self, chain: usize, args: &Args<'p, Part<'p>>) -> V<'p> {
-        let unknown = |why: &str| Value::Unknown(why.to_string());
+        let unknown = |why: &str| Value::Unknown(why.into());
         let name = match args.first() {
             Some((_, Value::Literal(Literal::Text(name)))) => name.clone(),
             _ => return unknown("the name of an association"),
@@ -324,7 +324,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             return unknown("the model of an association");
         };
         let Some(path) = self.path(ty, &name).filter(|p| p.len() == 1) else {
-            return Value::Unknown(format!("the association {name}"));
+            return Value::Unknown(format!("the association {name}").into());
         };
         let (relation, to) = path.into_iter().next().expect("one");
         let object = self.object(ty, "the model".into(), false);

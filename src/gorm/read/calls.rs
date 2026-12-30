@@ -506,7 +506,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         match value {
             Value::Part(Part::Clause(all)) => all.to_vec(),
             Value::Part(Part::Expr(_)) => vec![StepKind::Hole("an expression as an order".into())],
-            Value::Unknown(why) => vec![StepKind::Order(vec![Piece::Open(why.clone())])],
+            Value::Unknown(why) => vec![StepKind::Order(vec![Piece::Open(why.to_string())])],
             value => vec![StepKind::Order(self.go_pieces(value))],
         }
     }
