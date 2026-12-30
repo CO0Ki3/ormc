@@ -134,8 +134,14 @@ impl Statements for Query {
 
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         let mut all = BTreeSet::new();
-        self.steps.atoms(&mut all);
+        self.steps.guards(&mut |guard| guard.atoms(&mut all));
         out.extend(all.into_iter().filter(|a| !self.fine.contains(&a.subject)));
+    }
+
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        let null = |subject: &String| Guard::atom(subject, Test::Null);
+        let fine = self.fine.iter().map(null).fold(Guard::ALWAYS, Guard::and);
+        self.steps.guards(&mut |guard| see(&guard.within(&fine)));
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> Statement {

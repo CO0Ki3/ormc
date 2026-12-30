@@ -26,6 +26,14 @@ pub struct Sent {
 pub trait Statements {
     fn atoms(&self, out: &mut BTreeSet<Atom>);
 
+    /// The conditions of its parts, which can be about less than all of its questions when
+    /// it is known that it is sent.
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        let mut atoms = BTreeSet::new();
+        self.atoms(&mut atoms);
+        atoms.into_iter().for_each(|atom| see(&Guard::from(atom)));
+    }
+
     /// Adds what an annotation around the query asks for. Few libraries need it.
     fn lock(&mut self, _mode: &str) {}
 

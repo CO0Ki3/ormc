@@ -325,10 +325,10 @@ impl Query {
         Query { clauses }
     }
 
-    pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    pub fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         self.visit(&mut |seen| {
             if let Seen::Guard(guard) = seen {
-                guard.atoms(out);
+                see(guard);
             }
         });
     }

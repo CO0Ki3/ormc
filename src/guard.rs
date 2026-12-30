@@ -112,6 +112,9 @@ struct Known {
 /// billions of them.
 const WAYS: usize = 1000;
 
+/// A condition with a longer text than this is cut.
+const ROOM_FOR_TEXT: usize = 500;
+
 /// People can read this many cases of a condition.
 const FEW: usize = 8;
 /// Steps to put the questions of one condition into another order.
@@ -619,6 +622,34 @@ impl Diagram {
         }
     }
 
+    /// The answers without which it never holds, in the order of the questions.
+    fn sure(
+        &self,
+        id: u32,
+        known: &mut HashMap<u32, BTreeSet<(u32, bool)>>,
+    ) -> BTreeSet<(u32, bool)> {
+        if id <= ALWAYS {
+            return BTreeSet::new();
+        }
+        if let Some(sure) = known.get(&id) {
+            return sure.clone();
+        }
+        let node = self.at(id);
+        let mut sure = match (node.no, node.yes) {
+            (NEVER, yes) => self.sure(yes, known),
+            (no, NEVER) => self.sure(no, known),
+            (no, yes) => {
+                let (no, yes) = (self.sure(no, known), self.sure(yes, known));
+                no.intersection(&yes).copied().collect()
+            }
+        };
+        if node.no == NEVER || node.yes == NEVER {
+            sure.insert((node.atom, node.no == NEVER));
+        }
+        known.insert(id, sure.clone());
+        sure
+    }
+
     /// All ways to answer the questions so that it holds, or one more than `WAYS`.
     fn all_ways(&self, id: u32) -> Vec<Vec<(Atom, bool)>> {
         let mut out = vec![];
@@ -778,6 +809,42 @@ impl Guard {
         match self.ordered(order) {
             Some((mut own, id)) => own.text(id),
             None => format!("one of more than {WAYS} cases"),
+        }
+    }
+
+    /// The same if it is short. Of a long condition only what always has to be so, and how
+    /// much more there is.
+    pub fn brief(&self, order: &[Atom]) -> String {
+        let Some((mut own, id)) = self.ordered(order) else {
+            return self.text(order);
+        };
+        let mut ways = vec![];
+        own.ways(id, &mut vec![], &mut ways);
+        if ways.len() <= FEW * FEW {
+            let text = own.text(id);
+            if text.len() <= ROOM_FOR_TEXT {
+                return text;
+            }
+        }
+        let mut asked = BTreeSet::new();
+        own.support(place(id), &mut HashSet::new(), &mut asked);
+        let sure = own.sure(id, &mut HashMap::new());
+        let mut text = String::new();
+        let mut shown = 0;
+        for (atom, yes) in &sure {
+            let next = answer(&own.atoms[*atom as usize], *yes);
+            if shown > 0 && text.len() + next.len() > ROOM_FOR_TEXT {
+                continue;
+            }
+            let and = if shown > 0 { " && " } else { "" };
+            text = text + and + &next;
+            shown += 1;
+        }
+        match (shown, asked.len() - shown) {
+            (_, 0) => text,
+            (0, more) => format!("one of many cases holds, which depend on {more} conditions"),
+            (_, 1) => format!("{text}, and one more condition"),
+            (_, more) => format!("{text}, and {more} more conditions"),
         }
     }
 

@@ -23,6 +23,10 @@ impl Statements for Drizzled {
         self.query.atoms(out);
     }
 
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        Guards::guards(&self.query, see);
+    }
+
     fn same(&self, other: &dyn Statements) -> bool {
         let other = other
             .as_any()

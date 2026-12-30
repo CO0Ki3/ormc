@@ -4031,12 +4031,13 @@ pub fn readable(pieces: &[Piece]) -> String {
 }
 
 /// Finds the conditions of a text.
-pub fn piece_atoms(pieces: &[Piece], out: &mut BTreeSet<Atom>) {
+/// Every condition in a text.
+pub fn piece_guards(pieces: &[Piece], see: &mut dyn FnMut(&Guard)) {
     for piece in pieces {
         if let Piece::Join(items, _) | Piece::Choice(items) = piece {
             for (guard, pieces) in items {
-                guard.atoms(out);
-                piece_atoms(pieces, out);
+                see(guard);
+                piece_guards(pieces, see);
             }
         }
     }

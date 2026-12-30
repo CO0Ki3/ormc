@@ -163,7 +163,7 @@ sql.tests_left_out 3
 
 @Orders:42 sql.statement OrderQueries.Search when email != null or not `is open` {
   for postgresql
-  partial
+  partial 12
   asks holds(page, `page.isPaged()`)
   text "SELECT \"o\".id\n"
   text "FROM orders AS o"

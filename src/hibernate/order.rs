@@ -345,7 +345,7 @@ impl<'a> Lines<'a> {
         let sent = if alone.is_empty() { sent } else { &alone };
         let (all, asked) = variants(sent, self.dialect);
         let count = all.len();
-        let is_many = count > MANY || asked.is_partial;
+        let is_many = count > MANY || asked.too_many.is_some();
         let longest = all.iter().map(|v| v.statement.sql.len()).max();
         let mut out = vec![];
         for variant in all {
@@ -600,6 +600,10 @@ struct Alone(Rc<dyn Statements>);
 impl Statements for Alone {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         self.0.atoms(out);
+    }
+
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.0.guards(see);
     }
 
     fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {

@@ -134,7 +134,11 @@ pub struct Hibernate {
 
 impl Statements for Hibernate {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.query.atoms(out);
+        self.guards(&mut |guard| guard.atoms(out));
+    }
+
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.query.guards(see);
     }
 
     fn lock(&mut self, mode: &str) {
@@ -197,7 +201,11 @@ struct Cleanup {
 
 impl Statements for Cleanup {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.of.atoms(out);
+        self.guards(&mut |guard| guard.atoms(out));
+    }
+
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.of.guards(see);
     }
 
     fn reach(&self, yes: &BTreeSet<Atom>) -> Reach {

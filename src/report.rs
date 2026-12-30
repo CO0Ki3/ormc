@@ -122,6 +122,8 @@ pub struct Variant {
     pub when: String,
     /// The same as a condition.
     pub guard: Guard,
+    /// It is sent in other cases as well, and there are too many of them to say when.
+    pub is_open: bool,
     /// How often it is sent, in words, if that is not once.
     pub first: String,
     pub statement: Statement,
@@ -134,8 +136,8 @@ pub struct Variant {
 pub struct Asked {
     /// In the order in which the code asks, or in that of the file.
     pub atoms: Vec<Atom>,
-    /// There were too many of them to try all cases.
-    pub is_partial: bool,
+    /// How many of them change the statement, if those are too many to try all cases.
+    pub too_many: Option<usize>,
 }
 
 pub fn is_many(atoms: &[Atom]) -> bool {
@@ -169,7 +171,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let mut all = BTreeSet::new();
     // As far as a file says it.
     let mut order: Vec<Atom> = vec![];
-    let mut is_partial = false;
+    let mut too_many: Option<usize> = None;
     for one in sent {
         let mut atoms = BTreeSet::new();
         one.query.atoms(&mut atoms);
@@ -189,10 +191,12 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
             // The same statement can be a page or not.
             let own = notes.entry(key.clone()).or_default();
             own.extend(one.query.notes(yes, dialect));
+            let is_open = one.query.text().is_some_and(|text| text.is_open());
             let Some((guard, .., more)) = found.iter_mut().find(|(_, _, known, _)| *known == key)
             else {
-                return found.push((when, statement, key, false));
+                return found.push((when, statement, key, is_open));
             };
+            *more |= is_open;
             // The ways to one place can have little to do with each other. Then the
             // condition for all of them soon has no end.
             if !*more {
@@ -207,7 +211,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         };
         if let Some(text) = one.query.text() {
             add_new(&mut order, text.order().iter().cloned());
-            is_partial |= text.is_partial();
+            too_many = too_many.max(text.too_many());
             if text.is_whole() && one.guard.possible() {
                 // All answers give the same.
                 see(&BTreeSet::new(), one.guard.clone());
@@ -231,11 +235,39 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         };
         if atoms.len() <= TRY {
             answers(&atoms).for_each(&mut add);
+            all.extend(atoms);
+            continue;
+        }
+        // Most questions only say when it is sent. What they say of the statement is known by
+        // then, so only the others can change it.
+        let shape = shape(one);
+        let when = |yes: &BTreeSet<Atom>| {
+            shape.iter().fold(one.guard.clone(), |all, atom| {
+                let guard = Guard::from(atom.clone());
+                all.and(match yes.contains(atom) {
+                    true => guard,
+                    false => guard.negate(),
+                })
+            })
+        };
+        let mut add = |guard: Guard, yes: BTreeSet<Atom>| {
+            if guard.possible() && one.query.exists(&yes, dialect) {
+                see(&yes, guard);
+            }
+        };
+        if shape.len() <= TRY {
+            for some in answers(&shape) {
+                let guard = when(&some);
+                // It wants to know the answers to all questions, and any that fit will do.
+                let yes = extreme(&guard, &atoms, false);
+                add(guard, yes);
+            }
         } else {
-            is_partial = true;
+            too_many = too_many.max(Some(shape.len()));
             // As little as possible is asked for, or as much.
             for much in [false, true] {
-                add(extreme(&one.guard, &atoms, much));
+                let yes = extreme(&one.guard, &atoms, much);
+                add(when(&yes), yes);
             }
         }
         all.extend(atoms);
@@ -243,12 +275,10 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let always = |sent: &&Sent| sent.guard == Guard::ALWAYS;
     let single = found.len() == 1 && sent.iter().any(always);
     add_new(&mut order, in_order(&all));
-    // It is also sent in more cases than its condition says.
-    is_partial |= found.iter().any(|(.., more)| *more);
-    let variants = found.into_iter().map(|(guard, statement, key, _)| {
+    let variants = found.into_iter().map(|(guard, statement, key, is_open)| {
         let (when, guard) = match single || guard == Guard::ALWAYS {
             true => (String::new(), Guard::ALWAYS),
-            false if is_many(&order) => (guard.text(&order), guard),
+            false if is_many(&order) => (guard.brief(&order), guard),
             false => {
                 let ways = simple(&guard, &all);
                 (describe(&ways), Guard::any(&ways))
@@ -257,6 +287,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         Variant {
             when,
             guard,
+            is_open,
             first: firsts.remove(&key).unwrap_or_default(),
             then: then.remove(&key).unwrap_or_default(),
             notes: notes.remove(&key).into_iter().flatten().collect(),
@@ -265,7 +296,19 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     });
     let variants = variants.collect();
     let atoms = order;
-    (variants, Asked { atoms, is_partial })
+    (variants, Asked { atoms, too_many })
+}
+
+/// The questions that can still change a statement when it is sent.
+fn shape(one: &Sent) -> BTreeSet<Atom> {
+    let mut shape = BTreeSet::new();
+    let mut seen = HashSet::new();
+    one.query.guards(&mut |guard| {
+        if seen.insert(guard.clone()) {
+            guard.within(&one.guard).atoms(&mut shape);
+        }
+    });
+    shape
 }
 
 /// Answers that do not contradict each other or the condition of the query. What is null
@@ -452,7 +495,6 @@ fn calls_together(calls: &[Vec<&Sent>], program: &Program, dialect: Dialect) -> 
 fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>) -> (String, bool) {
     let mut out = String::new();
     let (variants, asked) = variants(all, dialect);
-    let conditions = asked.atoms.len();
     let statements = variants.iter().flat_map(|v| {
         let loads = v.then.iter().map(|load| &load.statement);
         std::iter::once(&v.statement).chain(loads)
@@ -469,8 +511,13 @@ fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>)
     }
     let mut before: &[Load] = &[];
     for variant in ends(&variants, shown) {
+        let open = if variant.is_open {
+            ", or in other cases"
+        } else {
+            ""
+        };
         if !variant.when.is_empty() {
-            let _ = writeln!(out, "  if {}", variant.when);
+            let _ = writeln!(out, "  if {}{open}", variant.when);
         }
         if !variant.first.is_empty() {
             let _ = writeln!(out, "  {}", variant.first);
@@ -490,8 +537,10 @@ fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>)
     for note in notes {
         let _ = writeln!(out, "  note: {note}");
     }
-    if shown < variants.len() || conditions > TRY || asked.is_partial {
+    if let Some(conditions) = asked.too_many {
         let _ = writeln!(out, "  and more, depending on {conditions} conditions");
+    } else if shown < variants.len() {
+        let _ = writeln!(out, "  and {} more", variants.len() - shown);
     }
     let mut told = HashSet::new();
     for (why, span) in holes {

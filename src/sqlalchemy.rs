@@ -118,7 +118,11 @@ struct Sql {
 
 impl Statements for Sql {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.query.atoms(out);
+        self.guards(&mut |guard| guard.atoms(out));
+    }
+
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.query.guards(see);
     }
 
     fn ir(&self) -> String {
@@ -146,7 +150,11 @@ struct Fetch {
 
 impl Statements for Fetch {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.of.query.atoms(out);
+        self.guards(&mut |guard| guard.atoms(out));
+    }
+
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.of.query.guards(see);
     }
 
     fn exists(&self, yes: &BTreeSet<Atom>, dialect: Dialect) -> bool {

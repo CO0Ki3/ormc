@@ -15,8 +15,10 @@ pub struct Text {
     dialect: Option<Dialect>,
     /// Every question that it depends on, in the order of the file.
     order: Vec<Atom>,
-    /// There are more cases than the file has.
-    is_partial: bool,
+    /// How many questions change it, if there are more cases than the file has.
+    too_many: Option<usize>,
+    /// It is also sent in other cases that nobody could write down.
+    is_open: bool,
     /// The method that sends it, if nobody wrote a query. Nothing in it if there are several.
     call: Option<String>,
     /// The code around such a call decides whether it is sent.
@@ -165,8 +167,12 @@ impl Text {
             && self.notes.iter().all(|(guard, _)| *guard == Guard::ALWAYS)
     }
 
-    pub fn is_partial(&self) -> bool {
-        self.is_partial
+    pub fn too_many(&self) -> Option<usize> {
+        self.too_many
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.is_open
     }
 
     pub fn is_alone(&self) -> bool {
@@ -224,7 +230,7 @@ fn cases_with(all: &[&Sent], dialect: Dialect, large: &BTreeSet<usize>) -> Vec<(
     let (found, asked) = variants(all, dialect);
     let Asked {
         mut atoms,
-        is_partial,
+        too_many,
     } = asked;
     let mut named = vec![];
     let mut out = vec![];
@@ -259,7 +265,8 @@ fn cases_with(all: &[&Sent], dialect: Dialect, large: &BTreeSet<usize>) -> Vec<(
         let text = Text {
             dialect: (call.as_deref() != Some(NOTE)).then_some(dialect),
             order,
-            is_partial,
+            too_many,
+            is_open: variant.is_open,
             call: call.clone(),
             is_alone,
             flush: flush.clone(),
@@ -466,7 +473,8 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
     let Text {
         dialect,
         order,
-        is_partial,
+        too_many,
+        is_open,
         call,
         is_alone,
         flush,
@@ -493,8 +501,12 @@ fn statement(one: &Sent, text: &Text, given: &mut Given) -> std::result::Result<
     if let Some(dialect) = dialect.filter(|_| note.is_none()) {
         body.push(new("for").arg(Term::code(dialect.name(), *span)));
     }
-    if *is_partial {
-        body.push(new("partial"));
+    body.extend(too_many.map(|count| {
+        let count = Term::new(Kind::Number(count.to_string()), *span);
+        new("partial").arg(count)
+    }));
+    if *is_open {
+        body.push(new("open"));
     }
     let call = call.iter().filter(|_| note.is_none());
     body.extend(call.map(|name| match name.is_empty() {
@@ -691,8 +703,20 @@ pub fn read(op: &Op, given: &Given, database: &mut Option<Dialect>) -> Result<Se
             "asks" => {}
             "partial" => {
                 op.has_no(true, true)?;
+                let [count] = op.args("NUMBER")?;
+                let count = match &count.value(op.place)?.kind {
+                    Kind::Number(count) => count.parse().ok(),
+                    _ => None,
+                };
+                if count.is_none() {
+                    return op.wrong("expected the number of questions");
+                }
+                text.too_many = count;
+            }
+            "open" => {
+                op.has_no(true, true)?;
                 op.args::<0>("")?;
-                text.is_partial = true;
+                text.is_open = true;
             }
             "call" => {
                 op.has_no(true, true)?;

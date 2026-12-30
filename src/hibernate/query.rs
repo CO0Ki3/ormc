@@ -149,10 +149,10 @@ pub enum Op {
 }
 
 impl Query {
-    pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    pub fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         for clause in &self.clauses {
-            clause.guard.atoms(out);
-            clause.kind.exprs().into_iter().for_each(|e| e.atoms(out));
+            see(&clause.guard);
+            clause.kind.exprs().into_iter().for_each(|e| e.guards(see));
         }
     }
 
@@ -350,13 +350,13 @@ impl Expr {
         }
     }
 
-    pub fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    pub fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         match self {
-            Expr::Query(query) => query.atoms(out),
-            Expr::Choice(items) => items.iter().for_each(|(guard, _)| guard.atoms(out)),
+            Expr::Query(query) => query.guards(see),
+            Expr::Choice(items) => items.iter().for_each(|(guard, _)| see(guard)),
             _ => {}
         }
-        self.parts().into_iter().for_each(|e| e.atoms(out));
+        self.parts().into_iter().for_each(|e| e.guards(see));
     }
 
     /// `and`, `or` and `not` go on without an operand that is not there.
@@ -398,7 +398,7 @@ mod tests {
         ]);
         let both = Expr::Call(Op::And, vec![maybe, Expr::Param("b".into())]);
         let mut atoms = BTreeSet::new();
-        both.atoms(&mut atoms);
+        both.guards(&mut |guard| guard.atoms(&mut atoms));
         assert!(matches!(both.choose(&atoms), Expr::Param(b) if b == "b"));
         let present = both.choose(&BTreeSet::new());
         assert!(matches!(present, Expr::Call(Op::And, items) if items.len() == 2));

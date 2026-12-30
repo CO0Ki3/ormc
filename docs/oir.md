@@ -222,7 +222,8 @@ or `when false` if the place never sends anything.
 | `flush "at the end of the transaction"` | no line of the code sends it: it is what waits until then. The place is where that happens. |
 | `times "for each of carts"` | how often the statement is sent, in words, if not once |
 | `asks a, b == null` | the statement also depends on these questions, though no part says so |
-| `partial` | there are more cases than the file has |
+| `partial 12` | there are more cases than the file has, since so many questions change the statement |
+| `open` | it is also sent in other cases, which are too many to write down |
 
 ```oir
 @Orders:12 sql.statement OrderRepository.findByStatus when status != null {
@@ -263,7 +264,7 @@ or `when false` if the place never sends anything.
 ```
 
 `sql.note FUNCTION, "what to know"` is about a function and not about a statement, so the
-report shows it on its own. `asks`, `partial` and `hole` can stand inside.
+report shows it on its own. `asks`, `partial`, `open` and `hole` can stand inside.
 
 ```oir
 @Orders:60 sql.note CartService.rename, "nobody saves cart" when cart != null
@@ -317,8 +318,8 @@ sql.tests_left_out 12
 ```
 
 ormc writes one statement for each case, and cuts it in front of its clauses so that it can
-be read. If there are more than eight questions it tries two cases, as in its report, and
-says `partial`. `asks` is there if a question changes nothing, or if the report would show
+be read. If more than eight questions change the statement it tries two cases, as in its
+report, and says `partial`. `asks` is there if a question changes nothing, or if the report would show
 the questions in another order. A file by hand needs neither.
 
 ### prog

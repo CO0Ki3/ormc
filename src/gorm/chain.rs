@@ -2,7 +2,7 @@
 //! them, are only there under a condition.
 
 use super::model::{Model, Relation};
-use crate::golang::{Piece, piece_atoms};
+use crate::golang::{Piece, piece_guards};
 use crate::guard::{Atom, Guard};
 use crate::program::Span;
 use std::collections::BTreeSet;
@@ -230,14 +230,14 @@ pub enum Cond {
 
 /// A part whose conditions can get an answer.
 pub trait Open: Sized {
-    fn atoms(&self, out: &mut BTreeSet<Atom>);
+    fn guards(&self, see: &mut dyn FnMut(&Guard));
     /// Without what is not there.
     fn choose(&self, yes: &BTreeSet<Atom>) -> Self;
 }
 
 impl<T: Open> Open for Vec<T> {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.iter().for_each(|one| one.atoms(out));
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.iter().for_each(|one| one.guards(see));
     }
 
     fn choose(&self, yes: &BTreeSet<Atom>) -> Self {
@@ -246,8 +246,8 @@ impl<T: Open> Open for Vec<T> {
 }
 
 impl<T: Open> Open for Option<T> {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.iter().for_each(|one| one.atoms(out));
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.iter().for_each(|one| one.guards(see));
     }
 
     fn choose(&self, yes: &BTreeSet<Atom>) -> Self {
@@ -256,8 +256,8 @@ impl<T: Open> Open for Option<T> {
 }
 
 impl Open for Piece {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        piece_atoms(std::slice::from_ref(self), out);
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        piece_guards(std::slice::from_ref(self), see);
     }
 
     fn choose(&self, yes: &BTreeSet<Atom>) -> Self {
@@ -275,9 +275,9 @@ impl Open for Piece {
 }
 
 impl Open for Name {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.0.atoms(out);
-        self.1.atoms(out);
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        see(&self.0);
+        self.1.guards(see);
     }
 
     fn choose(&self, yes: &BTreeSet<Atom>) -> Self {
@@ -293,13 +293,13 @@ fn answer(guard: &Guard, yes: &BTreeSet<Atom>) -> Guard {
 }
 
 impl Open for Number {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         match self {
             Number::Known(_) => {}
-            Number::Open(_, more) => more.atoms(out),
+            Number::Open(_, more) => see(more),
             Number::Choice(items) => items.iter().for_each(|(guard, one)| {
-                guard.atoms(out);
-                one.atoms(out);
+                see(guard);
+                one.guards(see);
             }),
         }
     }
@@ -317,21 +317,21 @@ impl Open for Number {
 }
 
 impl Open for Arg {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         match self {
-            Arg::Items(items) => items.atoms(out),
+            Arg::Items(items) => items.guards(see),
             Arg::Text(text, args) => {
-                text.atoms(out);
-                args.atoms(out);
+                text.guards(see);
+                args.guards(see);
             }
-            Arg::Query(steps) => steps.atoms(out),
+            Arg::Query(steps) => steps.guards(see),
             Arg::If(guard, one) => {
-                guard.atoms(out);
-                one.atoms(out);
+                see(guard);
+                one.guards(see);
             }
             Arg::Choice(items) => items.iter().for_each(|(guard, one)| {
-                guard.atoms(out);
-                one.atoms(out);
+                see(guard);
+                one.guards(see);
             }),
             _ => {}
         }
@@ -359,22 +359,22 @@ fn given(args: &[Arg], yes: &BTreeSet<Atom>) -> Vec<Arg> {
 }
 
 impl Open for Cond {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         match self {
             Cond::Text {
                 text, args, names, ..
             } => {
-                text.atoms(out);
-                args.atoms(out);
-                names.iter().for_each(|(_, arg)| arg.atoms(out));
+                text.guards(see);
+                args.guards(see);
+                names.iter().for_each(|(_, arg)| arg.guards(see));
             }
-            Cond::Equal(_, arg, _) | Cond::Compare(_, _, arg) | Cond::In(_, arg) => arg.atoms(out),
+            Cond::Equal(_, arg, _) | Cond::Compare(_, _, arg) | Cond::In(_, arg) => arg.guards(see),
             Cond::If(guard, one) => {
-                guard.atoms(out);
-                one.atoms(out);
+                see(guard);
+                one.guards(see);
             }
-            Cond::And(all) | Cond::Or(all) | Cond::Not(all) => all.atoms(out),
-            Cond::Group(steps) => steps.atoms(out),
+            Cond::And(all) | Cond::Or(all) | Cond::Not(all) => all.guards(see),
+            Cond::Group(steps) => steps.guards(see),
             Cond::Hole(_) => {}
         }
     }
@@ -443,10 +443,10 @@ impl Cond {
 }
 
 impl Open for Rows {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         for (guard, row) in &self.rows {
-            guard.atoms(out);
-            row.values.atoms(out);
+            see(guard);
+            row.values.guards(see);
         }
     }
 
@@ -467,9 +467,9 @@ impl Open for Rows {
 }
 
 impl Open for Value {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.there.atoms(out);
-        self.arg.atoms(out);
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        see(&self.there);
+        self.arg.guards(see);
     }
 
     fn choose(&self, yes: &BTreeSet<Atom>) -> Self {
@@ -482,15 +482,15 @@ impl Open for Value {
 }
 
 impl Open for Run {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
         match self {
-            Run::Query(rows) => rows.atoms(out),
-            Run::Create { rows, .. } | Run::Delete(rows) => rows.atoms(out),
+            Run::Query(rows) => rows.guards(see),
+            Run::Create { rows, .. } | Run::Delete(rows) => rows.guards(see),
             Run::Update {
                 values: Values::Rows(rows),
                 ..
-            } => rows.atoms(out),
-            Run::Pluck(text) => text.atoms(out),
+            } => rows.guards(see),
+            Run::Pluck(text) => text.guards(see),
             _ => {}
         }
     }
@@ -517,32 +517,32 @@ impl Open for Run {
 }
 
 impl Open for Step {
-    fn atoms(&self, out: &mut BTreeSet<Atom>) {
-        self.guard.atoms(out);
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        see(&self.guard);
         match &self.kind {
-            StepKind::Model(rows) => rows.atoms(out),
+            StepKind::Model(rows) => rows.guards(see),
             StepKind::Table(text, args)
             | StepKind::SelectText(text, args)
             | StepKind::Raw(text, args) => {
-                text.atoms(out);
-                args.atoms(out);
+                text.guards(see);
+                args.guards(see);
             }
-            StepKind::Select(names) | StepKind::Omit(names) => names.atoms(out),
-            StepKind::Where(_, conds) | StepKind::Having(conds) => conds.atoms(out),
-            StepKind::JoinTable(_, conds) => conds.atoms(out),
-            StepKind::Group(text) | StepKind::Order(text) => text.atoms(out),
-            StepKind::Limit(n) | StepKind::Offset(n) => n.atoms(out),
+            StepKind::Select(names) | StepKind::Omit(names) => names.guards(see),
+            StepKind::Where(_, conds) | StepKind::Having(conds) => conds.guards(see),
+            StepKind::JoinTable(_, conds) => conds.guards(see),
+            StepKind::Group(text) | StepKind::Order(text) => text.guards(see),
+            StepKind::Limit(n) | StepKind::Offset(n) => n.guards(see),
             StepKind::Join { text, args, on, .. } => {
-                text.atoms(out);
-                args.atoms(out);
-                on.atoms(out);
+                text.guards(see);
+                args.guards(see);
+                on.guards(see);
             }
             StepKind::Conflict(conflict) => {
-                conflict.updates.iter().for_each(|(_, arg)| arg.atoms(out));
+                conflict.updates.iter().for_each(|(_, arg)| arg.guards(see));
             }
-            StepKind::Run(run) => run.atoms(out),
-            StepKind::Named(cond) => cond.atoms(out),
-            StepKind::OrderEither(_, down) => down.atoms(out),
+            StepKind::Run(run) => run.guards(see),
+            StepKind::Named(cond) => cond.guards(see),
+            StepKind::OrderEither(_, down) => see(down),
             StepKind::Distinct
             | StepKind::OrderColumn { .. }
             | StepKind::Unscoped

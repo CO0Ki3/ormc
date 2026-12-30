@@ -420,6 +420,10 @@ impl Statements for Own {
         self.query.atoms(out);
     }
 
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        self.query.guards(see);
+    }
+
     fn reach(&self, yes: &BTreeSet<Atom>) -> Reach {
         self.query.reach(yes)
     }
