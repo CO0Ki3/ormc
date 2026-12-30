@@ -4,6 +4,8 @@ mod golang;
 mod gorm;
 mod guard;
 mod hibernate;
+#[allow(dead_code)]
+mod javascript;
 mod jvm;
 mod names;
 mod oir;

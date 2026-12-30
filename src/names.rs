@@ -1,5 +1,6 @@
 //! Finds what a name in the source stands for.
 
+use crate::javascript::modules::{Found, Modules, is_script};
 use crate::program::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,6 +35,8 @@ pub struct Names<'p> {
     /// What was asked before. The same questions come up all the time.
     lineages: RefCell<HashMap<usize, Vec<usize>>>,
     meanings: RefCell<HashMap<*const File, HashMap<String, Option<usize>>>>,
+    /// Those of JavaScript, where a name means what an import says.
+    pub scripts: Modules<'p>,
 }
 
 pub fn last(path: &str) -> &str {
@@ -65,6 +68,7 @@ impl<'p> Names<'p> {
             modules: HashMap::new(),
             lineages: RefCell::default(),
             meanings: RefCell::default(),
+            scripts: Modules::new(files),
         };
         for &file in files {
             names.add(&file.types, file, None);
@@ -254,6 +258,16 @@ impl<'p> Names<'p> {
     }
 
     fn find_type(&self, file: &File, name: &str) -> Option<Type<'p>> {
+        if is_script(&file.path) {
+            let Found::Type(name, from) =
+                self.scripts.find_type(self.scripts.known(file)?, name)?
+            else {
+                return None;
+            };
+            let ids = self.by_name.get(name)?.iter().map(|id| self.types[*id]);
+            let mut top = ids.filter(|t| t.outer.is_none());
+            return top.find(|t| std::ptr::eq(t.file, from));
+        }
         if let Some((from, name)) = self.origin(file, name, 0)
             && let Some(ids) = self.by_name.get(name)
         {
@@ -282,20 +296,25 @@ impl<'p> Names<'p> {
 
     /// The only class that implements it, or itself.
     pub fn implementation(&self, ty: Type<'p>) -> Option<Type<'p>> {
-        if ty.decl.kind != TypeKind::Interface {
-            return Some(ty);
+        let mut ty = ty;
+        // Types that extend another one of the same name can go around in a circle.
+        for _ in 0..20 {
+            if ty.decl.kind != TypeKind::Interface {
+                return Some(ty);
+            }
+            // Another interface can have the same name.
+            let all = self.children.get(&*ty.decl.name)?.iter();
+            let is_one = |id: &&usize| {
+                let parents = self.parents(self.types[**id]);
+                parents.iter().any(|parent| parent.id == ty.id)
+            };
+            let mut all = all.filter(is_one);
+            match (all.next(), all.next()) {
+                (Some(only), None) => ty = self.types[*only],
+                _ => return None,
+            }
         }
-        // Another interface can have the same name.
-        let all = self.children.get(&*ty.decl.name)?.iter();
-        let is_one = |id: &&usize| {
-            let parents = self.parents(self.types[**id]);
-            parents.iter().any(|parent| parent.id == ty.id)
-        };
-        let mut all = all.filter(is_one);
-        match (all.next(), all.next()) {
-            (Some(only), None) => self.implementation(self.types[*only]),
-            _ => None,
-        }
+        None
     }
 
     pub fn parents(&self, ty: Type<'p>) -> Vec<Type<'p>> {
