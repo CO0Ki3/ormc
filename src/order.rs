@@ -78,12 +78,12 @@ only has it if `ormc --order --emit sql` has written it.
 
 /// What `ormc --order` prints.
 pub fn report(program: &Program, orders: &[Order], about: &[String], tests: usize) -> String {
-    if orders.is_empty() {
-        return NONE.into();
-    }
     let mut out = String::new();
     for line in about {
         let _ = writeln!(out, "{line}\n");
+    }
+    if orders.is_empty() {
+        return out + NONE;
     }
     out.push_str(ABOUT);
     let places = Places::new(program, orders);

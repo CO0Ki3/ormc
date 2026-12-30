@@ -522,3 +522,23 @@ fn calls_run_once_and_are_never_dropped() {
     );
     assert_eq!(kotlin("x = -a.b()"), "set x = -a.b()");
 }
+
+#[test]
+fn kotlin_that_the_grammar_cannot_read() {
+    let code = "package shop
+annotation class Check(val groups: Array<KClass<*>> = [])
+@Table(name = \"orders\", indexes = [ ])
+class Order
+    (
+    val id: Long,
+) {
+    fun f() = id
+}
+";
+    let file = parse("Order.kt", code, FileId(0)).unwrap();
+    assert_eq!(file.errors, []);
+    let order = file.types.iter().find(|t| t.name == "Order").unwrap();
+    assert_eq!((order.functions.len(), order.fields.len()), (1, 1));
+    assert_eq!(order.functions[0].span.line, 8);
+    assert_eq!(order.annotations[0].args.len(), 2);
+}

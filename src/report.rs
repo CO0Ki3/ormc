@@ -74,7 +74,7 @@ pub fn find_all(program: &Program) -> Found {
     sent.extend(crate::sqlalchemy::find(program));
     sent.extend(crate::gorm::find(program));
     sent.extend(crate::drizzle::find(program));
-    let about = match sent.is_empty() {
+    let mut about = match sent.is_empty() {
         true => vec![],
         false => {
             let mut about = crate::hibernate::other_versions(&program.settings.hibernate);
@@ -82,7 +82,32 @@ pub fn find_all(program: &Program) -> Found {
             about
         }
     };
+    about.extend(unread(program));
     Found { sent, about, tests }
+}
+
+/// More files than this are only counted.
+const UNREAD: usize = 5;
+
+/// Says which files have code that could not be read. What it sends is not in the report,
+/// and nothing else would say so.
+pub fn unread(program: &Program) -> Option<String> {
+    let files = program.files.iter();
+    let first: Vec<Span> = files.filter_map(|f| f.errors.first().copied()).collect();
+    let places = first.iter().take(UNREAD).map(|span| place(program, *span));
+    let places = places.collect::<Vec<_>>().join(", ");
+    let count = match first.len() {
+        0 => return None,
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    };
+    let more = match first.len().saturating_sub(UNREAD) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some(format!(
+        "Some code in {count} could not be read, and its queries may be missing: {places}{more}"
+    ))
 }
 
 /// More conditions than this give too many statements to list.
@@ -822,6 +847,26 @@ pub(crate) mod tests {
     const SHOP: &str = "package shop; import jakarta.persistence.*;
         @Entity class Order { @Id Long id; @OneToMany(mappedBy = \"order\") List<Line> lines; }
         @Entity class Line { @Id Long id; @ManyToOne(fetch = FetchType.LAZY) Order order; }";
+
+    #[test]
+    fn code_that_cannot_be_read_is_named() {
+        let mut program = Program::default();
+        for name in ["A", "B", "C", "D", "E", "F", "G"] {
+            let id = FileId(program.files.len() as u32);
+            let code = "package shop;\nclass A { void f( } }";
+            let file = parse(&format!("{name}.java"), code, id).unwrap();
+            program.files.push(file);
+        }
+        let said = "Some code in 7 files could not be read, and its queries may be missing: \
+                    A.java:2, B.java:2, C.java:2, D.java:2, E.java:2 and 2 more";
+        assert_eq!(unread(&program).as_deref(), Some(said));
+        // The files are not there any more in a file with statements.
+        assert_eq!(find_all(&program).about, [said]);
+        program.files.truncate(1);
+        let said = unread(&program).unwrap();
+        assert!(said.starts_with("Some code in 1 file could") && said.ends_with(": A.java:2"));
+        assert_eq!(unread(&Program::default()), None);
+    }
 
     #[test]
     fn a_note_tells_that_a_page_is_cut_in_memory() {

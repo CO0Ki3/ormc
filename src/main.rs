@@ -173,6 +173,7 @@ impl Input {
         let tests = tests + self.found.tests;
         orders.append(&mut self.orders);
         let mut about = hibernate::other_versions(&self.program.settings.hibernate);
+        about.extend(report::unread(&self.program));
         let given = self.found.about.iter();
         about.extend(
             given

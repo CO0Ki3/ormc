@@ -40,7 +40,7 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
-pub use text::readable;
+pub use text::{name, readable};
 use text::{number_js, unescape_js};
 
 mod expressions;

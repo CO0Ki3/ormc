@@ -7,8 +7,10 @@ use tree_sitter::{InputEdit, Point, Tree};
 /// the text stays in its place.
 ///
 /// It reads ``sql<number>`a` `` as two comparisons and `await a<B>(c)` as `(await a)(c)`.
-/// It knows neither the type `import("./a").B` nor a `&` between tags, nor that a line
-/// may start with `in_year`. None of them means anything when the code runs.
+/// It knows neither the type `import("./a").B` nor a `&` between tags or in what they are
+/// given, nor `export type *`, nor that a line may start with `in_year`. None of them means
+/// anything when the code runs. It also takes the names `using` and `unique` for words of
+/// the language, so they get others, which `name` turns back.
 pub fn readable(text: &str, parser: &mut Parser) -> (String, Tree) {
     let mut text = without_type_imports(text);
     let mut tree = parser.parse(&text, None).expect("no limit was set");
@@ -28,6 +30,12 @@ pub fn readable(text: &str, parser: &mut Parser) -> (String, Tree) {
                     changed.push(at - 1..at);
                 }
             }
+            for (range, new) in misread(&bytes) {
+                if !is_text(root, range.start) {
+                    bytes[range.clone()].copy_from_slice(new);
+                    changed.push(range);
+                }
+            }
         }
         let (is_whole, language) = (!root.has_error(), root.language());
         let id = |kind, is_named| language.id_for_node_kind(kind, is_named);
@@ -44,10 +52,7 @@ pub fn readable(text: &str, parser: &mut Parser) -> (String, Tree) {
             let useless = match node.kind() {
                 "&" if is_whole => None,
                 "template_string" => type_args_before(&bytes, start).map(|from| from..start),
-                "&" if node.parent().is_some_and(|n| n.is_error())
-                    && bytes.get(start + 1) == Some(&b' ')
-                    && inside_tags(node) =>
-                {
+                "&" if node.parent().is_some_and(|n| n.is_error()) && inside_tags(node) => {
                     Some(node.byte_range())
                 }
                 "call_expression" => {
@@ -144,7 +149,46 @@ fn is_text(root: Node, at: usize) -> bool {
 
 fn inside_tags(node: Node) -> bool {
     let mut parents = std::iter::successors(Some(node), Node::parent);
-    parents.any(|n| n.kind() == "jsx_element")
+    parents.any(|n| matches!(n.kind(), "jsx_element" | "jsx_attribute"))
+}
+
+/// Names that the grammar takes for words of the language, and what they are called instead.
+const NAMES: [(&str, &str); 2] = [("using", "usin$"), ("unique", "uniqu$")];
+
+/// The name that stood here before `readable`.
+pub fn name(text: &str) -> &str {
+    let known = NAMES.iter().find(|(_, new)| *new == text);
+    known.map_or(text, |(old, _)| old)
+}
+
+/// Where names and `export type *` stand that the grammar cannot read, and what to write
+/// there. It is as long, so all the rest stays in its place.
+fn misread(text: &[u8]) -> Vec<(std::ops::Range<usize>, &'static [u8])> {
+    let mut found: Vec<(std::ops::Range<usize>, &'static [u8])> = vec![];
+    let mut at = 0;
+    while at < text.len() {
+        if !is_name(text[at] as char) {
+            at += 1;
+            continue;
+        }
+        let length = text[at..].iter().take_while(|b| is_name(**b as char));
+        let end = at + length.count();
+        let after = text[end..].trim_ascii_start();
+        let before = text[..at].trim_ascii_end();
+        let new = match &text[at..end] {
+            // `using file = open()` is what the word is for.
+            b"using" if !after.first().is_some_and(|b| is_name(*b as char)) => Some(NAMES[0].1),
+            // Behind it stands a type in `f<unique symbol>`.
+            b"unique" if before.ends_with(b"<") && !after.starts_with(b"symbol") => {
+                Some(NAMES[1].1)
+            }
+            b"type" if before.ends_with(b"export") && after.starts_with(b"*") => Some("    "),
+            _ => None,
+        };
+        found.extend(new.map(|new| (at..end, new.as_bytes())));
+        at = end;
+    }
+    found
 }
 
 /// `import("./a").B` as `import_______.B`, where it is a type.
@@ -158,7 +202,7 @@ fn without_type_imports(text: &str) -> String {
         let (call, after) = call.split_at(end);
         let last = out.trim_end();
         let word = last.rsplit(|c| !is_name(c)).next().unwrap_or("");
-        let is_type = matches!(word, "typeof" | "as" | "extends" | "readonly")
+        let is_type = matches!(word, "typeof" | "keyof" | "as" | "extends" | "readonly")
             || last.ends_with(['<', '|', '&'])
             || last.ends_with([':', ',', '['])
                 && after.starts_with('.')

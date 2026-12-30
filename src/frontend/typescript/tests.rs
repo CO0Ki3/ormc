@@ -680,3 +680,23 @@ fn errors_have_a_line() {
     let file = parse("a.ts", "f();\nfunction g() { a.b(; }", FileId(0)).unwrap();
     assert_eq!(file.errors[0].line, 2);
 }
+
+#[test]
+fn what_the_grammar_cannot_read_is_no_error() {
+    for code in [
+        "const a = <A src=\"/x?h=1&w=2\" />;",
+        "const a = <b title=\"P&L x\">Avg P&L: x</b>;",
+        "for (let i = 0; i < unique.length; i += 1) { f(i); }",
+        "const [using, setUsing] = f(); g(using); using.push(1);",
+        "export type * from './a'; const x = 1;",
+        "type T = { t: (k: keyof import('@/a').M) => string };",
+    ] {
+        let file = parse("a.tsx", code, FileId(0)).unwrap();
+        assert_eq!(file.errors, [], "{code}");
+    }
+    let code = "const using = f(); g(using.length < unique.length);";
+    let file = parse("a.ts", code, FileId(0)).unwrap();
+    let text = format!("{file:?}");
+    assert!(text.contains("\"using\"") && text.contains("\"unique\""));
+    assert!(!text.contains('$'), "{text}");
+}

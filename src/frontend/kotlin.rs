@@ -1,6 +1,39 @@
 use super::java::binary;
 use super::*;
 
+/// The text with what the grammar does not know written in another way. It is as long, and
+/// every line stays where it is.
+///
+/// It takes `(` on the line below `class Shop` for something else than the constructor, and
+/// knows no empty list, which only annotations have: `indexes = []`.
+pub fn known(text: &str) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    let is_name = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 128;
+    let mut line = 0;
+    for end in text.match_indices('\n').map(|(at, _)| at) {
+        let own = text[line..end].trim_end();
+        let next = end + 1 + text[end + 1..].len() - text[end + 1..].trim_start().len();
+        let last = own.rsplit(' ').next().unwrap_or("");
+        let is_class = own.strip_suffix(last).is_some_and(|before| {
+            let before = before.trim();
+            before == "class" || before.ends_with(" class")
+        });
+        if is_class && last.bytes().all(is_name) && bytes.get(next) == Some(&b'(') {
+            let from = line + own.len();
+            bytes[from..=next].rotate_right(1);
+        }
+        line = end + 1;
+    }
+    for (at, _) in text.match_indices('[') {
+        let after = text[at + 1..].trim_start();
+        if text[..at].trim_end().ends_with('=') && after.starts_with(']') {
+            bytes[at] = b'0';
+            bytes[text.len() - after.len()] = b' ';
+        }
+    }
+    String::from_utf8(bytes).expect("only whole characters were moved")
+}
+
 pub fn file(s: &Source, root: Node) -> File {
     let mut file = File {
         path: s.path.into(),

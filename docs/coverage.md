@@ -13,6 +13,11 @@ A **hole** is a part of a statement that ormc did not understand. It looks like
 it has none. That does not have to mean that it is right, so random ones were compared with
 their source as well.
 
+If a part of a file cannot be read, the report names the file at its top. The queries in that
+part may be missing, and those around it can have a wrong function. In the public repositories
+that ormc was tested with, this is so for 296 of 149,000 files in Java and Kotlin, and for about
+150 of 350,000 in TypeScript and JavaScript.
+
 ## Hibernate and Spring Data
 
 ### What is loaded after a query
@@ -228,7 +233,7 @@ It does not report, and gives no hole for:
   queries on a real SQLAlchemy 2.0.59. ormc predicts the same statements for 445 of the
   459 on MySQL and for 442 on PostgreSQL. It reports the others as not understood. For 68
   more functions, which change objects, it also predicts when each statement is sent.
-- In 288 public repositories it finds about 72,500 queries and understands 90% of them in
+- In 288 public repositories it finds about 74,500 queries and understands 90% of them in
   full, or 80% if every repository counts the same. 29,600 of them are in one repository, where
   a few functions that send something are called from very many places. Without it, 85% are
   understood. The work was based on these repositories, so expect less from others.

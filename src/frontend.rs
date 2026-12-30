@@ -37,7 +37,14 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
             false => text.into(),
         };
         let tree = parser.parse(&*known, None).expect("no limit was set");
-        (text.into(), tree)
+        match path.ends_with(".kt") && tree.root_node().has_error() {
+            true => {
+                let text = kotlin::known(text);
+                let tree = parser.parse(&text, None).expect("no limit was set");
+                (text, tree)
+            }
+            false => (text.into(), tree),
+        }
     };
     let text = &text;
     let source = Source { path, text, id };
@@ -77,7 +84,7 @@ struct Source<'a> {
 
 impl<'a> Source<'a> {
     fn text(&self, node: Node) -> &'a str {
-        &self.text[node.byte_range()]
+        typescript::name(&self.text[node.byte_range()])
     }
 
     fn span(&self, node: Node) -> Span {
