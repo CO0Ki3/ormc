@@ -70,13 +70,65 @@ condition in the code stands on its own. Calls in tests are left out, unless the
 that ormc was asked for. What gets one object by its id is not sent if the session has that
 object already, which the report says once at the top.
 
-If a function changes an object of the session and nobody saves it, the end of the transaction
-writes that. ormc does not print these statements yet, but says so in a note:
+### What a flush writes
+
+If a function changes an object of the session and nobody saves it, Hibernate writes that all
+the same: at the end of the transaction, or before a query that needs the table. ormc prints the
+statements where they are sent, with new children, orphans, collections and versions:
 
 ```
 src/main/java/shop/CartService.java:49 CartService.rename
-  note: it changes owner of cart, which the session has, and that is written at the end of the transaction
+  at the end of the transaction
+  if owner of cart changed
+  update cart set owner=? where id=?
 ```
+
+The other places are `before this query` and `with this flush`, which is a `flush()` or
+`saveAndFlush` in the code. ormc assumes that a new value differs from the old one when it says
+which query makes Hibernate write. If it cannot tell, there is a note.
+
+A helper without a transaction of its own takes part in the one of its caller, so its changes
+stand at the caller. A function with a transaction of its own has them itself.
+
+In a transaction that only reads, `save` has what is still sent, such as an insert that gives
+the id, and a note that the rest is not written. A function that only reads and calls another one
+whose changes get lost like that has a note as well.
+
+### The order
+
+```
+ormc --order src/main
+```
+
+This prints another report. It has a list for each function that has a transaction or that
+nobody in the code calls, with everything that it sends in the order in which it is sent. What
+it calls is in there as well, and each line has the place in the code that causes it:
+
+```
+src/main/java/shop/Checkout.java:35 Checkout.order
+  in one transaction
+  Checkout.java:36  select c1_0.id,c1_0.status from cart c1_0 where c1_0.id=?
+  in a transaction of its own, Journal.write
+    Checkout.java:18  insert into entry (text)
+  before this query
+    if checksStock
+      Checkout.java:37  update cart set status=? where id=?  -- if status of cart changed
+      Checkout.java:39  update product set stock=?,version=? where id=? and version=?  -- for each of products whose stock changed
+  if checksStock
+    Checkout.java:43  select ... from product p1_0 where p1_0.stock<?
+  at the end of the transaction
+    if !checksStock
+      ...
+```
+
+[examples/order](../examples/order) has the code for it. The order is only known for Hibernate. A
+list leaves out what an association loads when the code reads it, and what does not go through
+Hibernate, such as a `JdbcTemplate`. If a function has too much to follow, its list says where it
+ends.
+
+If several objects are changed, the updates stand in the order of the mapping when a merge has
+brought them. Hibernate takes the order in which the code has read them, if they were loaded
+later than their owner.
 
 ### Orders from outside
 
@@ -96,10 +148,15 @@ around some parameters.
 ormc does not report, and gives no hole for:
 
 - an association that is loaded later, when the code reads it,
-- in which order one flush writes what several calls have changed,
 - new objects in one that is deleted, which are stored for a moment,
-- what `@PrePersist` and listeners change, and that nothing is written in a transaction that
-  only reads,
+- what `@PrePersist` and listeners change,
+- what a web application writes of an object that was changed without a transaction. Spring Boot
+  keeps the session for the whole request, unless `spring.jpa.open-in-view` is false,
+- transactions that the code starts itself, other than with a `TransactionTemplate`,
+- code that only a framework calls for a method, such as `loadUserByUsername` of a
+  `UserDetailsService` behind `authenticationManager.authenticate`. It has a list of its own,
+- a change that code without source makes in an object. ormc only knows `BeanUtils.copyProperties`,
+  `modelMapper.map` and the `@MappingTarget` of MapStruct,
 - calls of a repository whose entity is a type parameter, as in a base class for services.
 
 ### How it was checked
@@ -118,11 +175,18 @@ ormc does not report, and gives no hole for:
   each of 31 calls, with the object in up to 14 states. Together with some flows these are
   1,489 functions. ormc predicts 1,382 of them, and reports the other 107 as not understood.
   A service with 49 more functions is recorded too. An independent reader wrote 44 of them.
-- In 522 public repositories it finds about 26,900 such calls outside of tests, and understands
+- 229 more functions are about when something is sent. The recording has the line of the code that
+  sends each statement, or the function whose end does. In 241 of 247 cases ormc has the same
+  statements in the same order. It leaves out what an association loads when the code reads it.
+- In 522 public repositories it finds about 27,600 such calls outside of tests, and understands
   93% of them in full. Of the calls in the source that go to a repository of entities, it
   finds about 95%.
 - Of 30 such calls drawn at random, that reader found 24 right, before the mistakes were fixed.
   After that, a second reader took 35 others and found 28 right. Those mistakes are fixed as well.
+- In the same repositories 3,710 functions change something that nobody saves. Of 36 places with
+  such statements drawn at random, 35 were right, and 36 of 46 lists of `ormc --order`. The one who
+  wrote the code compared these. An independent reader took 36 other lists and found 31 right. In
+  most of the others something was missing without a word. All of these are fixed.
 - In the same repositories it finds about 26,000 queries and understands 86% of
   them in full. The rest have a part marked `/* unknown: ... */` in the statement,
   with the reason below it.

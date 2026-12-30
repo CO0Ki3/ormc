@@ -52,6 +52,7 @@ The entities have to be in there as well.
 ```
 ormc src/main                           # for MySQL
 ormc --database postgresql src/main     # for PostgreSQL
+ormc --order src/main                   # what each method sends, in order
 ormc steps src/main                     # every step from the code to the SQL
 ```
 
@@ -85,8 +86,7 @@ The mistakes in the random ones are fixed, but there will be others.
 - **What ormc does not understand, it says**: the statement has a part like
   `/* unknown: ... */`, with the reason below it.
 - **Some statements are missing without a word**, above all what Hibernate loads later, when the
-  code reads an association, and what listeners, callbacks and triggers do. What Hibernate writes
-  at the end of a transaction, because an object has changed, is only a note.
+  code reads an association, and what listeners, callbacks and triggers do.
 - **Expect less from your own code.** ormc was improved with these repositories.
 
 [docs/coverage.md](docs/coverage.md) has the details for each ORM: what ormc reports, what it
@@ -165,7 +165,6 @@ From this ormc prints four statements, one for each combination of the two condi
 | | |
 | --- | --- |
 | In progress | Drizzle for TypeScript |
-| In progress | What a method sends in order, with the updates at the end of a transaction ([#31](https://github.com/CO0Ki3/ormc/issues/31)) |
 | Next | What is loaded later, and in a loop: N+1 ([#30](https://github.com/CO0Ki3/ormc/issues/30)) |
 | Next | One statement with optional parts instead of one for each case ([#33](https://github.com/CO0Ki3/ormc/issues/33)) |
 | Later | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |

@@ -331,8 +331,8 @@ they send. It follows from the mapping and from the object.
   large with the calls, it is followed again without them, so no query is lost.
 - **A delete by name is no bulk delete.** `deleteByOwner(owner)` loads the rows and deletes them
   one by one. ormc had only printed the select, since the recording took everything back.
-- **What nobody saves gets a note.** The end of the transaction writes it, and that is not
-  followed yet. A report that says nothing there would look complete.
+- **What nobody saves is written all the same.** At first it only had a note. Now it has its
+  statements, see below.
 - **A table again.** Every kind of entity, call and state is compared in both directions: what
   Hibernate sends has to be printed, and what is printed has to be sent in one of the states, or
   in all of them if there is no condition. 885 of 1,120 calls were right at once. Most of the
@@ -362,6 +362,126 @@ saves only had a note if the function also had a call such as `findById`. After
 `findByEmail(email)`, or a function of another service, there was nothing. About 670 more
 functions have that note now. Those in a transaction that only reads have none, since
 Hibernate writes nothing there.
+
+## When a change is written
+
+A change of an object that nobody saves is written by a flush: at the end of the transaction, or
+before a query that needs the table. Most rules about that are not what one would guess, so a
+service with 229 functions is recorded with the line of the code that sends each statement. What
+the recording taught:
+
+- **The order is not the one of the code.** A flush sends all inserts, then the updates in the
+  order in which the objects were loaded, then the rows of collections, and the deletes last. What
+  has left a list is deleted after what the code deletes.
+- **Some inserts cannot wait.** If the database gives the id with the insert, it is sent at once,
+  and all inserts that wait go before it.
+- **A query writes everything or nothing.** If one table of the query is among those that would
+  change, all that waits is written, also for other tables. A query in SQL always does that, since
+  nobody looks at its text. `findById` never does.
+- **A query on another table is not without effect.** Hibernate looks for new objects in lists
+  first, and those get their ids. With `IDENTITY` that is the insert itself, long before the rest.
+- **A flush in a loop writes the round before.** The code in a loop is followed once, so a query
+  above the change has what the round before has left, from the second round on.
+- **A merge makes copies.** A new object in the list of a loaded one is stored itself by a flush,
+  but `save` of the loaded one stores a copy. What the code changes in the new object after that
+  is lost.
+- **A merge empties what the object does not have.** `save` of an object that the code has made
+  with the id of a row takes its lists for the truth. An empty list and none are the same: the
+  stored children of `orphanRemoval` are deleted, also without a cascade, and so are the rows of
+  element collections and join tables. `= new ArrayList<>()` in the class is enough for that.
+- **Several objects are one transaction.** `saveAll` and `deleteAll` go through their objects one by
+  one, but all updates and deletes wait for the end, also if nobody else has opened a transaction.
+- **Collections wait for everything else.** What a query leaves out is loaded in two steps: single
+  objects at once, with all that they lead to, and then the collections, the last one first.
+- **A collection can change its owner.** If the entity has a version and the rows of the collection
+  are its own, there is an update with nothing but the version.
+- **An error decides too.** After an unchecked one nothing is written. A checked one does not stop
+  the commit, unless `rollbackFor` says so. If the code catches the error of another method with a
+  transaction, or of a repository, the transaction is lost all the same. That depends on where the
+  error comes from, so it is a note.
+- **Only a call from outside counts.** A method that calls one of its own class passes by the
+  proxy of Spring, and `REQUIRES_NEW` does nothing.
+- **A transaction that only reads still sends something.** `save` of a new object with `IDENTITY`
+  sends its insert. ormc prints it, and what the database says to that is not recorded. All else
+  waits for a flush that never comes. A `flush()` of the code writes new and deleted objects, but
+  no changes of those that were loaded. A method that reads and is called in a transaction that
+  writes has nothing special, and the other way round everything is lost.
+
+A change is told where it is written, and by one function only. If a function with a transaction
+of its own both loads and changes an object, its own report has that, and those that call it do
+not. Working out what waits has a budget of its own. If that is used up there is a hole, and the
+calls stay as they were.
+
+A function without a transaction takes part in the one of its caller. So ormc looks for the
+functions that change something through their names first: whoever loads an object, through any
+number of other functions, and changes it or gives it to somebody who does.
+
+In the 522 repositories 3,710 functions have such statements, at 4,179 places. 95 of these have a
+part that is not understood, and 146 more have such a part in their condition. Before, there were
+2,931 notes. 188 of them had nothing instead: another function tells it, or the note was wrong, as
+for a list that the mapping does not write. The report has 7% more lines and takes 10% more
+instructions. 25 places send something in a transaction that only reads, and 14 functions call
+one whose changes are lost like that.
+
+What waits is worked out next to the code. If there are too many conditions for both, the function
+is followed once more without that, so no call is lost that was known before.
+
+Of 36 places drawn at random, at most one per repository in each draw, 35 had what their source
+says. In the other one an update stood twice, since a list of loaded objects was saved as a
+whole. The one who wrote the code compared them, so it says less than the check of another
+reader. Small services written for this found more: `Account::close` as a function, `map` over
+rows, a list that a loop fills, and a field that has the name of what it is made from.
+
+## The order of a function
+
+Two readers said that a list of everything a service method sends, in order, would help most in a
+review. The report did not change for that:
+
+- **It is a report of its own.** The usual one says which statements there are, and shows equal
+  ones once. The list says when, so it repeats them for every function. In one report, people who
+  only want the queries would have to look for them. So there is `ormc --order`, and it only
+  costs time if somebody asks for it.
+- **One list for each start.** A function with a transaction has a list, and one that no other
+  function calls. What they call is in there, so all others have none. A function that does nothing
+  but call one of these has none either.
+- **Each line has the place that causes it.** An update at the end of the transaction has the line
+  that changes the object, which is where a reader wants to go. When it is sent is said by the
+  line above: `at the end of the transaction`, `before this query`. Loops and transactions are
+  blocks like that.
+- **Lines are short.** The columns of a select are left out, and a query with more than two forms
+  shows one of them and says how many there are. Those are in the usual report.
+- **Conditions say only what is new.** A line does not repeat the condition of the block around it.
+  After an error nothing is sent, and the head of the report says that once instead of every line.
+- **What is missing is said.** A method that several classes have is followed in each of them, with
+  the class as a condition, if there are no more than three. Otherwise it is a hole, and so is a
+  method of a repository that ormc does not know, and the end of what could be followed.
+- **What an association loads when the code reads it is not there yet**, and the head says so. In
+  the recording these are 38 of 872 statements.
+
+Random lists found more mistakes than random places of the usual report, since a list shows what is
+missing. Of 34 lists 27 were right. An independent reader took 36 others, and 31 of them were. Of the
+last 12, after that was fixed, 9 were. Some of the mistakes were older than the lists, and nobody had
+seen them:
+
+- **A repository can have functions of its own.** `findById(id)` in a `default` method, or in a
+  function in Kotlin that extends the repository, was not followed. Services that only use
+  `getOrThrow(id)` had no list and no note.
+- **Not only a repository gives objects.** What JPQL, SQL or criteria of the code find is in the
+  session as well, and so is what a query in another class gives.
+- **Two interfaces can have the same name.** The class that implements one is not that of the other.
+- **A value can have an effect.** `return ++count;` changes the object, and so does a call inside of
+  `a() | b()`, which ormc does not work out. Both were dropped with the value. A script then tried 187
+  forms of code in Java and Kotlin, with a change in each of them.
+- **A function for unknown code does not have to run.** `names.ifEmpty { throw ... }` was taken for
+  an error in any case, and after an error nothing is written.
+- **Conditions that are cut look the same.** A long one keeps its start and what is different in it.
+- **The text of an error can ask the database**, as in `throw new Missing(carts.findById(id)...)`.
+
+In the 522 repositories 40,035 functions have a list, 26,503 of them with a transaction. Half of
+the lists have at most three lines, and nine of ten at most 16. In 4,180 of them something is not
+understood, mostly since a function has too much to follow. A list can only take the place of
+another one if it has all of its lines. The lists take 78% more instructions than the usual
+report.
 
 ## SQLAlchemy
 
