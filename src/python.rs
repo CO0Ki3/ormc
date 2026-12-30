@@ -7,6 +7,7 @@ use crate::eval::{Args, Interpreter, Library, Value, choice, symbol, unknown};
 use crate::guard::{Guard, Test};
 use crate::names::{Callee, last, parent};
 use crate::program::{BinaryOp, File, Import, Literal, Param, Span, TypeRef};
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 type Val<'p, L> = Value<'p, <L as Library<'p>>::Part>;
@@ -17,6 +18,8 @@ type Entries<'p, P> = Vec<(Guard, Value<'p, P>, Value<'p, P>)>;
 /// What a library for Python has to keep.
 pub struct State<'p, P> {
     pub dicts: Vec<Entries<'p, P>>,
+    /// Those that a text was asked for, in that order.
+    named: RefCell<Vec<usize>>,
     /// How many dictionaries there were before each loop.
     loops: Vec<usize>,
     /// Parameters that say they can be `None`.
@@ -31,6 +34,7 @@ impl<'p, P> State<'p, P> {
     pub fn new() -> State<'p, P> {
         State {
             dicts: vec![],
+            named: RefCell::default(),
             loops: vec![],
             optional: HashSet::new(),
             solid: HashSet::new(),
@@ -40,6 +44,7 @@ impl<'p, P> State<'p, P> {
 
     pub fn reset(&mut self) {
         self.dicts.clear();
+        self.named.borrow_mut().clear();
         self.loops.clear();
         self.optional.clear();
         self.solid.clear();
@@ -48,6 +53,19 @@ impl<'p, P> State<'p, P> {
 
     pub fn enter_loop(&mut self) {
         self.loops.push(self.dicts.len());
+    }
+
+    /// Two of them are not the same in a condition, as in `sent["a"] == 0 and found["a"]`.
+    pub fn dict_text(&self, id: usize) -> String {
+        let mut named = self.named.borrow_mut();
+        let known = named.iter().position(|one| *one == id);
+        match known.unwrap_or_else(|| {
+            named.push(id);
+            named.len() - 1
+        }) {
+            0 => "a dictionary".into(),
+            n => format!("dictionary {}", n + 1),
+        }
     }
 
     pub fn in_loop(&self) -> bool {
@@ -314,7 +332,7 @@ impl<'p, L: Python<'p>> Interpreter<'p, L> {
     ) -> Val<'p, L> {
         let entries = self.entries(dict).unwrap_or_default();
         if entries.len() > L::MANY && !matches!(key, Value::Literal(_)) {
-            let text = format!("a dictionary[{}]", self.text(key));
+            let text = format!("{}[{}]", self.text(dict), self.text(key));
             return match entries.iter().any(|(.., value)| self.is_part(value)) {
                 true => unknown(format!("what {} picks", self.text(key))),
                 false => symbol(text),
@@ -331,7 +349,7 @@ impl<'p, L: Python<'p>> Interpreter<'p, L> {
                 // Any of them could be meant.
                 found = match any_part {
                     true => unknown("a dictionary with names that the code computes"),
-                    false => symbol(format!("a dictionary[{}]", self.text(key))),
+                    false => symbol(format!("{}[{}]", self.text(dict), self.text(key))),
                 };
                 continue;
             }
@@ -513,7 +531,7 @@ impl<'p, L: Python<'p>> Interpreter<'p, L> {
                 self.path = path;
                 Value::Null
             }
-            _ => self.opaque(&format!("a dictionary.{name}"), None, args, span),
+            _ => self.opaque(&format!("{}.{name}", self.text(&object)), None, args, span),
         }
     }
 

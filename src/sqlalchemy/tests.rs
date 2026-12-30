@@ -335,6 +335,21 @@ fn python_decides_about_and_before_the_database() {
 }
 
 #[test]
+fn two_dictionaries_are_two_questions() {
+    let body = |second: &str| {
+        format!(
+            "    done, found = {{}}, {{}}
+    for key in a: done[key] = 0
+    for key in b: found[key] = key.name
+    if done['x'] != 0: return
+    if not {second}['x']: return
+    session.execute(select(Order.id))"
+        )
+    };
+    assert_eq!(sent(&body("found")), ["SELECT orders.id FROM orders"]);
+}
+
+#[test]
 fn a_model_that_nobody_wrote_is_no_value() {
     let ours = sent("    session.query(func.min(Payment.sum)).filter(Payment.day >= a).all()");
     let holes = |sql: &String| sql.matches("/* unknown: what ").count() == 2;

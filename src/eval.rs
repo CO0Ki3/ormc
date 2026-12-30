@@ -1348,6 +1348,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             && self.muted == 0
             && self.steps <= self.limit
             && !exhausted()
+            && self.path.possible()
         {
             self.reached.insert(callee.function);
         }
@@ -1967,10 +1968,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     }
                 }
             }
-            StmtKind::While { test, body, .. } => {
+            StmtKind::While {
+                test,
+                body,
+                at_least_once,
+            } => {
                 self.vary(scope, test.as_ref(), body, stmt.span);
                 L::round(self, "in each round of a loop");
                 self.rounds(scope, |me, round| {
+                    if *at_least_once {
+                        me.stmts(body, round);
+                        test.iter().for_each(|test| drop(me.eval(test, round)));
+                        return;
+                    }
                     let test = test.as_ref().map(|test| me.eval(test, round));
                     if let Some(test) = test
                         && L::CAREFUL
@@ -2248,6 +2258,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             ExprKind::Index { object, index } => {
                 let object = self.eval(object, scope);
                 let index = self.eval(index, scope);
+                let object = self.settle(object);
                 L::set_index(self, &object, &index, value);
             }
             _ => {}

@@ -528,7 +528,7 @@ impl<'p> Library<'p> for SqlAlchemy<'p> {
             Part::Rows(rows) => rows.text.clone(),
             Part::Func(_) => "func".into(),
             Part::Module(path) => path.clone(),
-            Part::Dict(_) => "a dictionary".into(),
+            Part::Dict(id) => me.library.python.dict_text(*id),
             Part::Eager(_) => "a loading option".into(),
             Part::Joined(_) => "a join".into(),
         }
