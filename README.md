@@ -6,43 +6,67 @@ Most ORMs leave no SQL in the source. It shows up in a log once the code runs,
 so a review or a CI job without a database never sees it. ormc is a compiler
 from ORM code to SQL: it needs the source files, and no build, database or test.
 
-```
-ormc src/main
-```
-
-```
-src/main/java/shop/Search.java:50 Search.builder
-  if email != null && status != null
-  select o1_0.id,... from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.email=? and o1_0.status=?
-  if email == null && status != null
-  select o1_0.id,... from orders o1_0 where o1_0.status=?
-  if email != null && status == null
-  select o1_0.id,... from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where c1_0.email=?
-  if email == null && status == null
-  select o1_0.id,... from orders o1_0
-```
-
-That is every statement this method can send:
+From this method:
 
 ```java
-BooleanBuilder where = new BooleanBuilder();
-if (email != null) {
-    where.and(order.customer.email.eq(email));
+List<Order> find(String email, OrderStatus status) {
+    BooleanBuilder where = new BooleanBuilder();
+    if (email != null) {
+        where.and(order.customer.email.eq(email));
+    }
+    if (status != null) {
+        where.and(order.status.eq(status));
+    }
+    return query.selectFrom(order).where(where).orderBy(order.placedAt.desc()).fetch();
 }
-if (status != null) {
-    where.and(order.status.eq(status));
-}
-return queryFactory.selectFrom(order).where(where).fetch();
 ```
 
-**Status:** early. It reads QueryDSL (JPA), the repositories and specifications of
-Spring Data, and JPQL, SQL and criteria given to an entity manager in Java and Kotlin and writes what
-Hibernate 6 sends. In Python it reads SQLAlchemy and writes what version 2.0 sends:
-`select()`, `session.query()` and `Model.query` of Flask-SQLAlchemy, with models in any
-of the usual styles and SQLModel. In Go it reads GORM and writes what version 1.31 sends.
-All of it is for MySQL, or for PostgreSQL with `--database postgresql`. ORMs for
-JavaScript are meant to follow. There is no release yet: build it with
-`cargo build --release`.
+it makes every statement that the method can send, each with its condition:
+
+```
+examples/querydsl/Search.java:20 Search.find
+  if email != null && status != null
+  select o1_0.id,... from orders o1_0 join customer c1_0 on c1_0.id=o1_0.customer_id where c1_0.email=? and o1_0.status=? order by o1_0.placed_at desc
+  if email == null && status != null
+  select o1_0.id,... from orders o1_0 where o1_0.status=? order by o1_0.placed_at desc
+  if email != null && status == null
+  select o1_0.id,... from orders o1_0 join customer c1_0 on c1_0.id=o1_0.customer_id where c1_0.email=? order by o1_0.placed_at desc
+  if email == null && status == null
+  select o1_0.id,... from orders o1_0 order by o1_0.placed_at desc
+```
+
+## Quick start
+
+There is no release yet. To build ormc you need [Rust](https://rustup.rs) and a C compiler.
+
+```
+git clone https://github.com/CO0Ki3/ormc.git
+cd ormc
+cargo build --release
+target/release/ormc examples/querydsl
+```
+
+That prints the statements above. For your own code, give it the folder with the source files.
+The entities have to be in there as well.
+
+```
+ormc src/main                           # for MySQL
+ormc --database postgresql src/main     # for PostgreSQL
+ormc steps src/main                     # every step from the code to the SQL
+```
+
+## Status
+
+ormc is early: it works on real projects, but it does not understand everything yet.
+
+| Language | ORM | Writes what this version sends | |
+| --- | --- | --- | --- |
+| Java, Kotlin | Hibernate, with Spring Data, QueryDSL, JPQL, criteria and native SQL | 6.6 | works |
+| Python | SQLAlchemy, also with SQLModel and Flask-SQLAlchemy | 2.0 | works |
+| Go | GORM | 1.31 | works |
+| TypeScript | Drizzle | | in progress |
+
+All of them are for MySQL and PostgreSQL.
 
 ## How far to trust it
 
@@ -61,8 +85,8 @@ The mistakes in the random ones are fixed, but there will be others.
 - **What ormc does not understand, it says**: the statement has a part like
   `/* unknown: ... */`, with the reason below it.
 - **Some statements are missing without a word**, above all what Hibernate loads later, when the
-  code reads an association, and what listeners, callbacks and triggers do. What Hibernate writes at the end
-  of a transaction, because an object has changed, is only a note.
+  code reads an association, and what listeners, callbacks and triggers do. What Hibernate writes
+  at the end of a transaction, because an object has changed, is only a note.
 - **Expect less from your own code.** ormc was improved with these repositories.
 
 [docs/coverage.md](docs/coverage.md) has the details for each ORM: what ormc reports, what it
@@ -76,8 +100,25 @@ source ─ frontend ─▶ program IR ─ ORM interpreter ─▶ query IR ─ re
          (language)               (ORM)                         (database)
 ```
 
-[examples](examples) shows every step for a few small programs, and `ormc steps PATH`
-does it for your own code.
+[examples](examples) shows every step for a few small programs. Two rules hold throughout:
+
+- What ormc does not understand becomes a visible hole with a reason. It is
+  never dropped, since a query without its filter is a different query.
+- A condition that is only sometimes there keeps the reason it depends on.
+
+### Design
+
+Most of the design comes from compilers. Languages, ORMs and databases are kept apart, so that a
+new one of them does not change the others.
+
+| Idea | In ormc |
+| --- | --- |
+| [Frontends and one IR](docs/decisions.md#two-small-irs-of-our-own) | Every language becomes the same program IR. A new language is a new frontend. |
+| [Symbolic execution](docs/decisions.md#what-only-running-can-tell) | `src/eval.rs` follows both sides of every branch, with symbols instead of values. The conditions are binary decision diagrams (`src/guard.rs`), so equal ones and contradictions are seen at once. |
+| [Strategy](docs/decisions.md#one-interpreter-for-all-orms) | The interpreter knows no ORM. It asks a `Library` what a call means, and each ORM implements that trait. |
+| [Passes](docs/decisions.md#passes-inside-of-hibernate) | A query becomes SQL in small steps: entities, then a tree of tables and joins, then text in the dialect of the database. |
+
+[docs/decisions.md](docs/decisions.md) has the measurements behind the design.
 
 ### Files between the steps: `.oir`
 
@@ -91,8 +132,7 @@ ormc shop.oir                             # go on from the file
 ```
 
 Formats for programs do not know what a query is, and formats for queries describe one that is
-finished. ormc needs what lies between: a query whose parts are only there under a condition. So
-that is what the language is about:
+finished. ormc needs what lies between: a query whose parts are only there under a condition.
 
 ```oir
 oir 1
@@ -111,38 +151,36 @@ file Orders = "Shop/OrderQueries.cs"
 
 From this ormc prints four statements, one for each combination of the two conditions.
 
-- **Every part can have a condition** (`when`) and a place in the source (`@Orders:42`).
-- **What nobody understood is written down** as `hole "reason"`.
-- **It has dialects, like MLIR.** `prog` is for programs and `sql` for statements. They share the
-  syntax and the conditions, and neither has to fit into the other.
+- **Every part can have a condition**, and what nobody understood is written down as
+  `hole "reason"`.
+- **It has dialects, like MLIR**: `prog` for programs and `sql` for statements. Neither has to fit
+  into the other.
 - **It is open to other tools.** The example is from C#, which ormc cannot read. A tool for
   another language only has to write `prog`, and one for another ORM `sql`.
 
-[docs/oir.md](docs/oir.md) is the reference, and says
-[why it looks like this](docs/oir.md#why-it-looks-like-this).
+[docs/oir.md](docs/oir.md) is the reference.
 
-### Design
+## Roadmap
 
-Most of the design comes from compilers. Languages, ORMs and databases are kept apart, so that a
-new one of them does not change the others.
+| | |
+| --- | --- |
+| In progress | Drizzle for TypeScript |
+| In progress | What a method sends in order, with the updates at the end of a transaction ([#31](https://github.com/CO0Ki3/ormc/issues/31)) |
+| Next | What is loaded later, and in a loop: N+1 ([#30](https://github.com/CO0Ki3/ormc/issues/30)) |
+| Next | One statement with optional parts instead of one for each case ([#33](https://github.com/CO0Ki3/ormc/issues/33)) |
+| Later | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |
+| Later | Output for other programs ([#10](https://github.com/CO0Ki3/ormc/issues/10)) |
 
-| Idea | In ormc | More |
-| --- | --- | --- |
-| Frontends and one IR | Every language becomes the same program IR. A new language is a new frontend. | [Two small IRs](docs/decisions.md#two-small-irs-of-our-own) |
-| Symbolic execution | `src/eval.rs` follows both sides of every branch, with symbols instead of values. It runs nothing. | [What only running can tell](docs/decisions.md#what-only-running-can-tell) |
-| Strategy | The interpreter knows no ORM. It asks a `Library` what a call means, and each ORM implements that trait. | [One interpreter for all ORMs](docs/decisions.md#one-interpreter-for-all-orms) |
-| Passes | A query becomes SQL in small steps: entities, then a tree of tables and joins, then text. | [Passes inside of Hibernate](docs/decisions.md#passes-inside-of-hibernate) |
-| A dialect for each database | What MySQL and PostgreSQL spell differently is in one place for each ORM. | [Passes inside of Hibernate](docs/decisions.md#passes-inside-of-hibernate) |
-| Binary decision diagrams | Conditions are kept in `src/guard.rs` so that equal ones are the same node, and a contradiction is seen at once. | |
-| The real ORM as the reference | The rules for the SQL are recorded from the real ORM, and CI compares them again. | [How far to trust it](#how-far-to-trust-it) |
+## Related projects
 
-Two rules hold throughout:
-
-- What ormc does not understand becomes a visible hole with a reason. It is
-  never dropped, since a query without its filter is a different query.
-- A condition that is only sometimes there keeps the reason it depends on.
-
-[docs/decisions.md](docs/decisions.md) has the measurements behind the design.
+- [p6spy](https://github.com/p6spy/p6spy) and
+  [datasource-proxy](https://github.com/jdbc-observations/datasource-proxy) show the SQL of a Java
+  application while it runs. That is what was really sent, but only for the code that did run.
+- [PredLock](https://arxiv.org/abs/2612.07643) also gets the SQL of Spring and JPA projects from
+  the source. It looks for deadlocks with it.
+- [sqlc](https://github.com/sqlc-dev/sqlc) goes the other way: you write SQL, and it makes the code.
+- [SQLGlot](https://github.com/tobymao/sqlglot) parses and translates SQL, so it can go on with
+  what ormc prints.
 
 ## License
 
