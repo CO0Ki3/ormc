@@ -538,11 +538,11 @@ prog.project {
   not make a statement for each case of them.
 - **Nothing is written that cannot be read back**, and never a wrong condition. A function
   with too many conditions to follow has a hole, as in the report.
-- **A condition with more than 1,000 steps is no use to anybody.** The statement then depends
-  on `a condition that is too large to write`, and has a hole that says so. This is the one
-  case in which the report from the file is another one: from memory it says "one of more
-  than 1000 cases", and counts the query as understood. In a list of `sql.order` only the
-  condition of the line says so.
+- **A condition with more than 1,000 steps is no use to anybody.** The file has one case in
+  which the statement is sent, and `open` says that there are others. The report says "or in
+  other cases". In the rare file that would take too long to read with it, the statement
+  depends on `a condition that is too large to write` instead, and has a hole that says so.
+  In a list of `sql.order` only the condition of the line says so.
 - **Several files are one program.** `ormc shop.oir src/main/java` works as well.
 - **A file that cannot be read** gives the line, the column, what was expected and what was
   found.

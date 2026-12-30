@@ -1132,6 +1132,28 @@ mod tests {
     }
 
     #[test]
+    fn a_long_condition_says_what_is_sure() {
+        let name = |n: usize| format!("{}{n}", "a long name ".repeat(4));
+        let all = (0..30)
+            .map(|n| null(&name(n)))
+            .fold(Guard::ALWAYS, Guard::and);
+        let both = all.clone().and(null("x").or(null("y")));
+        let mut order = BTreeSet::new();
+        both.atoms(&mut order);
+        let order: Vec<Atom> = order.into_iter().collect();
+        let text = both.brief(&order);
+        assert!(text.len() < ROOM_FOR_TEXT + 40, "{text}");
+        let shown = text.matches(" == null").count();
+        assert!(
+            text.ends_with(&format!(", and {} more conditions", 32 - shown)),
+            "{text}"
+        );
+        assert!(!text.contains("x == null"), "{text}");
+        let short = null("x").or(null("y"));
+        assert_eq!(short.brief(&order), "x == null || y == null");
+    }
+
+    #[test]
     fn what_a_reader_knows_is_left_out() {
         let order = [("a", Test::Null), ("b", Test::Null)].map(|(name, test)| Atom {
             subject: name.into(),

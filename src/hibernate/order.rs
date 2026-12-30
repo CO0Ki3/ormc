@@ -345,7 +345,8 @@ impl<'a> Lines<'a> {
         let sent = if alone.is_empty() { sent } else { &alone };
         let (all, asked) = variants(sent, self.dialect);
         let count = all.len();
-        let is_many = count > MANY || asked.too_many.is_some();
+        let is_open = all.iter().any(|variant| variant.is_open);
+        let is_many = count > MANY || asked.too_many.is_some() || is_open;
         let longest = all.iter().map(|v| v.statement.sql.len()).max();
         let mut out = vec![];
         for variant in all {

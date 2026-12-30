@@ -445,10 +445,9 @@ fn a_place_that_never_sends_anything_stays() {
     assert_eq!(reported(&text), before);
 }
 
-/// The other statements of a program are worth having all the same, and this one must not
-/// look as if it were always sent.
+/// It is known to be sent in one case, and the report and the file say that there are others.
 #[test]
-fn a_condition_that_nobody_could_use_is_a_hole() {
+fn a_condition_that_nobody_could_use_is_one_case_of_many() {
     // The first half of the questions says nothing without the second, so there are as many
     // steps in between as they have answers.
     let is = |name: &str, i: usize| Guard::atom(format!("{name}{i}"), Test::Null);
@@ -459,9 +458,12 @@ fn a_condition_that_nobody_could_use_is_a_hole() {
     let sent = Found::from(sent);
     let program = Program::default();
     let text = sql::write(&program, &sql::lower(&sent, Dialect::MySql)).unwrap();
-    let start = "sql.statement find when `a condition that is too large to write` {";
-    let hole = r#"hole "a condition that is too large to write" = """#;
-    assert!(text.contains(start) && text.contains(hole), "{text}");
+    assert!(text.contains("when a0 == null and a1 == null"), "{text}");
+    assert!(text.contains("\n  open\n"), "{text}");
+    let before = report(&program, &sent, Dialect::MySql);
+    assert!(before.contains("a0 == null && a1 == null"), "{before}");
+    assert!(before.contains(", or in other cases\n"), "{before}");
+    assert_eq!(reported(&text), before);
     let again = elsewhere(|| {
         let one = input(&text).unwrap();
         sql::write(&one.program, &one.found).unwrap()

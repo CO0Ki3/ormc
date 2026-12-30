@@ -198,6 +198,21 @@ a second reader, and a count in the 522 public repositories say otherwise for mo
 - **What really ran can help, if it is there.** SQL from a log could fill a hole with
   "seen", as an option. A file with source code has to stay enough.
 
+## Many conditions
+
+Two questions are easy to mix up: whether a statement is sent, and what is in it. ormc used
+to count both, and with more than eight conditions it showed two cases and "and more". That
+was the end of 48,000 of 188,000 places in public repositories.
+
+- **Only what changes the statement gives more statements.** The condition of each part is
+  made simpler with what is known once the statement is sent. What is left of its questions
+  are those that can change it. Of the 48,000 places 3,600 have more than eight of them.
+- **A long condition is cut, and never wrong.** The report gives what always has to be so,
+  and how many conditions there are besides. The longest line had six million characters
+  before that. The `.oir` file has all of it.
+- **Too large is one case, not none.** If nobody could use the whole condition, there is one
+  case in which the statement is sent for sure, and "or in other cases".
+
 ## The order that callers ask for
 
 A repository method with a `Pageable` had a hole for its order, and that was the most

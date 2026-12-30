@@ -223,15 +223,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
             if !one.guard.holds(&yes) || !one.query.exists(&yes, dialect) {
                 return;
             }
-            let when = atoms.iter().fold(Guard::ALWAYS, |all, atom| {
-                let guard = Guard::from(atom.clone());
-                all.and(if yes.contains(atom) {
-                    guard
-                } else {
-                    guard.negate()
-                })
-            });
-            see(&yes, when);
+            see(&yes, all_of(&atoms, &yes));
         };
         if atoms.len() <= TRY {
             answers(&atoms).for_each(&mut add);
@@ -241,15 +233,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
         // Most questions only say when it is sent. What they say of the statement is known by
         // then, so only the others can change it.
         let shape = shape(one);
-        let when = |yes: &BTreeSet<Atom>| {
-            shape.iter().fold(one.guard.clone(), |all, atom| {
-                let guard = Guard::from(atom.clone());
-                all.and(match yes.contains(atom) {
-                    true => guard,
-                    false => guard.negate(),
-                })
-            })
-        };
+        let when = |yes: &BTreeSet<Atom>| one.guard.clone().and(all_of(&shape, yes));
         let mut add = |guard: Guard, yes: BTreeSet<Atom>| {
             if guard.possible() && one.query.exists(&yes, dialect) {
                 see(&yes, guard);
@@ -275,28 +259,50 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let always = |sent: &&Sent| sent.guard == Guard::ALWAYS;
     let single = found.len() == 1 && sent.iter().any(always);
     add_new(&mut order, in_order(&all));
-    let variants = found.into_iter().map(|(guard, statement, key, is_open)| {
-        let (when, guard) = match single || guard == Guard::ALWAYS {
-            true => (String::new(), Guard::ALWAYS),
-            false if is_many(&order) => (guard.brief(&order), guard),
-            false => {
-                let ways = simple(&guard, &all);
-                (describe(&ways), Guard::any(&ways))
+    let is_many = is_many(&order);
+    let variants = found
+        .into_iter()
+        .map(|(mut guard, statement, key, mut is_open)| {
+            if is_many && guard.cases(&order).is_none() && guard.steps(&order).is_none() {
+                // Nobody can use all of it, so it is one case of many.
+                let mut atoms = BTreeSet::new();
+                guard.atoms(&mut atoms);
+                let yes = extreme(&guard, &atoms, false);
+                guard = all_of(&atoms, &yes);
+                is_open = true;
             }
-        };
-        Variant {
-            when,
-            guard,
-            is_open,
-            first: firsts.remove(&key).unwrap_or_default(),
-            then: then.remove(&key).unwrap_or_default(),
-            notes: notes.remove(&key).into_iter().flatten().collect(),
-            statement,
-        }
-    });
+            let (when, guard) = match single || guard == Guard::ALWAYS {
+                true => (String::new(), Guard::ALWAYS),
+                false if is_many => (guard.brief(&order), guard),
+                false => {
+                    let ways = simple(&guard, &all);
+                    (describe(&ways), Guard::any(&ways))
+                }
+            };
+            Variant {
+                when,
+                guard,
+                is_open,
+                first: firsts.remove(&key).unwrap_or_default(),
+                then: then.remove(&key).unwrap_or_default(),
+                notes: notes.remove(&key).into_iter().flatten().collect(),
+                statement,
+            }
+        });
     let variants = variants.collect();
     let atoms = order;
     (variants, Asked { atoms, too_many })
+}
+
+/// Exactly these answers to the questions.
+fn all_of(atoms: &BTreeSet<Atom>, yes: &BTreeSet<Atom>) -> Guard {
+    atoms.iter().fold(Guard::ALWAYS, |all, atom| {
+        let guard = Guard::from(atom.clone());
+        all.and(match yes.contains(atom) {
+            true => guard,
+            false => guard.negate(),
+        })
+    })
 }
 
 /// The questions that can still change a statement when it is sent.

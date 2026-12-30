@@ -227,6 +227,28 @@ fn many_conditions_do_not_contradict_each_other() {
     assert_eq!(count(&found[1], "i1_0.price<>?"), 6, "{}", found[1]);
 }
 
+/// A path with ten questions, of which only one changes what is sent.
+#[test]
+fn what_only_decides_whether_it_is_sent_gives_no_more_statements() {
+    let checks: String = (0..10)
+        .map(|n| format!("if (a{n} == null) return; "))
+        .collect();
+    let params: String = (0..10).map(|n| format!(", Integer a{n}")).collect();
+    let found = java(&format!(
+        "void f(String name{params}) {{ {checks} BooleanBuilder b = new BooleanBuilder();
+             if (name != null) {{ b.and(item.name.eq(name)); }}
+             query.selectFrom(item).where(b).fetch(); }}"
+    ));
+    let sure: Vec<_> = (0..10).map(|n| format!("a{n} != null")).collect();
+    let sure = sure.join(" && ");
+    let with = |is: &str, sql: &str| format!("{sure} && name {is} null: {sql}");
+    let mut wanted = [with("==", "ITEM"), with("!=", "ITEM where i1_0.name=?")];
+    let mut found = found;
+    found.sort();
+    wanted.sort();
+    assert_eq!(found, wanted);
+}
+
 #[test]
 fn entities_of_the_same_name_keep_their_variables() {
     let other = "package old; @Entity class Item { @Id Long old; }";
