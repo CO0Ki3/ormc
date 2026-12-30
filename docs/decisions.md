@@ -202,7 +202,7 @@ a second reader, and a count in the 522 public repositories say otherwise for mo
 
 Two questions are easy to mix up: whether a statement is sent, and what is in it. ormc used
 to count both, and with more than eight conditions it showed two cases and "and more". That
-was the end of 48,000 of 188,000 places in public repositories.
+was the end of 48,000 of 249,000 places in public repositories.
 
 - **Only what changes the statement gives more statements.** The condition of each part is
   made simpler with what is known once the statement is sent. What is left of its questions
