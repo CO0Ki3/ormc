@@ -327,7 +327,9 @@ about queries: those are found when ormc goes on from it.
 
 `prog.file` has a source file, and its line says which. The end of the path decides whose
 rules hold where languages differ, such as whether a type can be null: those of Kotlin for
-`.kt`, of Java for `.java`, of Python for `.py` and of Go for `.go`.
+`.kt`, of Java for `.java`, of Python for `.py`, of Go for `.go`, and of JavaScript for
+`.ts`, `.tsx`, `.mts`, `.js`, `.jsx` and `.mjs`. What only JavaScript has is a function with
+the name of the word for it, such as `await(a)` and `typeof(a)`.
 
 | In a file | Meaning |
 | --- | --- |
@@ -501,7 +503,8 @@ annotation of a parameter, `private`, `receiver: Type` for the type that it exte
 them, so nothing else of them is kept: `batches` (Hibernate loads several at a time),
 `spring_data_rest`, `jsqlparser`, `kotlin_opens_entities true` or `false`, which is missing
 if nobody knows, and `hibernate` with its version, 5, 6 or 7, for each module that uses it.
-The name of the module follows, if it has a build file.
+The name of the module follows, if it has a build file. `drizzle` has the version that a
+package asks for.
 
 ```oir
 prog.project {
@@ -511,6 +514,7 @@ prog.project {
   kotlin_opens_entities true
   hibernate 7, "orders"
   hibernate 5, "bills"
+  drizzle "web" = "0.45"
 }
 ```
 

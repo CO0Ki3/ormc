@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 npm ci --ignore-scripts --no-audit --no-fund --silent
-for database in mysql postgresql; do
+for database in mysql postgresql sqlite; do
     npx tsc --customConditions $database
     node --conditions=$database run.ts $database > expected.$database.sql
 done

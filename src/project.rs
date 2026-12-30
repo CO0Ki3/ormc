@@ -2,8 +2,8 @@
 //! configure it.
 
 use crate::find;
-use crate::program::{File, FileId, Module, Settings};
-use std::collections::HashMap;
+use crate::program::{File, FileId, Module, Settings, Version};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const BUILDS: [&str; 5] = [
@@ -58,6 +58,7 @@ pub fn facts(builds: &[String]) -> Settings {
         jsqlparser: names("jsqlparser"),
         kotlin_opens_entities: opened(builds),
         hibernate: vec![],
+        drizzles: vec![],
     }
 }
 
@@ -255,6 +256,67 @@ fn major(mut rest: &str) -> Option<u32> {
     number.parse().ok()
 }
 
+/// The versions of Drizzle that the packages use, each with the folder of its package. Only
+/// packages with a file that imports it count.
+pub fn drizzles(files: &[File]) -> Vec<(String, Version)> {
+    let mut found: Vec<(String, Version)> = vec![];
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    for file in files {
+        let mut imports = file.imports.iter();
+        if !imports.any(|i| i.path.starts_with("drizzle-orm")) {
+            continue;
+        }
+        let Ok(path) = std::fs::canonicalize(&file.path) else {
+            continue;
+        };
+        let folder = path.parent().unwrap_or(&path);
+        if !seen.insert(folder.into()) {
+            continue;
+        }
+        let above = above_with(&path, &["package.json"]);
+        let own = above.iter().find_map(|folder| {
+            let said = after_name(&read(&folder.join("package.json"))?)?;
+            Some((folder, said))
+        });
+        let Some((folder, said)) = own else {
+            continue;
+        };
+        // `catalog:` leaves it to a file for all packages.
+        let version = version(&said).or_else(|| {
+            let shared = above.iter().flat_map(|folder| {
+                ["pnpm-workspace.yaml", "package.json"].map(|name| folder.join(name))
+            });
+            let mut versions = shared.filter_map(|path| version(&after_name(&read(&path)?)?));
+            versions.next()
+        });
+        let entry = (name(folder).to_string(), version);
+        if let (name, Some(version)) = entry
+            && !found.contains(&(name.clone(), version))
+        {
+            found.push((name, version));
+        }
+    }
+    found
+}
+
+/// What a file says behind the name of the library: `"drizzle-orm": "^0.45.1"`.
+fn after_name(text: &str) -> Option<String> {
+    let mut lines = text.lines().filter_map(|line| {
+        let line = line.trim().trim_start_matches(['"', '\'']);
+        let rest = line.strip_prefix("drizzle-orm")?;
+        let rest = rest.trim_start_matches(['"', '\'']).trim_start();
+        Some(rest.strip_prefix(':')?.trim().to_string())
+    });
+    lines.next()
+}
+
+/// `"^0.45.1"` is 0.45.
+fn version(text: &str) -> Option<Version> {
+    let digits = text.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut numbers = digits.split(|c: char| !c.is_ascii_digit());
+    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
+}
+
 fn is_config(name: &str) -> bool {
     let ends = [".yml", ".yaml", ".properties"];
     name.starts_with("application") && ends.iter().any(|end| name.ends_with(end))
@@ -281,7 +343,11 @@ fn batches(text: &str) -> bool {
 /// project starts at the nearest folder with `.git`, or else at the topmost one with a build
 /// file. If there is neither, nobody knows what the folders above are.
 fn above(path: &Path) -> Vec<PathBuf> {
-    let has_build = |folder: &&Path| BUILDS.iter().any(|name| folder.join(name).is_file());
+    above_with(path, &BUILDS)
+}
+
+fn above_with(path: &Path, builds: &[&str]) -> Vec<PathBuf> {
+    let has_build = |folder: &&Path| builds.iter().any(|name| folder.join(name).is_file());
     let root = path.ancestors().find(|folder| folder.join(".git").exists());
     let root = root.or_else(|| path.ancestors().filter(has_build).last());
     let Some(root) = root else {
@@ -333,6 +399,43 @@ mod tests {
     }
 
     const BATCHES: &str = "default_batch_fetch_size: 100";
+
+    #[test]
+    fn packages_tell_the_version_of_drizzle() {
+        let code = "import { sql } from 'drizzle-orm';
+            export const f = (db: any) => db.execute(sql`select 1`);";
+        let folder = Folder::new(
+            "drizzles",
+            &[
+                (".git/HEAD", ""),
+                ("package.json", "{\n  \"name\": \"shop\"\n}"),
+                (
+                    "pnpm-workspace.yaml",
+                    "catalog:\n  drizzle-orm: 1.0.0-beta.22\n",
+                ),
+                (
+                    "old/package.json",
+                    "{ \"dependencies\": {\n \"drizzle-orm\": \"^0.30.10\" } }",
+                ),
+                ("old/src/a.ts", code),
+                (
+                    "new/package.json",
+                    "{ \"dependencies\": {\n \"drizzle-orm\": \"catalog:\" } }",
+                ),
+                ("new/src/a.ts", code),
+                (
+                    "same/package.json",
+                    "{ \"dependencies\": {\n \"drizzle-orm\": \"^0.45.1\" } }",
+                ),
+                ("same/src/a.ts", code),
+            ],
+        );
+        let text = crate::run(vec![folder.path("")]).unwrap();
+        let about: Vec<&str> = text.lines().filter(|l| l.contains("Drizzle")).collect();
+        assert_eq!(about.len(), 2, "{text}");
+        assert!(about[0].starts_with("new uses Drizzle 1.0. The statements are those of 0.45: "));
+        assert!(about[1].starts_with("old uses Drizzle 0.30. "));
+    }
 
     #[test]
     fn a_setting_turns_batches_on() {

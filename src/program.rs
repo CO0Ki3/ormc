@@ -43,6 +43,8 @@ pub struct Module {
     pub hibernate: Option<u32>,
     pub files: Vec<FileId>,
 }
+/// The first two numbers of a version.
+pub type Version = (u32, u32);
 
 /// What is known from the files that build and configure a program. They often have
 /// passwords in them, so none of their text is kept.
@@ -58,6 +60,8 @@ pub struct Settings {
     pub kotlin_opens_entities: Option<bool>,
     /// The version of Hibernate in each module that has to do with JPA: 5, 6 or 7.
     pub hibernate: Vec<(String, u32)>,
+    /// Packages that use Drizzle, with its version.
+    pub drizzles: Vec<(String, Version)>,
 }
 
 #[derive(Debug, Default)]

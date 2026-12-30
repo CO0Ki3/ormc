@@ -52,8 +52,6 @@ select `orders`.`id`, `orders`.`buyer_id`, `orders`.`status`, `orders`.`total`, 
 select `orders`.`id`, `orders`.`buyer_id`, `orders`.`status`, `orders`.`total`, `orders`.`note`, `orders`.`placed_at`, `orders`.`deleted_at`, `customers`.`id`, `customers`.`full_name`, `customers`.`email`, `customers`.`active`, `customers`.`referred_by_id`, `customers`.`created_at` from `orders` left join `customers` on `orders`.`buyer_id` = `customers`.`id`
 -- shapes.lists
 select `id` from `orders` where (`orders`.`status` in (?, ?) and `orders`.`id` not in (?, ?))
--- shapes.locked
-select `id` from `orders` where `orders`.`id` = ? for update
 -- shapes.manyToMany
 select `orders`.`id`, `tags`.`label` from `orders` inner join `order_tags` on `order_tags`.`order_id` = `orders`.`id` inner join `tags` on `order_tags`.`tag_id` = `tags`.`id` where `tags`.`label` = ?
 -- shapes.namesFromKeys
@@ -125,6 +123,12 @@ update `customers` set `active` = ?
 update `reviews` set `hidden` = ?, `updated_at` = ? where `reviews`.`id` = ?
 -- shapes.updateWithSql
 update `order_lines` set `quantity` = `order_lines`.`quantity` + 1, `unit_price` = ? where `order_lines`.`id` = ?
+-- shapes.view
+select `id`, `buyer_id`, `status`, `total`, `note`, `placed_at`, `deleted_at` from `live_orders` where `live_orders`.`status` = ?
+-- shapes.viewJoined
+select `live_orders`.`id`, `buyers`.`full_name`, `spent` from `live_orders` inner join `buyers` on `buyers`.`id` = `live_orders`.`buyer_id`
+-- shapes.viewWithNames
+select `id`, `full_name`, `spent` from `buyers` where `spent` > ? order by `buyers`.`full_name`
 -- shapes.withQuery
 with `paid` as (select `id`, `buyer_id`, `status`, `total`, `note`, `placed_at`, `deleted_at` from `orders` where `orders`.`status` = ?) select `id`, `buyer_id` from `paid` where `paid`.`id` > ?
 -- search.after
@@ -178,6 +182,9 @@ insert into `order_lines` (`id`, `order_id`, `sku`, `quantity`, `unit_price`) va
 -- search.insertOptional
 insert into `orders` (`id`, `buyer_id`, `status`, `total`, `note`, `placed_at`, `deleted_at`) values (default, ?, default, default, ?, default, default)
 insert into `orders` (`id`, `buyer_id`, `status`, `total`, `note`, `placed_at`, `deleted_at`) values (default, ?, default, default, default, default, default)
+-- search.kindOfSize
+select `id` from `orders` order by id asc limit ?
+select `id` from `orders` order by id desc limit ?
 -- search.list
 select `id` from `orders` where `orders`.`id` in (?)
 select `id` from `orders` where `orders`.`id` in (?, ?)
@@ -236,6 +243,8 @@ select `id` from `orders` `orders`
 select `id` from `orders` `orders` where (`orders`.`status` = ? and `orders`.`id` >= ?)
 select `id` from `orders` `orders` where `orders`.`id` >= ?
 select `id` from `orders` `orders` where `orders`.`status` = ?
+-- search.removeEach
+delete from `orders` where `orders`.`id` = ?
 -- search.removeIf
 delete from `orders` where `orders`.`id` = ?
 update `orders` set `deleted_at` = ? where `orders`.`id` = ?
@@ -263,6 +272,10 @@ select 1 from `customers`
 select 1 from `customers` where `customers`.`email` = ?
 select 1 from `customers` where `customers`.`full_name` = ?
 select 1 from `customers` where `customers`.`full_name` = ? and `customers`.`email` = ?
+-- search.sqlList
+select `id` from `orders` where `orders`.`id` in ()
+select `id` from `orders` where `orders`.`id` in (?)
+select `id` from `orders` where `orders`.`id` in (?, ?)
 -- search.sqlPiece
 select count(*) from `orders`
 select count(*) from `orders` where `orders`.`status` = ?
@@ -294,6 +307,58 @@ select `id` from `orders` where `orders`.`status` = ?
 select `id` from `customers` where (`customers`.`active` = ? and `customers`.`full_name` like ? and `customers`.`full_name` like ?)
 select `id` from `customers` where (`customers`.`active` = ? and `customers`.`full_name` like ?)
 select `id` from `customers` where `customers`.`active` = ?
+-- state.appended
+select `customers`.`id` from `customers` where true
+select `customers`.`id` from `customers` where true and `customers`.`active`
+select `customers`.`id` from `customers` where true and `customers`.`active` and `customers`.`full_name` = ?
+select `customers`.`id` from `customers` where true and `customers`.`full_name` = ?
+-- state.appendedLater
+select count(*) from `customers`
+select count(*) from `customers` where `customers`.`full_name` = ?
+-- state.caught
+delete from `orders` where `orders`.`id` = ?
+update `orders` set `note` = ? where `orders`.`id` = ?
+-- state.filtersByName
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` <= ? and `orders`.`id` in (select `order_id` from `reviews` where `reviews`.`stars` = ?))
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` <= ?)
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` >= ? and `orders`.`id` <= ? and `orders`.`id` in (select `order_id` from `reviews` where `reviews`.`stars` = ?))
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` >= ? and `orders`.`id` <= ?)
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` >= ? and `orders`.`id` in (select `order_id` from `reviews` where `reviews`.`stars` = ?))
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` >= ?)
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` in (select `order_id` from `reviews` where `reviews`.`stars` = ?))
+select `id` from `orders` where `orders`.`deleted_at` is null
+-- state.firstRound
+delete from `orders` where `orders`.`note` is null
+update `orders` set `note` = ? where `orders`.`id` = ?
+-- state.lastBefore
+update `orders` set `buyer_id` = ? where `orders`.`id` = ?
+-- state.memberOfState
+delete from `orders` where `orders`.`id` = ?
+-- state.methodByName
+select `id` from `orders` `orders` where `orders`.`id` = ?
+select `id` from `orders` `orders` where `orders`.`id` = ? limit ?
+-- state.offsets
+select `id` from `orders` order by `orders`.`id` limit ?
+select `id` from `orders` order by `orders`.`id` limit ? offset ?
+-- state.pagesByCursor
+select `id` from `orders` where (`orders`.`deleted_at` is null and `orders`.`id` > ?) order by `orders`.`id` limit ?
+select `id` from `orders` where `orders`.`deleted_at` is null order by `orders`.`id` limit ?
+-- state.pagesFromNull
+select `id` from `orders` limit ?
+select `id` from `orders` where `orders`.`id` > ? limit ?
+-- state.questionsAboutOneList
+delete from `orders` where `orders`.`id` = ?
+select `id` from `orders` order by `orders`.`id` desc
+-- state.rejected
+delete from `customers` where `customers`.`id` = ?
+delete from `orders` where `orders`.`id` = ?
+update `orders` set `note` = ? where `orders`.`id` = ?
+-- state.stateOfCallback
+delete from `orders` where `orders`.`id` = ?
+delete from `orders` where `orders`.`note` is null
+-- state.transactionInTransaction
+delete from `orders` where `orders`.`id` = ?
+delete from `reviews` where `reviews`.`order_id` = ?
 -- OrderRepository.findOne
 select `id` from `orders` where `orders`.`id` = ? order by `orders`.`id` desc limit ?
 -- OrderRepository.newestOf
@@ -314,6 +379,8 @@ insert into `customers` (`id`, `full_name`, `email`, `active`, `referred_by_id`,
 insert into `reviews` (`id`, `order_id`, `stars`, `hidden`, `slug`, `updated_at`) values (default, ?, ?, default, ?, default) on duplicate key update `stars` = values(`reviews`.`stars`), `updated_at` = ?
 -- only.insertReturningId
 insert into `orders` (`id`, `buyer_id`, `status`, `total`, `note`, `placed_at`, `deleted_at`) values (default, ?, default, default, default, default, default)
+-- only.locked
+select `id` from `orders` where `orders`.`id` = ? for update
 -- only.lockedShared
 select `id` from `orders` for share nowait
 -- only.prepared

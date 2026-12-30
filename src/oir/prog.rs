@@ -81,6 +81,7 @@ fn project(settings: &Settings) -> Op {
         jsqlparser,
         kotlin_opens_entities,
         hibernate,
+        drizzles,
     } = settings;
     let new = |name| Op::new(name, Span::NOWHERE);
     let facts = [
@@ -98,6 +99,11 @@ fn project(settings: &Settings) -> Op {
             true => op,
             false => op.arg(Term::text(module, Span::NOWHERE)),
         }
+    }));
+    body.extend(drizzles.iter().map(|(package, (major, minor))| {
+        let text = |text: &str| Term::text(text, Span::NOWHERE);
+        let version = text(&format!("{major}.{minor}"));
+        new("drizzle").arg(A::from(text(package)).gets(Some(version)))
     }));
     new("prog.project").body(body)
 }
@@ -529,6 +535,20 @@ pub fn read_project(op: &Op, settings: &mut Settings) -> Result<()> {
                 return op.wrong("expected 5, 6 or 7 as the version of Hibernate");
             };
             settings.hibernate.push((module, version));
+            continue;
+        }
+        if op.name == "drizzle" {
+            let [package] = op.args("\"PACKAGE\" = \"VERSION\"")?;
+            let version = package.gets.as_ref().map(Term::as_text).transpose()?;
+            let version = version.and_then(|text| {
+                let (major, minor) = text.split_once('.')?;
+                Some((major.parse().ok()?, minor.parse().ok()?))
+            });
+            let (Some(name), Some(version)) = (&package.term, version) else {
+                return op.wrong("expected a package and its version, as in `\"shop\" = \"0.45\"`");
+            };
+            let package = name.as_text()?;
+            settings.drizzles.push((package.into(), version));
             continue;
         }
         op.args::<0>("")?;

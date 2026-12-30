@@ -3,6 +3,7 @@ import { db } from '#db';
 import * as repository from './queries/repository.ts';
 import * as search from './queries/search.ts';
 import * as shapes from './queries/shapes.ts';
+import * as state from './queries/state.ts';
 import { sent } from './sent.ts';
 
 const texts = [undefined, null, '', 'a'];
@@ -24,6 +25,7 @@ const values: Record<string, unknown[]> = {
   withNote: [true, false],
   soft: [true, false],
   id: [1],
+  newName: ['a'],
   ids: [[], [1], [1, 2]],
   texts: [[], ['a'], ['a', 'b']],
   minimum: [undefined, 0, 1],
@@ -33,6 +35,7 @@ const values: Record<string, unknown[]> = {
   cursor: [undefined, null, 1],
   page: [undefined, 1, 2],
   size: [undefined, 10],
+  rows: [1, 10],
   limit: [undefined, 0, 10],
   sort: [undefined, 'name', 'date'],
   direction: [undefined, 'asc', 'desc'],
@@ -83,6 +86,7 @@ async function callAll(module: string, functions: object) {
 const database = process.argv[2];
 await callAll('shapes', shapes);
 await callAll('search', search);
+await callAll('state', state);
 const orders = new repository.OrderRepository(db);
 for (const name of ['findOne', 'newestOf', 'search'] as const) {
   const method = orders[name] as (...args: unknown[]) => unknown;

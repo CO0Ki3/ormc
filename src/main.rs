@@ -1,10 +1,10 @@
+mod drizzle;
 mod eval;
 mod frontend;
 mod golang;
 mod gorm;
 mod guard;
 mod hibernate;
-#[allow(dead_code)]
 mod javascript;
 mod jvm;
 mod names;
@@ -28,12 +28,13 @@ const USAGE: &str =
        ormc steps PATH...
 
 Prints the SQL that the queries in the given files and folders send: those of
-QueryDSL, Spring Data and JPA in Java and Kotlin, those of SQLAlchemy in Python,
-and those of GORM in Go. The entities have to be among the files. `--emit` stops
-after a step and writes a file that ends in .oir: `prog` is the program, and `sql`
-has the statements. ormc goes on from such a file if it is given as a path.
-`--order` prints something else for Java and Kotlin: for each function that has a
-transaction or that nobody calls, everything that it sends in order.
+QueryDSL, Spring Data and JPA in Java and Kotlin, of SQLAlchemy in Python, of
+GORM in Go, and of Drizzle in TypeScript and JavaScript. The entities or tables
+have to be among the files. A table of Drizzle says itself which database it is
+for. `--emit` stops after a step and writes a file that ends in .oir: `prog` is the
+program, and `sql` has the statements. ormc goes on from such a file if it is given
+as a path. `--order` prints something else for Java and Kotlin: for each function
+that has a transaction or that nobody calls, everything that it sends in order.
 `ormc steps` shows every step from the code to the SQL.";
 
 fn main() -> ExitCode {
@@ -266,6 +267,7 @@ fn read(paths: &[String]) -> Result<Program, String> {
     program.settings = project::settings(paths);
     let modules = project::modules(&program.files);
     program.settings.hibernate = hibernate::versions(&program.files, &modules);
+    program.settings.drizzles = project::drizzles(&program.files);
     Ok(program)
 }
 

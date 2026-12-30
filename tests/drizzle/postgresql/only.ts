@@ -25,11 +25,11 @@ export async function insertOrNothingFor() {
   await db.insert(customers).values({ name: 'a', email: 'b' }).onConflictDoNothing({ target: customers.email });
 }
 
-export async function insertOrUpdate(name: string) {
+export async function insertOrUpdate(newName: string) {
   await db
     .insert(customers)
-    .values({ name, email: 'b' })
-    .onConflictDoUpdate({ target: customers.email, set: { name, active: sql`excluded.active` } });
+    .values({ name: newName, email: 'b' })
+    .onConflictDoUpdate({ target: customers.email, set: { name: newName, active: sql`excluded.active` } });
 }
 
 export async function insertOrUpdateIf() {
@@ -106,4 +106,17 @@ export async function intersected() {
 export async function prepared() {
   const query = db.select({ id: orders.id }).from(orders).where(eq(orders.id, sql.placeholder('id'))).prepare('one');
   return query.execute({ id: 1 });
+}
+
+export async function locked(id: number) {
+  return db.select({ id: orders.id }).from(orders).where(eq(orders.id, id)).for('update');
+}
+
+export async function lockedOf(id: number) {
+  return db
+    .select({ id: orders.id })
+    .from(orders)
+    .innerJoin(customers, eq(orders.buyerId, customers.id))
+    .where(eq(orders.id, id))
+    .for('update', { of: orders, noWait: true });
 }

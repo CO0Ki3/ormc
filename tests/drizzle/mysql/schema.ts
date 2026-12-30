@@ -1,6 +1,6 @@
-import { relations } from 'drizzle-orm';
+import { eq, isNull, relations, sql } from 'drizzle-orm';
 import {
-  boolean, datetime, decimal, index, int, mysqlEnum, mysqlSchema, mysqlTable, primaryKey, serial, text, timestamp,
+  boolean, datetime, decimal, index, int, mysqlEnum, mysqlSchema, mysqlTable, mysqlView, primaryKey, serial, text, timestamp,
   varchar, type AnyMySqlColumn,
 } from 'drizzle-orm/mysql-core';
 
@@ -58,6 +58,16 @@ export const oldOrders = archive.table('orders', {
   id: serial('id').primaryKey(),
   status: text('status').notNull(),
 });
+
+export const liveOrders = mysqlView('live_orders').as((query) => query.select().from(orders).where(isNull(orders.deletedAt)));
+
+export const buyers = mysqlView('buyers').as((query) =>
+  query
+    .select({ id: customers.id, title: customers.name, spent: sql<number>`sum(${orders.total})`.as('spent') })
+    .from(customers)
+    .innerJoin(orders, eq(orders.buyerId, customers.id))
+    .groupBy(customers.id, customers.name),
+);
 
 export const customersRelations = relations(customers, ({ one, many }) => ({
   orders: many(orders),

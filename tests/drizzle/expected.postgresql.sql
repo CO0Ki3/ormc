@@ -52,8 +52,6 @@ select "orders"."id", "orders"."buyer_id", "orders"."status", "orders"."total", 
 select "orders"."id", "orders"."buyer_id", "orders"."status", "orders"."total", "orders"."note", "orders"."placed_at", "orders"."deleted_at", "customers"."id", "customers"."full_name", "customers"."email", "customers"."active", "customers"."referred_by_id", "customers"."created_at" from "orders" left join "customers" on "orders"."buyer_id" = "customers"."id"
 -- shapes.lists
 select "id" from "orders" where ("orders"."status" in ($1, $2) and "orders"."id" not in ($3, $4))
--- shapes.locked
-select "id" from "orders" where "orders"."id" = $1 for update
 -- shapes.manyToMany
 select "orders"."id", "tags"."label" from "orders" inner join "order_tags" on "order_tags"."order_id" = "orders"."id" inner join "tags" on "order_tags"."tag_id" = "tags"."id" where "tags"."label" = $1
 -- shapes.namesFromKeys
@@ -125,6 +123,12 @@ update "customers" set "active" = $1
 update "reviews" set "hidden" = $1, "updated_at" = $2 where "reviews"."id" = $3
 -- shapes.updateWithSql
 update "order_lines" set "quantity" = "order_lines"."quantity" + 1, "unit_price" = $1 where "order_lines"."id" = $2
+-- shapes.view
+select "id", "buyer_id", "status", "total", "note", "placed_at", "deleted_at" from "live_orders" where "live_orders"."status" = $1
+-- shapes.viewJoined
+select "live_orders"."id", "buyers"."full_name", "spent" from "live_orders" inner join "buyers" on "buyers"."id" = "live_orders"."buyer_id"
+-- shapes.viewWithNames
+select "id", "full_name", "spent" from "buyers" where "spent" > $1 order by "buyers"."full_name"
 -- shapes.withQuery
 with "paid" as (select "id", "buyer_id", "status", "total", "note", "placed_at", "deleted_at" from "orders" where "orders"."status" = $1) select "id", "buyer_id" from "paid" where "paid"."id" > $2
 -- search.after
@@ -178,6 +182,9 @@ insert into "order_lines" ("id", "order_id", "sku", "quantity", "unit_price") va
 -- search.insertOptional
 insert into "orders" ("id", "buyer_id", "status", "total", "note", "placed_at", "deleted_at") values (default, $1, default, default, $2, default, default)
 insert into "orders" ("id", "buyer_id", "status", "total", "note", "placed_at", "deleted_at") values (default, $1, default, default, default, default, default)
+-- search.kindOfSize
+select "id" from "orders" order by id asc limit $1
+select "id" from "orders" order by id desc limit $1
 -- search.list
 select "id" from "orders" where "orders"."id" in ($1)
 select "id" from "orders" where "orders"."id" in ($1, $2)
@@ -236,6 +243,8 @@ select "id" from "orders" "orders"
 select "id" from "orders" "orders" where "orders"."id" >= $1
 select "id" from "orders" "orders" where "orders"."status" = $1
 select "id" from "orders" "orders" where ("orders"."status" = $1 and "orders"."id" >= $2)
+-- search.removeEach
+delete from "orders" where "orders"."id" = $1
 -- search.removeIf
 delete from "orders" where "orders"."id" = $1
 update "orders" set "deleted_at" = $1 where "orders"."id" = $2
@@ -263,6 +272,10 @@ select 1 from "customers"
 select 1 from "customers" where "customers"."email" = $1
 select 1 from "customers" where "customers"."full_name" = $1
 select 1 from "customers" where "customers"."full_name" = $1 and "customers"."email" = $2
+-- search.sqlList
+select "id" from "orders" where "orders"."id" in ($1)
+select "id" from "orders" where "orders"."id" in ($1, $2)
+select "id" from "orders" where "orders"."id" in ()
 -- search.sqlPiece
 select count(*) from "orders"
 select count(*) from "orders" where "orders"."status" = $1
@@ -294,6 +307,58 @@ select "id" from "orders" where "orders"."status" = $1
 select "id" from "customers" where "customers"."active" = $1
 select "id" from "customers" where ("customers"."active" = $1 and "customers"."full_name" like $2 and "customers"."full_name" like $3)
 select "id" from "customers" where ("customers"."active" = $1 and "customers"."full_name" like $2)
+-- state.appended
+select "customers"."id" from "customers" where true
+select "customers"."id" from "customers" where true and "customers"."active"
+select "customers"."id" from "customers" where true and "customers"."active" and "customers"."full_name" = $1
+select "customers"."id" from "customers" where true and "customers"."full_name" = $1
+-- state.appendedLater
+select count(*) from "customers"
+select count(*) from "customers" where "customers"."full_name" = $1
+-- state.caught
+delete from "orders" where "orders"."id" = $1
+update "orders" set "note" = $1 where "orders"."id" = $2
+-- state.filtersByName
+select "id" from "orders" where "orders"."deleted_at" is null
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" <= $1 and "orders"."id" in (select "order_id" from "reviews" where "reviews"."stars" = $2))
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" <= $1)
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" >= $1 and "orders"."id" <= $2 and "orders"."id" in (select "order_id" from "reviews" where "reviews"."stars" = $3))
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" >= $1 and "orders"."id" <= $2)
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" >= $1 and "orders"."id" in (select "order_id" from "reviews" where "reviews"."stars" = $2))
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" >= $1)
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" in (select "order_id" from "reviews" where "reviews"."stars" = $1))
+-- state.firstRound
+delete from "orders" where "orders"."note" is null
+update "orders" set "note" = $1 where "orders"."id" = $2
+-- state.lastBefore
+update "orders" set "buyer_id" = $1 where "orders"."id" = $2
+-- state.memberOfState
+delete from "orders" where "orders"."id" = $1
+-- state.methodByName
+select "id" from "orders" "orders" where "orders"."id" = $1
+select "id" from "orders" "orders" where "orders"."id" = $1 limit $2
+-- state.offsets
+select "id" from "orders" order by "orders"."id" limit $1
+select "id" from "orders" order by "orders"."id" limit $1 offset $2
+-- state.pagesByCursor
+select "id" from "orders" where "orders"."deleted_at" is null order by "orders"."id" limit $1
+select "id" from "orders" where ("orders"."deleted_at" is null and "orders"."id" > $1) order by "orders"."id" limit $2
+-- state.pagesFromNull
+select "id" from "orders" limit $1
+select "id" from "orders" where "orders"."id" > $1 limit $2
+-- state.questionsAboutOneList
+delete from "orders" where "orders"."id" = $1
+select "id" from "orders" order by "orders"."id" desc
+-- state.rejected
+delete from "customers" where "customers"."id" = $1
+delete from "orders" where "orders"."id" = $1
+update "orders" set "note" = $1 where "orders"."id" = $2
+-- state.stateOfCallback
+delete from "orders" where "orders"."id" = $1
+delete from "orders" where "orders"."note" is null
+-- state.transactionInTransaction
+delete from "orders" where "orders"."id" = $1
+delete from "reviews" where "reviews"."order_id" = $1
 -- OrderRepository.findOne
 select "id" from "orders" where "orders"."id" = $1 order by "orders"."id" desc limit $2
 -- OrderRepository.newestOf
@@ -323,7 +388,6 @@ insert into "order_tags" ("order_id", "tag_id") values ($1, $2) on conflict do n
 insert into "customers" ("id", "full_name", "email", "active", "referred_by_id", "created_at") values (default, $1, $2, default, default, default) on conflict ("email") do nothing
 -- only.insertOrUpdate
 insert into "customers" ("id", "full_name", "email", "active", "referred_by_id", "created_at") values (default, $1, $2, default, default, default) on conflict ("email") do update set "full_name" = $3, "active" = excluded.active
-insert into "customers" ("id", "full_name", "email", "active", "referred_by_id", "created_at") values (default, default, $1, default, default, default) on conflict ("email") do update set "active" = excluded.active
 -- only.insertOrUpdateIf
 insert into "order_tags" ("order_id", "tag_id") values ($1, $2) on conflict ("order_id","tag_id") do update set "tag_id" = $3 where "order_tags"."tag_id" > $4 returning "order_id", "tag_id"
 -- only.insertReturning
@@ -334,8 +398,12 @@ insert into "orders" ("id", "buyer_id", "status", "total", "note", "placed_at", 
 (select "id" from "orders") intersect (select "id" from "customers")
 -- only.lateral
 select "customers"."id", "last"."id" from "customers" left join lateral (select "id", "buyer_id", "status", "total", "note", "placed_at", "deleted_at" from "orders" where "orders"."buyer_id" = "customers"."id" order by "orders"."id" desc limit $1) "last" on true
+-- only.locked
+select "id" from "orders" where "orders"."id" = $1 for update
 -- only.lockedNext
 select "id" from "orders" where "orders"."status" = $1 limit $2 for update skip locked
+-- only.lockedOf
+select "orders"."id" from "orders" inner join "customers" on "orders"."buyer_id" = "customers"."id" where "orders"."id" = $1 for update of "orders" nowait
 -- only.nullsLast
 select "id" from "orders" order by "orders"."note" desc nulls last
 -- only.prepared

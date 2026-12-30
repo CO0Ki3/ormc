@@ -3,8 +3,8 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { db } from './db.ts';
 import { customers, orders, orderTags, reviews } from './schema.ts';
 
-export async function insertOrUpdate(name: string) {
-  await db.insert(customers).values({ name, email: 'b' }).onDuplicateKeyUpdate({ set: { name } });
+export async function insertOrUpdate(newName: string) {
+  await db.insert(customers).values({ name: newName, email: 'b' }).onDuplicateKeyUpdate({ set: { name: newName } });
 }
 
 export async function insertOrUpdateWithValues() {
@@ -41,4 +41,8 @@ export async function indexHint() {
 export async function prepared() {
   const query = db.select({ id: orders.id }).from(orders).where(eq(orders.id, sql.placeholder('id'))).prepare();
   return query.execute({ id: 1 });
+}
+
+export async function locked(id: number) {
+  return db.select({ id: orders.id }).from(orders).where(eq(orders.id, id)).for('update');
 }

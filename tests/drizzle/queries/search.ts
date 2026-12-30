@@ -131,6 +131,10 @@ export async function listIfAny(ids: number[]) {
   return db.select({ id: orders.id }).from(orders).where(inArray(orders.id, ids));
 }
 
+export async function sqlList(ids: number[]) {
+  return db.select({ id: orders.id }).from(orders).where(sql`${orders.id} in ${ids}`);
+}
+
 export async function range({ from, to }: { from?: number; to?: number }) {
   return db
     .select({ id: orders.id })
@@ -267,6 +271,19 @@ export async function insertOptional(note?: string | null) {
 
 export async function insertAll(texts: string[]) {
   await db.insert(orderLines).values(texts.map((sku) => ({ orderId: 1, sku, quantity: 1, unitPrice: 1 })));
+}
+
+export async function removeEach(ids: number[]) {
+  for (const id of ids) {
+    await db.delete(orders).where(eq(orders.id, id));
+  }
+}
+
+const sizes = [5, 20] as const;
+
+export async function kindOfSize(rows: number) {
+  const word = rows > sizes[0] ? 'desc' : 'asc';
+  return db.select({ id: orders.id }).from(orders).orderBy(sql.raw(`id ${word}`)).limit(rows);
 }
 
 export async function updateGiven(id: number, name?: string, email?: string) {

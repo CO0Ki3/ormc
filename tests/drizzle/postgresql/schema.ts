@@ -1,6 +1,6 @@
-import { relations } from 'drizzle-orm';
+import { eq, isNull, relations, sql } from 'drizzle-orm';
 import {
-  boolean, index, integer, numeric, pgEnum, pgSchema, pgTable, primaryKey, serial, text, timestamp, varchar,
+  boolean, index, integer, numeric, pgEnum, pgSchema, pgTable, pgView, primaryKey, serial, text, timestamp, varchar,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
@@ -60,6 +60,16 @@ export const oldOrders = archive.table('orders', {
   id: serial('id').primaryKey(),
   status: text('status').notNull(),
 });
+
+export const liveOrders = pgView('live_orders').as((query) => query.select().from(orders).where(isNull(orders.deletedAt)));
+
+export const buyers = pgView('buyers').as((query) =>
+  query
+    .select({ id: customers.id, title: customers.name, spent: sql<number>`sum(${orders.total})`.as('spent') })
+    .from(customers)
+    .innerJoin(orders, eq(orders.buyerId, customers.id))
+    .groupBy(customers.id, customers.name),
+);
 
 export const customersRelations = relations(customers, ({ one, many }) => ({
   orders: many(orders),

@@ -4,7 +4,7 @@ import {
   isNotNull, isNull, like, lt, lte, max, min, ne, not, notBetween, notExists, notInArray, notLike, or, sql, sum,
 } from 'drizzle-orm';
 import { db, snakeDb } from '#db';
-import { customers, oldOrders, orderLines, orders, orderTags, reviews, tags } from '#schema';
+import { buyers, customers, liveOrders, oldOrders, orderLines, orders, orderTags, reviews, tags } from '#schema';
 
 export async function all() {
   return db.select().from(orders);
@@ -34,6 +34,21 @@ export async function namesInSnakeCase() {
 
 export async function otherSchema() {
   return db.select().from(oldOrders).where(eq(oldOrders.status, 'paid'));
+}
+
+export async function view() {
+  return db.select().from(liveOrders).where(eq(liveOrders.status, 'paid'));
+}
+
+export async function viewWithNames() {
+  return db.select().from(buyers).where(gt(buyers.spent, 5)).orderBy(buyers.title);
+}
+
+export async function viewJoined() {
+  return db
+    .select({ id: liveOrders.id, buyer: buyers.title, spent: buyers.spent })
+    .from(liveOrders)
+    .innerJoin(buyers, eq(buyers.id, liveOrders.buyerId));
 }
 
 export async function innerJoin() {
@@ -347,10 +362,6 @@ export async function transaction(id: number) {
 
 export async function plainSql(id: number) {
   await db.execute(sql`select ${orders.id}, count(*) from ${orders} where ${orders.id} = ${id} group by 1`);
-}
-
-export async function locked(id: number) {
-  return db.select({ id: orders.id }).from(orders).where(eq(orders.id, id)).for('update');
 }
 
 export async function relationsAll() {
