@@ -52,6 +52,8 @@ pub type Version = (u32, u32);
 pub struct Settings {
     /// Hibernate loads several of whatever it loads at a time.
     pub batches: bool,
+    /// The session of Hibernate ends with the transaction, and not with the web request.
+    pub closes_sessions: bool,
     /// Requests reach the methods of repositories without any code.
     pub spring_data_rest: bool,
     /// It writes the order and the count of native queries if it is there.

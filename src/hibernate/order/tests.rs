@@ -261,6 +261,12 @@ fn compare(dialect: Dialect, hibernate: &str) {
                 });
             }
         }
+        // What is only loaded if it is not there yet has to be loaded in one of the states.
+        if function.starts_with("Lazies.") || function.starts_with("Pages.") {
+            for one in printed.iter().filter(|one| !used.contains(**one)) {
+                let _ = writeln!(wrong, "{function} does not load {} {}", one.0, one.1);
+            }
+        }
         let is_open = |state: &State| state.2 || OTHER.contains(&(&function, &state.0));
         for one in sure.iter().filter(|one| !used.contains(**one)) {
             if states.iter().any(is_open) {

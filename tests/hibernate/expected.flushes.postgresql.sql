@@ -971,14 +971,14 @@ Lazies.java:197 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1
 Lazies.java:196 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
 -- Lazies.views []
 Lazies.java:204 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0
-Lazies.java:267 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
-Lazies.java:267 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
-Lazies.java:267 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:295 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:295 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:295 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
 -- Lazies.viewsByConstructor []
 Lazies.java:208 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0
-Lazies.java:263 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
-Lazies.java:263 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
-Lazies.java:263 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:291 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:291 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:291 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
 -- Lazies.fetched []
 Lazies.java:215 select distinct c1_0.id,i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id,c1_0.owner,c1_0.status from cart c1_0 join cart_item i1_0 on c1_0.id=i1_0.cart_id
 -- Lazies.fetchedOneLevel []
@@ -999,6 +999,69 @@ Lazies.java:246 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,p1_0.id,p1_0.name,p1_
 -- Lazies.loadedWithTheList []
 Lazies.java:252 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
 Lazies.java:254 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Lazies.fetchedList []
+Lazies.java:262 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,p1_0.id,p1_0.name,p1_0.stock,p1_0.version from cart_item ci1_0 join product p1_0 on p1_0.id=ci1_0.product_id
+-- Lazies.joinedList []
+Lazies.java:270 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 join product p1_0 on p1_0.id=ci1_0.product_id where p1_0.name='one'
+Lazies.java:271 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Lazies.fetchedBelow []
+Lazies.java:275 select distinct c1_0.id,i1_0.cart_id,i1_0.id,i1_0.amount,p1_0.id,p1_0.name,p1_0.stock,p1_0.version,c1_0.owner,c1_0.status from cart c1_0 join cart_item i1_0 on c1_0.id=i1_0.cart_id join product p1_0 on p1_0.id=i1_0.product_id
+-- Lazies.fetchedIfWanted [wanted]
+Lazies.java:284 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,p1_0.id,p1_0.name,p1_0.stock,p1_0.version from cart_item ci1_0 join product p1_0 on p1_0.id=ci1_0.product_id
+-- Lazies.fetchedIfWanted [not]
+Lazies.java:284 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0
+Lazies.java:285 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+Lazies.java:285 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Pages.one [web]
+Pages.java:22 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Pages.java:23 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Pages.one []
+Pages.java:22 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- fails with LazyInitializationException
+-- Pages.onlyItsId [web]
+Pages.java:27 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- Pages.onlyItsId []
+Pages.java:27 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- Pages.size [web]
+Pages.java:32 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Pages.java:33 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Pages.size []
+Pages.java:32 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+-- fails with LazyInitializationException
+-- Pages.ownersOfAll [web]
+Pages.java:37 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0
+Pages.java:37 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+Pages.java:37 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+-- Pages.ownersOfAll []
+Pages.java:37 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0
+-- fails with LazyInitializationException
+-- Pages.foundByAnother [web]
+Pages.java:72 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Pages.java:42 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Pages.foundByAnother []
+Pages.java:72 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+-- fails with LazyInitializationException
+-- Pages.viewsOfAnother [web]
+Pages.java:76 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.status=?
+Lazies.java:295 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+Lazies.java:295 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Pages.viewsOfAnother []
+Pages.java:76 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.status=?
+-- fails with LazyInitializationException
+-- Pages.loadedByAnother [web]
+Pages.java:80 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Pages.java:81 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Pages.loadedByAnother []
+Pages.java:80 select ci1_0.id,ci1_0.amount,ci1_0.cart_id,ci1_0.product_id from cart_item ci1_0 where ci1_0.id=?
+Pages.java:81 select p1_0.id,p1_0.name,p1_0.stock,p1_0.version from product p1_0 where p1_0.id=?
+-- Pages.nameAndSize [web]
+Pages.java:86 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+end of Finds.renamed: update cart set owner=?,status=? where id=?
+Pages.java:56 select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id from cart_item i1_0 where i1_0.cart_id=?
+-- Pages.nameAndSize []
+Pages.java:86 select c1_0.id,c1_0.owner,c1_0.status from cart c1_0 where c1_0.id=?
+end of Finds.renamed: update cart set owner=?,status=? where id=?
+-- fails with LazyInitializationException
 -- Merges.basketEmpty []
 Merges.java:189 select b1_0.id,b1_0.name,l1_0.basket_id,l1_0.id from basket b1_0 left join basket_line l1_0 on b1_0.id=l1_0.basket_id where b1_0.id=?
 end of Merges.basketEmpty: update basket set name=? where id=?

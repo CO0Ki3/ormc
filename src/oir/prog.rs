@@ -77,6 +77,7 @@ pub fn listing(file: &File) -> String {
 fn project(settings: &Settings) -> Op {
     let Settings {
         batches,
+        closes_sessions,
         spring_data_rest,
         jsqlparser,
         kotlin_opens_entities,
@@ -86,6 +87,7 @@ fn project(settings: &Settings) -> Op {
     let new = |name| Op::new(name, Span::NOWHERE);
     let facts = [
         (*batches, "batches"),
+        (*closes_sessions, "closes_sessions"),
         (*spring_data_rest, "spring_data_rest"),
         (*jsqlparser, "jsqlparser"),
     ];
@@ -554,6 +556,7 @@ pub fn read_project(op: &Op, settings: &mut Settings) -> Result<()> {
         op.args::<0>("")?;
         match &*op.name {
             "batches" => settings.batches = true,
+            "closes_sessions" => settings.closes_sessions = true,
             "spring_data_rest" => settings.spring_data_rest = true,
             "jsqlparser" => settings.jsqlparser = true,
             _ => return unknown(op, "nothing that is known about a project"),

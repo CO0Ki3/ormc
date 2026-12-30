@@ -290,6 +290,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     fn send_typed(&mut self, id: usize, span: Span) -> Option<String> {
         let Typed { of, rows, more } = self.library.typed[id].clone();
         let asked = rows;
+        let result = format!("the result of line {}", span.line);
         let model = self.library.model.clone();
         let hole = |why: String| Query {
             verb: Verb::Select,
@@ -333,6 +334,18 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                         more,
                         span,
                     };
+                    let mut texts = written.text.iter().map(|(_, piece)| piece);
+                    let fetches = texts.any(|piece| match piece {
+                        Piece::Text(text) => text.to_lowercase().contains("fetch"),
+                        _ => false,
+                    });
+                    self.rows_with(
+                        &result,
+                        match fetches && !native {
+                            true => super::later::nobody_knows(),
+                            false => vec![],
+                        },
+                    );
                     self.send(Box::new(written), span);
                     return asked;
                 };
@@ -342,6 +355,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         };
         query.clauses.extend(more);
         self.remember_inner(&query, span);
+        self.rows_with(&result, super::later::fetched(&query));
         let entity = self.rows_entity(&query);
         for one in statements(&model, query) {
             self.send(one, span);
@@ -920,6 +934,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     let among = format!("by properties of {}", last(entity));
                     paging.add(&mut query, First::HasOffset, &among, span, find);
                     self.library.queries[id] = query;
+                }
+                if name == "findAll" && !self.library.is_quiet {
+                    let text = format!("the result of line {}", span.line);
+                    let fetched = super::later::fetched(&self.library.queries[id]);
+                    self.rows_with(&text, fetched);
+                    self.library.rows.insert(text, entity.into());
                 }
                 queries.push(id);
             }

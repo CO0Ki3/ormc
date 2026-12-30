@@ -27,7 +27,7 @@ use std::rc::Rc;
 /// What a field of this name says about the object. No language allows such names.
 pub const STATE: &str = "(state)";
 /// It comes from the database, and not from somebody else who may have read what is in it.
-const FOUND: &str = "(found)";
+pub const FOUND: &str = "(found)";
 /// In front of the name of a collection that somebody has read.
 const READ: &str = "(read) ";
 /// Code without source had the object, and may have changed what it holds.
@@ -594,14 +594,17 @@ fn outside_of_types<'n, 'p>(names: &'n Names<'p>) -> impl Iterator<Item = &'n Ca
 
 /// The functions that have a call which sends something, by their address. It is a look at
 /// their text, so there can be some that send nothing. A function counts as well if it calls
-/// one of its own type that does.
+/// one of its own type that does. The second ones only matter because a web request keeps its
+/// session.
 pub fn callers(
     names: &Names,
     model: &Model,
     transactional: &HashMap<*const Function, Tx>,
     repositories: &HashSet<String>,
+    // Whether web requests keep their sessions, and which files make queries themselves.
+    (keeps_sessions, queries_in): (bool, &HashSet<*const File>),
     is_of_interest: &dyn Fn(usize) -> bool,
-) -> HashSet<*const Function> {
+) -> (HashSet<*const Function>, HashSet<*const Function>) {
     const SENDS: [&str; 24] = [
         "save",
         "saveAndFlush",
@@ -742,16 +745,36 @@ pub fn callers(
     let readers = readers.filter(|f| called_in(f).iter().any(|name| writers.contains(name)));
     let readers: Vec<_> = readers.map(|f| f as *const Function).collect();
     found.extend(readers);
-    found.extend(looking(names, transactional, repositories, is_of_interest));
-    found
+    let looking = |keeps_sessions| {
+        let transactions = (transactional, keeps_sessions);
+        looking(
+            names,
+            model,
+            transactions,
+            repositories,
+            queries_in,
+            is_of_interest,
+        )
+    };
+    found.extend(looking(false));
+    let mut late = match keeps_sessions {
+        true => looking(true),
+        false => HashSet::new(),
+    };
+    late.retain(|function| !found.contains(function));
+    found.extend(&late);
+    (found, late)
 }
 
-/// Functions with a transaction that ask a repository for something that it declares. What
-/// they do with the rows can load more, and nobody else says so.
+/// Functions that ask a repository for something that it declares. What they do with the rows
+/// can load more, and nobody else says so. That needs a transaction, or a session that a web
+/// request keeps: then there are also those that get entities from another function.
 fn looking(
     names: &Names,
-    transactional: &HashMap<*const Function, Tx>,
+    model: &Model,
+    (transactional, keeps_sessions): (&HashMap<*const Function, Tx>, bool),
     repositories: &HashSet<String>,
+    queries_in: &HashSet<*const File>,
     is_of_interest: &dyn Fn(usize) -> bool,
 ) -> HashSet<*const Function> {
     let is_repository = |ty: &&Type| repositories.contains(&ty.decl.name);
@@ -763,11 +786,35 @@ fn looking(
         .filter(|f| f.body.is_none())
         .map(|f| &*f.name)
         .collect();
+    let mut gives = declared.clone();
+    if keeps_sessions {
+        for ty in &names.types {
+            let gives_one = |f: &&Function| {
+                let types = f.returns.iter().flat_map(|ty| ty.args.iter().chain([ty]));
+                let mut types = types.map(|ty| last(&ty.name));
+                f.body.is_some() && types.any(|name| model.find(ty.file, name).is_some())
+            };
+            let functions = ty.decl.functions.iter().filter(gives_one);
+            // A getter of an entity gives another one as well, which is no news.
+            let is_entity = model.find(ty.file, &ty.decl.name).is_some();
+            gives.extend(functions.filter(|_| !is_entity).map(|f| &*f.name));
+        }
+    }
+    let is_entry = |ty: &Type| {
+        let mut all = ty.decl.annotations.iter();
+        keeps_sessions && all.any(|a| last(&a.name).ends_with("Controller"))
+    };
     let mut found = HashSet::new();
-    for ty in names.types.iter().filter(|ty| is_of_interest(ty.id)) {
+    let types = names.types.iter();
+    for ty in types.filter(|ty| is_of_interest(ty.id) || is_entry(ty)) {
         let own = ty.decl.functions.iter().filter(|f| f.body.is_some());
         let own: Vec<_> = own.map(|f| (f, called_in(f))).collect();
-        let mut asks: HashSet<&str> = declared.clone();
+        // Who makes a query seldom looks into its rows.
+        let makes_queries = queries_in.contains(&(ty.file as *const File));
+        let mut asks: HashSet<&str> = match makes_queries {
+            true => declared.clone(),
+            false => gives.clone(),
+        };
         loop {
             let before = asks.len();
             let new = own.iter().filter(|(_, called)| !called.is_disjoint(&asks));
@@ -778,7 +825,9 @@ fn looking(
             }
         }
         let own = own.into_iter().filter(|(f, called)| {
-            transactional.contains_key(&(*f as *const Function)) && !called.is_disjoint(&asks)
+            let is_one = transactional.contains_key(&(*f as *const Function))
+                || keeps_sessions && !makes_queries;
+            is_one && !called.is_disjoint(&asks)
         });
         found.extend(own.map(|(f, _)| f as *const Function));
     }
@@ -1317,7 +1366,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     }
 
     /// The same for all sessions.
-    fn state_anywhere(&self, object: &Object<'p, Part>, state: &str) -> Guard {
+    pub fn state_anywhere(&self, object: &Object<'p, Part>, state: &str) -> Guard {
         let value = object.fields.borrow().get(STATE).cloned();
         let is = |v: &V<'p>| matches!(v, Value::Constant(name, _) if name == state);
         match value.map(|v| self.settle(v)) {
@@ -1411,7 +1460,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let many = ["OneToMany", "ManyToMany", "ElementCollection"];
         // It can be loaded only where the code is right now.
         let is_loaded = || {
-            let not = self.state_of(object, LOADED).negate();
+            let (here, in_request) = self.can_load(object);
+            let not = here.or(in_request).negate();
             !self.path.clone().and(not).possible()
         };
         let mut asked = field.annotations.iter();

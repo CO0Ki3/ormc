@@ -2,7 +2,7 @@
 //! query did not fetch is only a stand-in at first. In a loop over the rows of a query that
 //! gives a statement for each of them, which is known as N+1.
 
-use super::calls::{LOADED, REFERENCE, STATE};
+use super::calls::{FOUND, LOADED, REFERENCE, STATE, STORED};
 use super::lower;
 use super::mapping::{Model, PropertyKind};
 use super::query::{ClauseKind, Expr, Query};
@@ -64,6 +64,8 @@ struct Later {
     in_loop: bool,
     /// The query may have fetched it.
     is_unsure: bool,
+    /// Only a web request still has a session for that.
+    in_request: bool,
     span: Span,
 }
 
@@ -92,9 +94,14 @@ impl Statements for Later {
             Some(load) if self.in_loop => load.when,
             _ => format!("if {} is not loaded yet", self.text),
         };
+        let request = if self.in_request {
+            ", in a web request"
+        } else {
+            ""
+        };
         match self.is_unsure {
-            true => format!("{words}, unless it came with the query"),
-            false => words,
+            true => format!("{words}{request}, unless it came with the query"),
+            false => format!("{words}{request}"),
         }
     }
 
@@ -277,10 +284,21 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
     }
 
-    /// Whether the code reads this under a condition, and it was not there before.
-    fn missing(&self, of: &Object<'p, Part>, there: &Guard) -> Guard {
-        let owner = self.state_of(of, LOADED);
-        self.path.clone().and(owner).and(there.clone().negate())
+    /// When something of an object can still be loaded: in the session that it is from, and
+    /// if that is not there, in the one that a web request keeps.
+    pub fn can_load(&self, object: &Object<'p, Part>) -> (Guard, Guard) {
+        let here = match self.library.sessions.is_one() {
+            true => self.state_of(object, LOADED),
+            false => Guard::NEVER,
+        };
+        let is_found = object.fields.borrow().contains_key(FOUND);
+        if !self.library.keeps_sessions || !is_found {
+            return (here, Guard::NEVER);
+        }
+        let states = [LOADED, STORED].map(|state| self.state_anywhere(object, state));
+        let any = states.into_iter().fold(Guard::NEVER, Guard::or);
+        let in_request = any.and(here.clone().negate());
+        (here, in_request)
     }
 
     /// The object that an association leads to is a stand-in, unless it came along.
@@ -306,14 +324,21 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             ]),
         };
         let depth = self.library.sessions.depth_of(owner);
-        let text = format!("{entity}\n{name}\n{depth}\n{is_unsure}");
+        // Its owner can be from a session that only a request still has.
+        let in_request = self.can_load(owner).0 == Guard::NEVER;
+        let text = format!("{entity}\n{name}\n{depth}\n{is_unsure}\n{in_request}");
         let mut fields = child.fields.borrow_mut();
         fields.insert(STATE.into(), new);
         fields.insert(LAZY.into(), Value::Literal(Literal::Text(text)));
     }
 
     /// Loads what a stand-in is for. Nothing if the code has asked for a stand-in itself.
-    pub fn load_later(&mut self, object: &Object<'p, Part>, span: Span) -> Option<()> {
+    pub fn load_later(
+        &mut self,
+        object: &Object<'p, Part>,
+        in_request: bool,
+        span: Span,
+    ) -> Option<()> {
         let text = match object.fields.borrow().get(LAZY) {
             Some(Value::Literal(Literal::Text(text))) => text.clone(),
             _ => return None,
@@ -323,13 +348,14 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let depth = parts.next()?.parse().ok()?;
         let is_unsure = parts.next() == Some("true");
         let text = object.text.clone();
-        self.send_later((entity, name, text, is_unsure), depth, span);
+        self.send_later((entity, name, text, is_unsure), in_request, depth, span);
         Some(())
     }
 
     fn send_later(
         &mut self,
         (entity, name, text, is_unsure): (String, String, String, bool),
+        in_request: bool,
         depth: usize,
         span: Span,
     ) {
@@ -341,6 +367,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             text,
             in_loop,
             is_unsure,
+            in_request,
             span,
         };
         if later.all(Dialect::MySql).is_empty() {
@@ -413,7 +440,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             return;
         };
         let adds = matches!(method, "add" | "addAll" | "plusAssign");
-        if adds && waits.takes_blindly || !self.library.sessions.is_one() {
+        if adds && waits.takes_blindly {
             return;
         }
         let there = format!("{THERE}{}", waits.name);
@@ -421,12 +448,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             Some(Value::Bool(guard)) => guard.clone(),
             _ => Guard::NEVER,
         };
-        let when = self.missing(&waits.owner, &known);
-        if !when.possible() {
-            return;
-        }
-        let new = Value::Bool(known.or(self.path.clone()));
-        waits.owner.fields.borrow_mut().insert(there, new);
+        let (here, in_request) = self.can_load(&waits.owner);
+        let missing = self.path.clone().and(known.clone().negate());
         let of = (
             waits.entity.clone(),
             waits.name.clone(),
@@ -434,10 +457,31 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             waits.is_unsure,
         );
         let depth = waits.depth;
-        let path = std::mem::replace(&mut self.path, when);
+        let whens = [(here, false), (in_request, true)].map(|(when, is_request)| {
+            let when = missing.clone().and(when);
+            (when.possible().then_some(when), is_request)
+        });
+        if whens.iter().all(|(when, _)| when.is_none()) {
+            return;
+        }
+        let new = Value::Bool(known.or(self.path.clone()));
+        waits.owner.fields.borrow_mut().insert(there, new);
         let span = self.caller();
-        self.send_later(of, depth, span);
-        self.path = path;
+        for (when, is_request) in whens {
+            let Some(when) = when else { continue };
+            let path = std::mem::replace(&mut self.path, when);
+            self.send_later(of.clone(), is_request, depth, span);
+            self.path = path;
+        }
+    }
+}
+
+/// Whether an object is a stand-in for something that is loaded later, and if so, whether only
+/// a web request has the session for that.
+pub fn is_lazy(object: &Object<'_, Part>) -> Option<bool> {
+    match object.fields.borrow().get(LAZY)? {
+        Value::Literal(Literal::Text(text)) => Some(text.ends_with("\ntrue")),
+        _ => None,
     }
 }
 

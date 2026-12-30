@@ -1195,16 +1195,23 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             test: Test::Null,
         };
         let when = when.answered(&null, false);
-        if !when.possible() || !self.library.sessions.is_one() {
+        let is_one = self.library.sessions.is_one();
+        let is_lazy = super::later::is_lazy(object);
+        let in_request = !is_one || !self.is_in_session(object) || is_lazy == Some(true);
+        let is_there = match in_request {
+            true => is_lazy.is_some() && self.library.keeps_sessions,
+            false => true,
+        };
+        if !when.possible() || !is_there {
             return;
         }
         if let Some(entity) = self.entity_of_object(object) {
             let path = std::mem::replace(&mut self.path, when);
             let span = self.caller();
-            if self.load_later(object, span).is_none() {
+            if self.load_later(object, in_request, span).is_none() {
                 self.send_call(Verb::Find, &entity, None, false, span);
             }
-            self.set_state(object, LOADED);
+            self.set_state(object, if is_one { LOADED } else { STORED });
             self.path = path;
         }
     }

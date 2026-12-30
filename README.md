@@ -95,8 +95,8 @@ are in one repository. Without it, 85% are understood.
 
 - **What ormc does not understand, it says**: the statement has a part like
   `/* unknown: ... */`, with the reason below it.
-- **Some statements are missing without a word**, above all what Hibernate loads outside of a
-  transaction or for a library, and what listeners, callbacks and triggers do.
+- **Some statements are missing without a word**, above all what Hibernate loads for a
+  library that reads objects, and what listeners, callbacks and triggers do.
 - **Expect less from your own code.** ormc was improved with these repositories.
 
 [docs/coverage.md](docs/coverage.md) has the details for each ORM: what ormc reports, what it

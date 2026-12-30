@@ -166,6 +166,12 @@ public class Main {
         flow(Lazies.class, name, state, call);
     }
 
+    /** With the session of a request, and without one. */
+    private static void page(String name, Call<Pages> call) {
+        flow(Pages.class, name, "web", call);
+        flow(Pages.class, name, "", call);
+    }
+
     private static void merge(String name, Call<Merges> call) {
         flow(Merges.class, name, "", call);
     }
@@ -461,6 +467,20 @@ public class Main {
         lazy("joinedOnly", "", s -> s.joinedOnly());
         lazy("fetchedOne", "", s -> s.fetchedOne(1L));
         lazy("loadedWithTheList", "", s -> s.loadedWithTheList(1L));
+        lazy("fetchedList", "", s -> s.fetchedList());
+        lazy("joinedList", "", s -> s.joinedList());
+        lazy("fetchedBelow", "", s -> s.fetchedBelow());
+        lazy("fetchedIfWanted", "wanted", s -> s.fetchedIfWanted(true));
+        lazy("fetchedIfWanted", "not", s -> s.fetchedIfWanted(false));
+
+        page("one", s -> s.one(1L));
+        page("onlyItsId", s -> s.onlyItsId(1L));
+        page("size", s -> s.size(1L));
+        page("ownersOfAll", s -> s.ownersOfAll());
+        page("foundByAnother", s -> s.foundByAnother(1L));
+        page("viewsOfAnother", s -> s.viewsOfAnother());
+        page("loadedByAnother", s -> s.loadedByAnother(1L));
+        page("nameAndSize", s -> s.nameAndSize(1L));
 
         merge("basketEmpty", s -> s.basketEmpty());
         merge("basketNull", s -> s.basketNull());

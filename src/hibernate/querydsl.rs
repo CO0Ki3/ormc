@@ -47,6 +47,10 @@ pub struct QueryDsl<'p> {
     pub embedded: Vec<(Object<'p, Part>, Object<'p, Part>, String)>,
     /// What the sessions have, and what waits in them.
     pub sessions: Sessions<'p>,
+    /// Functions that only have something to say because of that.
+    late: HashSet<*const Function>,
+    /// A web request keeps its session, so what a transaction has found can load more after it.
+    pub keeps_sessions: bool,
     /// What came with lists, and what is still to be loaded.
     pub lists: super::later::Lists<'p>,
     /// Functions that others call.
@@ -550,16 +554,33 @@ impl<'p> QueryDsl<'p> {
             }
         }
         let transactional = super::session::transactional(&names);
-        QueryDsl {
-            named: super::mapping::named_queries(&names),
-            callers: super::calls::callers(&names, &model, &transactional, &repositories, &|id| {
+        let is_web = |ty: &Type| {
+            let mut all = ty.decl.annotations.iter();
+            all.any(|a| matches!(last(&a.name), "Controller" | "RestController"))
+        };
+        let is_left_out = |ty: &Type| left_out.contains(&(ty.file as *const File));
+        let mut types = names.types.iter().filter(|ty| !is_left_out(ty));
+        let keeps_sessions = !program.settings.closes_sessions && types.any(is_web);
+        let (callers, late) = super::calls::callers(
+            &names,
+            &model,
+            &transactional,
+            &repositories,
+            (keeps_sessions, &queries_in),
+            &|id| {
                 let ty = names.types[id];
                 let mut lineage = names.lineage(ty).into_iter();
                 lineage.any(|t| {
                     queries_in.contains(&(t.file as *const File))
                         || super::calls::uses_repository(t.file, &repositories)
                 })
-            }),
+            },
+        );
+        QueryDsl {
+            named: super::mapping::named_queries(&names),
+            callers,
+            late,
+            keeps_sessions,
             classes,
             queries_in,
             left_out,
@@ -638,6 +659,10 @@ impl<'p> Library<'p> for QueryDsl<'p> {
             return me.library.reaching.contains(&(function as *const Function));
         }
         me.library.has_queries(file) || me.library.has_calls(file, function)
+    }
+
+    fn is_late(me: &Interpreter<'p, Self>, function: &Function) -> bool {
+        me.library.order.is_none() && me.library.late.contains(&(function as *const Function))
     }
 
     fn needs_caller(function: &Function) -> bool {

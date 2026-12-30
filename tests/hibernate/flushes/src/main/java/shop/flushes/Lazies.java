@@ -256,6 +256,34 @@ public class Lazies {
         }
         return owner;
     }
+
+    public List<String> fetchedList() {
+        List<String> names = new ArrayList<>();
+        List<CartItem> all = manager.createQuery("select i from CartItem i join fetch i.product", CartItem.class).getResultList();
+        for (CartItem item : all) {
+            names.add(item.getProduct().getName());
+        }
+        return names;
+    }
+
+    public List<String> joinedList() {
+        List<CartItem> all = manager.createQuery("select i from CartItem i join i.product p where p.name = 'one'", CartItem.class).getResultList();
+        return all.stream().map(item -> item.getProduct().getName()).toList();
+    }
+
+    public List<String> fetchedBelow() {
+        List<Cart> all = manager.createQuery("select distinct c from Cart c join fetch c.items i join fetch i.product", Cart.class).getResultList();
+        return all.stream().flatMap(cart -> cart.getItems().stream()).map(item -> item.getProduct().getName()).toList();
+    }
+
+    public List<String> fetchedIfWanted(boolean wanted) {
+        String text = "select i from CartItem i";
+        if (wanted) {
+            text += " join fetch i.product";
+        }
+        List<CartItem> all = manager.createQuery(text, CartItem.class).getResultList();
+        return all.stream().map(item -> item.getProduct().getName()).toList();
+    }
 }
 
 record CartView(String owner, int count) {

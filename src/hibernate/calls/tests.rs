@@ -1879,3 +1879,49 @@ fn a_list_has_the_changes_of_querydsl() {
         "{text}"
     );
 }
+
+/// After a transaction only a web request still has a session.
+#[test]
+fn a_web_request_can_load_more_after_a_transaction() {
+    let model = "package shop;
+        @Entity class Person { @Id Long id; String name; String getName() { return name; } }
+        @Entity class Note { @Id Long id; @ManyToOne(fetch = FetchType.LAZY) Person author;
+            Person getAuthor() { return author; } }
+        interface Notes extends JpaRepository<Note, Long> {}
+        @Service @Transactional class Finds { Notes notes;
+            public Note one(Long id) { return notes.findById(id).get(); } }";
+    let page = |annotation: &str| {
+        format!(
+            "package shop; {annotation} class Page {{ Finds finds; Notes notes;
+                String a(Long id) {{ return finds.one(id).getAuthor().getName(); }}
+                Long b(Long id) {{ return finds.one(id).getAuthor().id; }}
+                List<String> c() {{ return notes.findAll().stream().map(n -> n.getAuthor().getName()).toList(); }} }}"
+        )
+    };
+    let later = |annotation: &str, closes: bool| {
+        let page = page(annotation);
+        let mut program = crate::program::Program::default();
+        for (path, text) in [("Note.java", model), ("Page.java", &page)] {
+            let id = crate::program::FileId(program.files.len() as u32);
+            program
+                .files
+                .push(crate::frontend::parse(path, text, id).unwrap());
+        }
+        program.settings.closes_sessions = closes;
+        let found = crate::report::find_all(&program);
+        let text = crate::report::report(&program, &found, Dialect::MySql);
+        let lines = text.lines().filter(|line| line.contains("loaded yet"));
+        lines
+            .map(|line| line.trim().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        later("@RestController", false),
+        [
+            "if finds.notes.findById(id).get().author is not loaded yet, in a web request",
+            "for each distinct note.author_id that is not null and not loaded yet, in a web request",
+        ]
+    );
+    assert_eq!(later("@RestController", true), [""; 0]);
+    assert_eq!(later("@Component", false), [""; 0]);
+}

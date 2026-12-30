@@ -767,6 +767,13 @@ pub trait Library<'p>: Sized {
         STEPS
     }
 
+    /// Whether a function is followed after all others. How many steps the conditions of a
+    /// function need depends on what was followed before it, since that puts the questions in
+    /// an order. So what is less important must not come first.
+    fn is_late(_me: &Interpreter<'p, Self>, _function: &Function) -> bool {
+        false
+    }
+
     /// Whether a function is only as good as its callers. It is reported on its own only if
     /// none of them could be followed as far as that, see `LEFTOVERS`.
     fn needs_caller(function: &Function) -> bool {
@@ -1193,6 +1200,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
     interpreter.relevant = relevant;
     let mut types = types.into_iter().peekable();
     let mut skipped = vec![];
+    // With the place in the report that is theirs.
+    let mut late = vec![];
     for file in files {
         let mut owners = vec![None];
         // They are in the order of the files.
@@ -1238,6 +1247,10 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
                     file,
                     owner: owner.map(|ty| ty.id),
                 };
+                if L::is_late(&interpreter, function) {
+                    late.push((interpreter.sent.len(), callee));
+                    continue;
+                }
                 interpreter.entry(callee, owner);
             }
             for ty in owner.iter().filter(|_| L::CONSTRUCTORS) {
@@ -1265,6 +1278,21 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
             }
         }
     }
+    let mut own = vec![];
+    for (place, callee) in late {
+        let before = interpreter.sent.len();
+        let owner = callee.owner.map(|id| interpreter.names.types[id]);
+        interpreter.entry(callee, owner);
+        own.push((place, interpreter.sent.split_off(before)));
+    }
+    let mut early = std::mem::take(&mut interpreter.sent).into_iter();
+    let mut done = 0;
+    for (place, own) in own {
+        interpreter.sent.extend(early.by_ref().take(place - done));
+        interpreter.sent.extend(own);
+        done = place;
+    }
+    interpreter.sent.extend(early);
     for callee in skipped {
         let reached = |me: &Interpreter<'p, L>| {
             let function: *const Function = callee.function;

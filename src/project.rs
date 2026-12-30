@@ -54,6 +54,7 @@ pub fn facts(builds: &[String]) -> Settings {
     let names = |library: &str| builds.iter().any(|text| text.contains(library));
     Settings {
         batches: false,
+        closes_sessions: false,
         spring_data_rest: names("data-rest"),
         jsqlparser: names("jsqlparser"),
         kotlin_opens_entities: opened(builds),
@@ -134,8 +135,10 @@ pub fn settings(paths: &[String]) -> Settings {
         }
     }
     found.retain(|p| is_config(name(p)));
+    let texts: Vec<String> = found.iter().filter_map(|p| read(p)).collect();
     Settings {
-        batches: found.iter().filter_map(|p| read(p)).any(|t| batches(&t)),
+        batches: texts.iter().any(|t| batches(t)),
+        closes_sessions: texts.iter().any(|t| closes_sessions(t)),
         ..facts(&builds(paths))
     }
 }
@@ -324,6 +327,18 @@ fn is_config(name: &str) -> bool {
         || name == "hibernate.properties"
 }
 
+/// Whether a text says `spring.jpa.open-in-view: false`.
+fn closes_sessions(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.replace(['-', '_'], "").to_lowercase();
+        let Some((before, after)) = line.split_once("openinview") else {
+            return false;
+        };
+        let value = after.trim_start_matches([' ', ':', '=', '"', '\'']);
+        !before.contains('#') && value.starts_with("false")
+    })
+}
+
 /// Whether a text turns on batches for everything.
 fn batches(text: &str) -> bool {
     text.lines().any(|line| {
@@ -435,6 +450,20 @@ mod tests {
         assert_eq!(about.len(), 2, "{text}");
         assert!(about[0].starts_with("new uses Drizzle 1.0. The statements are those of 0.45: "));
         assert!(about[1].starts_with("old uses Drizzle 0.30. "));
+    }
+
+    #[test]
+    fn a_setting_closes_sessions() {
+        for (text, is_closed) in [
+            ("spring:\n  jpa:\n    open-in-view: false", true),
+            ("spring.jpa.open-in-view=false", true),
+            ("spring.jpa.openInView = false", true),
+            ("    open-in-view: true", false),
+            ("  # open-in-view: false", false),
+            ("    show-sql: false", false),
+        ] {
+            assert_eq!(closes_sessions(text), is_closed, "{text}");
+        }
     }
 
     #[test]
