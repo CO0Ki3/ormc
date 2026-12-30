@@ -1,0 +1,45 @@
+oir 1
+use sql = 1
+
+file search = "examples/gorm/search.go"
+
+@search:11 sql.statement Page when status != "" {
+  for mysql
+  text "SELECT count(*)"
+  text " FROM `orders`"
+  text " WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL", ?0, ?status
+}
+
+@search:11 sql.statement Page when status == "" {
+  for mysql
+  text "SELECT count(*)"
+  text " FROM `orders`"
+  text " WHERE total > ? AND `orders`.`deleted_at` IS NULL", ?0
+}
+
+@search:14 sql.statement Page when status != "" {
+  for mysql
+  text "SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`Customer`.`id` AS `Customer__id`,`Customer`.`email` AS `Customer__email`"
+  text " FROM `orders`"
+  text " LEFT JOIN `customers` `Customer` ON `orders`.`customer_id` = `Customer`.`id`"
+  text " WHERE total > ? AND status = ? AND `orders`.`deleted_at` IS NULL", ?0, ?status
+  text " ORDER BY orders.id"
+  text " LIMIT ?", ?20
+}
+
+@search:14 sql.statement Page when status == "" {
+  for mysql
+  text "SELECT `orders`.`id`,`orders`.`created_at`,`orders`.`updated_at`,`orders`.`deleted_at`,`orders`.`customer_id`,`orders`.`status`,`orders`.`total`,`Customer`.`id` AS `Customer__id`,`Customer`.`email` AS `Customer__email`"
+  text " FROM `orders`"
+  text " LEFT JOIN `customers` `Customer` ON `orders`.`customer_id` = `Customer`.`id`"
+  text " WHERE total > ? AND `orders`.`deleted_at` IS NULL", ?0
+  text " ORDER BY orders.id"
+  text " LIMIT ?", ?20
+}
+
+@search:20 sql.statement Pay {
+  for mysql
+  text "UPDATE `orders`"
+  text " SET `status`=?,`updated_at`=?", ?"PAID", ?`time.Now()`
+  text " WHERE `orders`.`deleted_at` IS NULL AND `id` = ?", ?order.ID
+}

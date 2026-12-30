@@ -1,0 +1,107 @@
+oir 1
+use sql = 1
+
+file CartService = "examples/calls/CartService.java"
+
+@CartService:18 sql.statement CartService.open {
+  for mysql
+  call Carts.save
+  text "insert into cart (owner) values (?)", ?owner
+}
+
+@CartService:25 sql.statement CartService.openWith {
+  for mysql
+  call Carts.save
+  text "insert into cart (owner) values (?)", ?owner
+  then "for each new one of cart.items" {
+    text "insert into cart_item (amount,cart_id) values (?,?)", ?amount, ?cart
+  }
+}
+
+@CartService:30 sql.statement CartService.give {
+  for mysql
+  call Carts.findById
+  text "select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?", ?id
+}
+
+@CartService:32 sql.statement CartService.give {
+  for mysql
+  call Carts.save
+  times "for each new one of cart.items"
+  text "insert into cart_item (amount,cart_id) values (?,?)", ?amount, ?cart
+  then "if something in cart changed" {
+    text "update cart set owner=? where id=?", ?owner, ?id
+  }
+  then "for each of cart.items that changed" {
+    text "update cart_item set amount=?,cart_id=? where id=?", ?amount, ?cart, ?id
+  }
+  then "for each one that is no longer in cart.items" {
+    text "delete from cart_item where id=?", ?id
+  }
+}
+
+@CartService:37 sql.statement CartService.rename {
+  for mysql
+  call Carts.findById
+  text "select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?", ?id
+}
+
+@CartService:36 sql.statement CartService.rename {
+  for mysql
+  flush "at the end of the transaction"
+  times "if owner of cart changed"
+  text "update cart set owner=? where id=?", ?owner, ?id
+}
+
+@CartService:42 sql.statement CartService.store when not being(cart, new) {
+  for mysql
+  call Carts.save
+  text "select c1_0.id,c1_0.owner,i1_0.cart_id,i1_0.id,i1_0.amount"
+  text " from cart c1_0"
+  text " left join cart_item i1_0 on c1_0.id=i1_0.cart_id"
+  text " where c1_0.id=?", ?id
+  then "for each new one of cart.items" {
+    text "insert into cart_item (amount,cart_id) values (?,?)", ?amount, ?cart
+  }
+  then "if something in cart changed" {
+    text "update cart set owner=? where id=?", ?owner, ?id
+  }
+  then "for each of cart.items that changed" {
+    text "update cart_item set amount=?,cart_id=? where id=?", ?amount, ?cart, ?id
+  }
+  then "for each one that is no longer in cart.items" {
+    text "delete from cart_item where id=?", ?id
+  }
+}
+
+@CartService:42 sql.statement CartService.store when being(cart, new) {
+  for mysql
+  call Carts.save
+  text "insert into cart (owner) values (?)", ?owner
+  then "for each new one of cart.items" {
+    text "insert into cart_item (amount,cart_id) values (?,?)", ?amount, ?cart
+  }
+}
+
+@CartService:46 sql.statement CartService.drop {
+  for mysql
+  call Carts.deleteById
+  text "select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?", ?id
+  then "if there is such a row" {
+    text "select i1_0.cart_id,i1_0.id,i1_0.amount"
+    text " from cart_item i1_0"
+    text " where i1_0.cart_id=?", ?id
+  }
+  then "for each of cart.items" {
+    text "delete from cart_item where id=?", ?id
+  }
+  then "if there is such a row" {
+    text "delete from cart where id=?", ?id
+  }
+}
+
+@CartService:50 sql.statement CartService.show {
+  for mysql
+  call Carts.findById
+  text "select c1_0.id,c1_0.owner from cart c1_0 where c1_0.id=?", ?id
+}

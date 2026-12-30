@@ -1,0 +1,78 @@
+oir 1
+use sql = 1
+
+file Checkout = "examples/order/Checkout.java"
+file Shop = "examples/order/Shop.java"
+
+@Checkout:18 sql.statement Journal.write {
+  for mysql
+  call Entries.save
+  text "insert into entry (text) values (?)", ?text
+}
+
+@Checkout:36 sql.statement Checkout.order {
+  for mysql
+  call Carts.findById
+  text "select c1_0.id,c1_0.status from cart c1_0 where c1_0.id=?", ?id
+}
+
+@Checkout:38 sql.statement Checkout.order {
+  for mysql
+  times "if carts.findById(id).orElseThrow().items is not loaded yet"
+  text "select i1_0.cart_id,i1_0.id,i1_0.amount,i1_0.product_id"
+  text " from cart_item i1_0"
+  text " where i1_0.cart_id=?", ?cart.id
+}
+
+@Checkout:39 sql.statement Checkout.order {
+  for mysql
+  times "for each distinct cart_item.product_id that is not null and not loaded yet"
+  text "select p1_0.id,p1_0.stock,p1_0.version"
+  text " from product p1_0"
+  text " where p1_0.id=?", ?cart_item.product_id
+}
+
+@Checkout:43 sql.statement Checkout.order when checksStock {
+  for mysql
+  flush "before this query"
+  times "if status of cart changed"
+  text "update cart set status=? where id=?", ?status, ?id
+}
+
+@Checkout:43 sql.statement Checkout.order when checksStock {
+  for mysql
+  flush "before this query"
+  times "for each of products whose stock changed"
+  text "update product"
+  text " set stock=?,version=?", ?stock, ?version
+  text " where id=? and version=?", ?id, ?version
+}
+
+@Checkout:35 sql.statement Checkout.order when not checksStock {
+  for mysql
+  flush "at the end of the transaction"
+  times "if status of cart changed"
+  text "update cart set status=? where id=?", ?status, ?id
+}
+
+@Checkout:35 sql.statement Checkout.order when not checksStock {
+  for mysql
+  flush "at the end of the transaction"
+  times "for each of products whose stock changed"
+  text "update product"
+  text " set stock=?,version=?", ?stock, ?version
+  text " where id=? and version=?", ?id, ?version
+}
+
+@Checkout:51 sql.statement Checkout.look {
+  for mysql
+  call Carts.findById
+  text "select c1_0.id,c1_0.status from cart c1_0 where c1_0.id=?", ?id
+}
+
+@Shop:83 sql.statement Products.findByStockLessThan {
+  for mysql
+  text "select p1_0.id,p1_0.stock,p1_0.version"
+  text " from product p1_0"
+  text " where p1_0.stock<?", ?stock
+}

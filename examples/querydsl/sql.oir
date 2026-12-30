@@ -1,0 +1,37 @@
+oir 1
+use sql = 1
+
+file Search = "examples/querydsl/Search.java"
+
+@Search:20 sql.statement Search.find when status != null and email != null {
+  for mysql
+  text "select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status"
+  text " from orders o1_0"
+  text " join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where c1_0.email=? and o1_0.status=?", ?email, ?status
+  text " order by o1_0.placed_at desc"
+}
+
+@Search:20 sql.statement Search.find when status != null and email == null {
+  for mysql
+  text "select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status"
+  text " from orders o1_0"
+  text " where o1_0.status=?", ?status
+  text " order by o1_0.placed_at desc"
+}
+
+@Search:20 sql.statement Search.find when status == null and email != null {
+  for mysql
+  text "select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status"
+  text " from orders o1_0"
+  text " join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where c1_0.email=?", ?email
+  text " order by o1_0.placed_at desc"
+}
+
+@Search:20 sql.statement Search.find when status == null and email == null {
+  for mysql
+  text "select o1_0.id,o1_0.customer_id,o1_0.placed_at,o1_0.status"
+  text " from orders o1_0"
+  text " order by o1_0.placed_at desc"
+}

@@ -17,7 +17,8 @@ ormc shop.oir                                  # go on from a file
 | a bug in ormc | nothing, `--emit` shows which step is wrong | a small file for a test |
 
 This page is the reference. A test reads every example on it, and looks for every
-operation that ormc writes.
+operation that ormc writes. The [examples](../examples) have both kinds of file for small
+programs in each language.
 
 - [An example](#an-example)
 - [Syntax](#syntax), with [the grammar](#the-grammar), [lines](#lines) and

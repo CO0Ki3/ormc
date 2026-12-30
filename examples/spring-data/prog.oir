@@ -1,0 +1,70 @@
+oir 1
+use prog = 1
+
+file Order = "examples/spring-data/Order.java"
+file OrderRepository = "examples/spring-data/OrderRepository.java"
+
+prog.project {
+  hibernate 6
+}
+
+@Order:1 prog.file {
+  package shop
+  import_all jakarta.persistence
+  import java.time.LocalDateTime
+  @6 class Order {
+    annotation Entity
+    annotation Table(name = @7 "orders")
+    @11 field id: Long {
+      annotation Id
+      annotation GeneratedValue(strategy = @10 GenerationType.IDENTITY)
+    }
+    @14 field customer: Customer {
+      annotation ManyToOne(fetch = @13 FetchType.LAZY)
+    }
+    @18 field courier: Courier {
+      annotation ManyToOne
+    }
+    @21 field status: OrderStatus {
+      annotation Enumerated(@20 EnumType.STRING)
+    }
+    @23 field placedAt: LocalDateTime
+  }
+  @26 class Customer {
+    annotation Entity
+    @30 field id: Long {
+      annotation Id
+      annotation GeneratedValue(strategy = @29 GenerationType.IDENTITY)
+    }
+    @32 field email: String
+  }
+  @35 class Courier {
+    annotation Entity
+    @39 field id: Long {
+      annotation Id
+      annotation GeneratedValue(strategy = @38 GenerationType.IDENTITY)
+    }
+    @41 field name: String
+  }
+  @44 enum OrderStatus {
+    @45 constant PLACED
+    @46 constant PAID
+  }
+}
+
+@OrderRepository:1 prog.file {
+  package shop
+  import java.util.List
+  import org.springframework.data.domain.Page
+  import org.springframework.data.domain.Pageable
+  import org.springframework.data.jpa.repository.JpaRepository
+  import org.springframework.data.jpa.repository.Query
+  @9 interface OrderRepository {
+    extends: JpaRepository<Order, Long>
+    @10 fn findByStatusAndCustomerEmailContaining(status: OrderStatus, email: String): List<Order>
+    @13 fn placed(): List<Order> {
+      annotation Query(@12 "select o from Order o join fetch o.customer where o.placedAt is not null")
+      no_body
+    }
+  }
+}

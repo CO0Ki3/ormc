@@ -1,0 +1,45 @@
+oir 1
+use prog = 1
+
+file models = "examples/gorm/models.go"
+file search = "examples/gorm/search.go"
+
+@models:1 prog.file {
+  package shop
+  import `gorm.io/gorm`
+  @5 class Customer {
+    @6 field ID: uint
+    @7 field Email: string
+  }
+  @10 class Order {
+    extends: gorm.Model
+    @11 field Model: gorm.Model
+    @12 field CustomerID: uint
+    @13 field Customer: Customer
+    @14 field Status: string
+    @15 field Total: int64
+  }
+}
+
+@search:1 prog.file {
+  package shop
+  import `gorm.io/gorm`
+  @6 fn Page(db: gorm.DB?, status: string): Tuple<Array<Order>, int64, error> {
+    let orders: Array<Order> = null as Array<Order>
+    let count: int64 = 0
+    let err: error = null as error
+    @7 let query = db.Model(`&`(new Order())).Where("total > ?", 0)
+    @8 if status != "" {
+      @9 set query = query.Where("status = ?", status)
+    }
+    @11 set err = query.Count(`&`(count)).Error
+    @11 if err != null {
+      @12 return [orders, count, err]
+    }
+    @14 set err = query.Joins("Customer").Order("orders.id").Limit(20).Find(`&`(orders)).Error
+    @15 return [orders, count, err]
+  }
+  @19 fn Pay(db: gorm.DB?, order: Order?): error {
+    @20 return db.Model(order).Omit("Customer").Update("status", "PAID").Error
+  }
+}

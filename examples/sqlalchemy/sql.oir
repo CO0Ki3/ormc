@@ -1,0 +1,33 @@
+oir 1
+use sql = 1
+
+file search = "examples/sqlalchemy/search.py"
+
+@search:11 sql.statement find when email != null {
+  for mysql
+  text "SELECT orders.id, orders.customer_id, orders.status"
+  text " FROM orders"
+  text " INNER JOIN customers ON customers.id = orders.customer_id"
+  text " WHERE orders.status = ? AND customers.email = ?", ?"paid", ?email
+  text " ORDER BY orders.id DESC"
+}
+
+@search:11 sql.statement find when email == null {
+  for mysql
+  text "SELECT orders.id, orders.customer_id, orders.status"
+  text " FROM orders"
+  text " WHERE orders.status = ?", ?"paid"
+  text " ORDER BY orders.id DESC"
+}
+
+@search:15 sql.statement close {
+  for mysql
+  text "SELECT orders.id AS orders_id, orders.customer_id AS orders_customer_id, orders.status AS orders_status"
+  text " FROM orders"
+  text " WHERE orders.id = ?", ?order_id
+}
+
+@search:17 sql.statement close {
+  for mysql
+  text "UPDATE orders SET status=? WHERE orders.id = ?", ?"closed", ?order.id
+}

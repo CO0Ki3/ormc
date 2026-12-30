@@ -159,7 +159,9 @@ file Orders = "Shop/OrderQueries.cs"
 }
 ```
 
-From this ormc prints four statements, one for each combination of the two conditions.
+From this ormc prints four statements, one for each combination of the two conditions. Every
+[example](examples) has both files for real code, such as
+[prog.oir](examples/querydsl/prog.oir) and [sql.oir](examples/querydsl/sql.oir).
 
 - **Every part can have a condition**, and what nobody understood is written down as
   `hole "reason"`.

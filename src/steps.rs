@@ -227,8 +227,8 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read;
     use crate::report::find;
+    use crate::{read, run};
     use std::fs;
 
     /// The code of an example, and all steps from there.
@@ -242,7 +242,7 @@ mod tests {
         let mut out = format!("# {title}\n\n## The code\n\n");
         for file in files {
             let end = file.extension().unwrap().to_str().unwrap().to_string();
-            if end == "md" {
+            if ["md", "oir"].contains(&&*end) {
                 continue;
             }
             let name = file.file_name().unwrap().to_str().unwrap();
@@ -268,14 +268,25 @@ mod tests {
                 continue;
             }
             count += 1;
-            let page = page(folder.to_str().unwrap()).trim_end().to_string() + "\n";
+            let name = folder.to_str().unwrap();
+            let page = page(name).trim_end().to_string() + "\n";
             assert!(!page.contains("unknown:"), "{folder:?} has a hole");
-            let path = folder.join("steps.md");
-            if std::env::var("UPDATE_EXAMPLES").is_ok() {
-                fs::write(&path, &page).unwrap();
+            let run = |args: &[&str]| run(args.iter().map(|a| a.to_string()).collect()).unwrap();
+            let report = run(&[name]);
+            let steps = ["prog", "sql"].map(|step| (step, run(&["--emit", step, name])));
+            let files = steps.map(|(step, text)| (format!("{step}.oir"), text));
+            for (file, text) in [("steps.md".into(), page)].into_iter().chain(files) {
+                let path = folder.join(file);
+                if std::env::var("UPDATE_EXAMPLES").is_ok() {
+                    fs::write(&path, &text).unwrap();
+                }
+                let old = fs::read_to_string(&path).unwrap_or_default();
+                assert!(old == text, "{path:?} is old, see UPDATE_EXAMPLES");
+                if path.extension().is_some_and(|end| end == "oir") {
+                    let on = run(&[path.to_str().unwrap()]);
+                    assert_eq!(on, report, "ormc does not go on from {path:?} the same way");
+                }
             }
-            let old = fs::read_to_string(&path).unwrap_or_default();
-            assert!(old == page, "{path:?} is old, see UPDATE_EXAMPLES");
         }
         assert!(count > 3);
     }

@@ -1,0 +1,37 @@
+oir 1
+use sql = 1
+
+file OrderRepository = "examples/spring-data/OrderRepository.java"
+
+@OrderRepository:10 sql.statement OrderRepository.findByStatusAndCustomerEmailContaining when status != null {
+  for mysql
+  text "select o1_0.id,o1_0.courier_id,o1_0.customer_id,o1_0.placed_at,o1_0.status"
+  text " from orders o1_0"
+  text " left join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where o1_0.status=? and c1_0.email like ? escape '\\\\'", ?status, ?`%email%`
+  then "for each distinct orders.courier_id that is not null and not loaded yet" {
+    text "select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?", ?orders.courier_id
+  }
+}
+
+@OrderRepository:10 sql.statement OrderRepository.findByStatusAndCustomerEmailContaining when status == null {
+  for mysql
+  text "select o1_0.id,o1_0.courier_id,o1_0.customer_id,o1_0.placed_at,o1_0.status"
+  text " from orders o1_0"
+  text " left join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where o1_0.status is null and c1_0.email like ? escape '\\\\'", ?`%email%`
+  then "for each distinct orders.courier_id that is not null and not loaded yet" {
+    text "select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?", ?orders.courier_id
+  }
+}
+
+@OrderRepository:13 sql.statement OrderRepository.placed {
+  for mysql
+  text "select o1_0.id,o1_0.courier_id,c1_0.id,c1_0.email,o1_0.placed_at,o1_0.status"
+  text " from orders o1_0"
+  text " join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where o1_0.placed_at is not null"
+  then "for each distinct orders.courier_id that is not null and not loaded yet" {
+    text "select c1_0.id,c1_0.name from courier c1_0 where c1_0.id=?", ?orders.courier_id
+  }
+}

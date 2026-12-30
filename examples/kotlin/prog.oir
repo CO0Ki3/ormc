@@ -1,0 +1,87 @@
+oir 1
+use prog = 1
+
+file Order = "examples/kotlin/Order.kt"
+file Search = "examples/kotlin/Search.kt"
+
+prog.project {
+  hibernate 6
+}
+
+@Order:1 prog.file {
+  package shop
+  import_all jakarta.persistence
+  @7 class Order {
+    annotation Entity
+    annotation Table(name = @6 "orders")
+    final
+    constructor Order(id: Long, customer: Customer, status: OrderStatus) {
+      on id, Id
+      on id, GeneratedValue
+      on customer, ManyToOne(fetch = @9 FetchType.LAZY)
+      on status, Enumerated(@10 EnumType.STRING)
+      no_body
+    }
+    @8 field id: Long {
+      annotation Id
+      annotation GeneratedValue
+    }
+    @9 field customer: Customer {
+      annotation ManyToOne(fetch = FetchType.LAZY)
+    }
+    @10 field status: OrderStatus {
+      annotation Enumerated(EnumType.STRING)
+    }
+  }
+  @14 class Customer {
+    annotation Entity
+    final
+    constructor Customer(id: Long, email: String) {
+      on id, Id
+      on id, GeneratedValue
+      no_body
+    }
+    @15 field id: Long {
+      annotation Id
+      annotation GeneratedValue
+    }
+    @16 field email: String
+  }
+  @19 enum OrderStatus {
+    final
+    constant PLACED
+    constant PAID
+  }
+}
+
+@Search:1 prog.file {
+  package shop
+  import com.querydsl.jpa.impl.JPAQueryFactory
+  import shop.QOrder.order
+  @6 class Search {
+    final
+    constructor Search(query: JPAQueryFactory)
+    field query: JPAQueryFactory
+    @7 fn page(filter: Filter, page: Int): List<OrderRow> {
+      @8 return query
+        @9 .select(Projections.constructor(type OrderRow, order.id, order.customer.email))
+        @10 .from(order)
+        @11 .where(@12 filter.email?.let(lambda { do order.customer.email.startsWith(it) }), @13 order.status.eq(OrderStatus.PAID).takeIf(lambda { do filter.paidOnly }))
+        @15 .limit(20)
+        @16 .offset(page * 20)
+        @17 .fetch()
+    }
+  }
+  @20 class Filter {
+    final
+    constructor Filter(email: String?, paidOnly: Boolean)
+    field email: String?
+    field paidOnly: Boolean
+  }
+  @22 class OrderRow {
+    final
+    constructor OrderRow(id: Long, email: String)
+    field id: Long
+    field email: String
+  }
+}

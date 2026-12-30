@@ -1,0 +1,89 @@
+oir 1
+use prog = 1
+
+file Cart = "examples/calls/Cart.java"
+file CartService = "examples/calls/CartService.java"
+
+prog.project {
+  hibernate 6
+}
+
+@Cart:1 prog.file {
+  package shop
+  import_all jakarta.persistence
+  import java.util.ArrayList
+  import java.util.List
+  @7 class Cart {
+    annotation Entity
+    @11 field id: Long {
+      annotation Id
+      annotation GeneratedValue(strategy = @10 GenerationType.IDENTITY)
+    }
+    @13 field owner: String
+    @16 field items: List<CartItem> = new ArrayList() {
+      annotation OneToMany(mappedBy = @15 "cart", cascade = @15 CascadeType.ALL, orphanRemoval = @15 true)
+    }
+    @18 fn add(item: CartItem): void {
+      @19 do items.add(item)
+    }
+    @22 fn giveTo(owner: String): void {
+      @23 set this.owner = owner
+    }
+  }
+  @27 class CartItem {
+    annotation Entity
+    @38 constructor CartItem(cart: Cart, amount: int) {
+      @39 set this.cart = cart
+      @40 set this.amount = amount
+    }
+    @31 field id: Long {
+      annotation Id
+      annotation GeneratedValue(strategy = @30 GenerationType.IDENTITY)
+    }
+    @33 field amount: int
+    @36 field cart: Cart {
+      annotation ManyToOne(fetch = @35 FetchType.LAZY)
+    }
+  }
+}
+
+@CartService:1 prog.file {
+  package shop
+  import org.springframework.data.jpa.repository.JpaRepository
+  import org.springframework.transaction.annotation.Transactional
+  @6 interface Carts {
+    extends: JpaRepository<Cart, Long>
+  }
+  @8 class CartService {
+    annotation Transactional
+    @12 constructor CartService(carts: Carts) {
+      @13 set this.carts = carts
+    }
+    @10 field carts: Carts
+    @17 fn open(): Cart {
+      @18 return carts.save(new Cart())
+    }
+    @22 fn openWith(amount: int): Cart {
+      @23 let cart: Cart = new Cart()
+      @24 do cart.add(new CartItem(cart, amount))
+      @25 return carts.save(cart)
+    }
+    @29 fn give(id: Long, owner: String): void {
+      @30 let cart: Cart = carts.findById(id).orElseThrow()
+      @31 do cart.giveTo(owner)
+      @32 do carts.save(cart)
+    }
+    @36 fn rename(id: Long, owner: String): void {
+      @37 do carts.findById(id).orElseThrow().giveTo(owner)
+    }
+    @41 fn store(cart: Cart): void {
+      @42 do carts.save(cart)
+    }
+    @45 fn drop(id: Long): void {
+      @46 do carts.deleteById(id)
+    }
+    @49 fn show(id: Long): Cart {
+      @50 return carts.findById(id).orElseThrow()
+    }
+  }
+}

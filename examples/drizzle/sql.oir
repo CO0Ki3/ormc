@@ -1,0 +1,24 @@
+oir 1
+use sql = 1
+
+file search = "examples/drizzle/search.ts"
+
+@search:7 sql.statement find when not email {
+  for mysql
+  text "select \"orders\".\"id\", \"orders\".\"status\""
+  text " from \"orders\""
+  text " inner join \"customers\" on \"orders\".\"customer_id\" = \"customers\".\"id\""
+  text " where \"orders\".\"status\" = $1"
+  text " order by \"orders\".\"id\" desc"
+  text " limit $2", ?"paid", ?limit
+}
+
+@search:7 sql.statement find when email {
+  for mysql
+  text "select \"orders\".\"id\", \"orders\".\"status\""
+  text " from \"orders\""
+  text " inner join \"customers\" on \"orders\".\"customer_id\" = \"customers\".\"id\""
+  text " where (\"orders\".\"status\" = $1 and \"customers\".\"email\" = $2)"
+  text " order by \"orders\".\"id\" desc"
+  text " limit $3", ?"paid", ?email, ?limit
+}

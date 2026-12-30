@@ -1,0 +1,39 @@
+oir 1
+use sql = 1
+
+file Search = "examples/kotlin/Search.kt"
+
+@Search:17 sql.statement Search.page when filter.email != null and not filter.paidOnly {
+  for mysql
+  text "select o1_0.id,c1_0.email"
+  text " from orders o1_0"
+  text " join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where c1_0.email like ? escape '!'", ?`filter.email%`
+  text " limit ?,?", ?`page * 20`, ?20
+}
+
+@Search:17 sql.statement Search.page when filter.email == null and not filter.paidOnly {
+  for mysql
+  text "select o1_0.id,c1_0.email"
+  text " from orders o1_0"
+  text " join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " limit ?,?", ?`page * 20`, ?20
+}
+
+@Search:17 sql.statement Search.page when filter.email != null and filter.paidOnly {
+  for mysql
+  text "select o1_0.id,c1_0.email"
+  text " from orders o1_0"
+  text " join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where c1_0.email like ? escape '!' and o1_0.status=?", ?`filter.email%`, ?PAID
+  text " limit ?,?", ?`page * 20`, ?20
+}
+
+@Search:17 sql.statement Search.page when filter.email == null and filter.paidOnly {
+  for mysql
+  text "select o1_0.id,c1_0.email"
+  text " from orders o1_0"
+  text " join customer c1_0 on c1_0.id=o1_0.customer_id"
+  text " where o1_0.status=?", ?PAID
+  text " limit ?,?", ?`page * 20`, ?20
+}
