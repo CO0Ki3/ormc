@@ -629,3 +629,15 @@ fn the_example_is_read_in_full() {
     }
     assert!(count > 100, "{count}");
 }
+
+#[test]
+fn folders_with_a_dot_are_no_modules() {
+    let name = |path: &str| super::module_name(path).0;
+    assert_eq!(
+        name("/home/me/.cache/shop/models/__init__.py"),
+        "shop.models"
+    );
+    assert_eq!(name("work/v1.2/shop/views.py"), "shop.views");
+    assert_eq!(name("shop/models.py"), "shop.models");
+    assert_eq!(name("a.b.py"), "a.b");
+}

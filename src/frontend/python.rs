@@ -62,7 +62,8 @@ pub fn file(s: &Source, root: Node) -> File {
 }
 
 /// `shop/models/__init__.py` is the module `shop.models`, and one with others in it.
-/// A path may start above the folder that the imports start from.
+/// A path may start above the folder that the imports start from. That one is below every
+/// folder with a dot in its name, such as `.cache` or `v1.2`, which no import can name.
 fn module_name(path: &str) -> (String, bool) {
     let path = path.strip_suffix(".py").unwrap_or(path);
     let mut parts: Vec<_> = path
@@ -72,6 +73,10 @@ fn module_name(path: &str) -> (String, bool) {
     let is_package = parts.last() == Some(&"__init__");
     if is_package {
         parts.pop();
+    }
+    let folders = &parts[..parts.len().saturating_sub(1)];
+    if let Some(at) = folders.iter().rposition(|p| p.contains('.')) {
+        parts.drain(..=at);
     }
     (parts.join("."), is_package)
 }
