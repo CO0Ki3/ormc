@@ -129,6 +129,33 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
     }
 
+    /// What another list has. If that is not known, it is one thing for all of them, unless
+    /// the list is empty.
+    fn all_in(&mut self, list: Value<'p, L::Part>) -> Vec<(Guard, Value<'p, L::Part>)> {
+        let all = match self.settle(list) {
+            Value::Choice(all) => all,
+            one => vec![(Guard::ALWAYS, one)],
+        };
+        let (mut out, mut before) = (vec![], Guard::NEVER);
+        for (guard, list) in all {
+            let here = guard.clone().and(before.clone().negate());
+            before = before.or(guard);
+            match list {
+                Value::List(id) => {
+                    let items = self.lists[id].iter();
+                    out.extend(items.map(|(g, v)| (here.clone().and(g.clone()), v.clone())));
+                }
+                Value::Symbol(_) => {
+                    let empty = self.text(&list) + ".isEmpty()";
+                    let some = Guard::atom(&empty, Test::Holds(empty.clone())).negate();
+                    out.push((here.and(some), list));
+                }
+                list => out.push((here, list)),
+            }
+        }
+        out
+    }
+
     /// `list + element` and `list + list`
     pub fn list_plus(
         &mut self,
@@ -335,9 +362,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let Some((_, value)) = args.last() else {
                     return Value::Unit;
                 };
-                let mut new = match value {
-                    Value::List(other) if name == "addAll" => self.lists[*other].clone(),
-                    value => vec![(Guard::ALWAYS, value.clone())],
+                let mut new = match name {
+                    "addAll" => self.all_in(value.clone()),
+                    _ => vec![(Guard::ALWAYS, value.clone())],
                 };
                 if self.is_outside(id) {
                     L::filled(self, id, value);

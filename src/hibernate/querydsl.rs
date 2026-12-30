@@ -606,7 +606,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     const CAREFUL: bool = true;
     const CONSTRUCTORS: bool = true;
     const FIELDS: bool = true;
-    const TANGLE: usize = 60_000;
+    const TANGLE: usize = 200_000;
 
     fn varies(me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
         if me.is_part(old) {
@@ -2278,12 +2278,13 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             "PathBuilder" | "PathBuilderFactory" => {
                 expr(Expr::Hole("a path made from text".into()))
             }
+            // With a number it is an empty one, with room for so many.
             "ArrayList" | "LinkedList" | "HashSet" | "LinkedHashSet" => match args.first() {
-                Some((_, Value::List(id))) => self.guarded_list(self.lists[*id].clone()),
-                Some((_, value @ Value::Symbol(_))) if !matches!(value, Value::Literal(_)) => {
-                    value.clone()
-                }
-                _ => self.list(vec![]),
+                None | Some((_, Value::Literal(_))) => self.list(vec![]),
+                Some((_, value)) => self.each(value.clone(), &mut |me, value| match value {
+                    Value::List(id) => me.guarded_list(me.lists[id].clone()),
+                    value => value,
+                }),
             },
             // `new QOrderDto(a, b)` is a projection.
             _ if name.starts_with('Q') && name.chars().nth(1).is_some_and(char::is_uppercase) => {

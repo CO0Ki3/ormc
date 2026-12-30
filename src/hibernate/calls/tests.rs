@@ -476,7 +476,7 @@ fn calls_in_tests_are_left_out_unless_they_are_all_there_is() {
 /// A query stays although there is too much to follow together with the calls.
 #[test]
 fn no_query_gets_lost_because_of_the_calls() {
-    let many: String = (0..60)
+    let many: String = (0..200)
         .map(|n| format!("if (o.f{n}()) {{ cart = carts.findById(id).orElse(cart); }} "))
         .collect();
     let shop = format!(
@@ -1224,6 +1224,34 @@ const NAMED: &str = "package shop; import jakarta.persistence.EntityManager;
     interface Own { void own(String name); }
     class OwnImpl implements Own { EntityManager em;
         public void own(String name) { em.createQuery(\"select c from Cart c\").getResultList(); } }";
+
+/// A copy of a list has something in it if the list has.
+#[test]
+fn copies_of_lists_can_be_empty_or_not() {
+    for (code, sent) in [
+        ("List<Cart> all = new ArrayList<>(some(ok));", 2),
+        ("Set<Cart> all = new HashSet<>(some(ok));", 2),
+        (
+            "List<Cart> all = new ArrayList<>(); all.addAll(some(ok));",
+            2,
+        ),
+        ("List<Long> all = new ArrayList<>(ids);", 2),
+        ("List<Long> all = new ArrayList<>(); all.addAll(ids);", 2),
+        ("List<Long> all = new ArrayList<>(10);", 1),
+    ] {
+        let shop = format!(
+            "package shop; class Shop {{ Carts carts;
+                List<Cart> some(boolean ok) {{ if (!ok) return List.of(); return carts.findByName(\"a\"); }}
+                @Transactional public void f(boolean ok, List<Long> ids) {{
+                    {code}
+                    if (all.isEmpty()) {{ carts.count(); return; }}
+                    carts.count(); }} }}"
+        );
+        let text = order(&[("Cart.java", NAMED), ("Shop.java", &shop)]);
+        let count = text.matches("select count(*) from cart c1_0").count();
+        assert_eq!(count, sent, "{code}\n{text}");
+    }
+}
 
 /// `all.isEmpty()` and `all.get(0).isOpen()` are not the same question, although nothing is
 /// known about `all`.
