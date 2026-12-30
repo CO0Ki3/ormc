@@ -3187,6 +3187,18 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         if name == "IsZero" && args.is_empty() {
             return Value::Bool(self.go_is_zero(&object, None));
         }
+        // `const locked mode = iota`: the number does not say that it is a `mode`.
+        if matches!(object, Value::Literal(_)) {
+            let go = self.library.go();
+            let types = self.names.types.iter();
+            let types = types.filter(|ty| ty.decl.kind == TypeKind::Derived);
+            let mut methods = types
+                .filter_map(|ty| Some(go.method(&self.names, *ty, name)?.0))
+                .filter(|callee| callee.function.params.len() == args.len());
+            if let (Some(callee), None) = (methods.next(), methods.next()) {
+                return self.go_run(callee, Some(object), vec![], args, span);
+            }
+        }
         let text = format!("{}.{name}", self.text(&object));
         let set = match &object {
             Value::Symbol(s) => self.library.go().set.borrow().contains(&s.text),

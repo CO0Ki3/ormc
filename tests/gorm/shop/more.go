@@ -287,3 +287,28 @@ func (m *More) SecondTry(email string) (customer Customer, err error) {
 	err = m.db.Where("name = ?", email).First(&customer).Error
 	return
 }
+
+// Lock has methods although it is only a number.
+type Lock uint8
+
+const (
+	Shared Lock = iota
+	Exclusive
+)
+
+func (l Lock) on(db *gorm.DB) *gorm.DB {
+	if l == Exclusive {
+		return db.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	return db
+}
+
+func (m *More) Locked(id uint) (coupon Coupon, err error) {
+	err = Exclusive.on(m.db).First(&coupon, id).Error
+	return
+}
+
+func (m *More) NotLocked(id uint) (coupon Coupon, err error) {
+	err = Shared.on(m.db).First(&coupon, id).Error
+	return
+}

@@ -462,11 +462,15 @@ INSERT INTO "vouchers" ("id","code","is_deleted","deleted_at") VALUES ($1,$2,$3,
 SELECT "orders"."id","orders"."total" FROM "orders" JOIN (SELECT "order_id" FROM "order_lines" WHERE quantity > $1 GROUP BY "order_id") AS big ON big.order_id = orders.id WHERE orders.total > $2
 -- More.LimitedDelete
 DELETE FROM "order_lines" WHERE quantity = $1
+-- More.Locked
+SELECT * FROM "coupons" WHERE "coupons"."id" = $1 AND "coupons"."deleted_at" = $2 ORDER BY "coupons"."id" LIMIT $3 FOR UPDATE
 -- More.ModelDelete
 UPDATE "orders" SET "deleted_at"=$1 WHERE status = $2 AND "orders"."deleted_at" IS NULL
 UPDATE "orders" SET "deleted_at"=$1 WHERE status = $2 AND "orders"."id" = $3 AND "orders"."deleted_at" IS NULL
 -- More.NestedJoin
 SELECT "order_lines"."id","order_lines"."order_id","order_lines"."sku","order_lines"."quantity","order_lines"."unit_price","Order"."id" AS "Order__id","Order"."created_at" AS "Order__created_at","Order"."updated_at" AS "Order__updated_at","Order"."deleted_at" AS "Order__deleted_at","Order"."customer_id" AS "Order__customer_id","Order"."status" AS "Order__status","Order"."total" AS "Order__total","Order"."placed_at" AS "Order__placed_at","Order"."remark" AS "Order__remark","Order__Customer"."id" AS "Order__Customer__id","Order__Customer"."created_at" AS "Order__Customer__created_at","Order__Customer"."updated_at" AS "Order__Customer__updated_at","Order__Customer"."deleted_at" AS "Order__Customer__deleted_at","Order__Customer"."name" AS "Order__Customer__name","Order__Customer"."email" AS "Order__Customer__email","Order__Customer"."phone" AS "Order__Customer__phone","Order__Customer"."active" AS "Order__Customer__active","Order__Customer"."address_city" AS "Order__Customer__address_city","Order__Customer"."address_zip_code" AS "Order__Customer__address_zip_code" FROM "order_lines" LEFT JOIN "orders" "Order" ON "order_lines"."order_id" = "Order"."id" AND "Order"."deleted_at" IS NULL LEFT JOIN "customers" "Order__Customer" ON "Order"."customer_id" = "Order__Customer"."id" AND "Order__Customer"."deleted_at" IS NULL WHERE Order__Customer.name = $1
+-- More.NotLocked
+SELECT * FROM "coupons" WHERE "coupons"."id" = $1 AND "coupons"."deleted_at" = $2 ORDER BY "coupons"."id" LIMIT $3
 -- More.NotStruct
 SELECT * FROM "orders" WHERE ("orders"."customer_id" <> $1 AND "orders"."status" <> $2) AND "orders"."id" NOT IN ($3,$4) AND "orders"."deleted_at" IS NULL
 -- More.NotText
