@@ -1696,7 +1696,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             return None;
         };
         let ty = GoType {
-            ty: ty.clone(),
+            ty: (**ty).clone(),
             file: scope.file(),
         };
         match self.go_kind(&ty) {

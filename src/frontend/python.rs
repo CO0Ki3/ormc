@@ -1341,7 +1341,7 @@ impl<'a> Body<'a> {
                 let ty = parts.first().map_or("", |n| s.text(*n));
                 let is = ExprKind::IsType {
                     value: Box::new(subject.clone()),
-                    ty: python_type(ty),
+                    ty: Box::new(python_type(ty)),
                     name: None,
                 };
                 let mut test = s.expr(node, is);
@@ -1474,12 +1474,12 @@ impl<'a> Body<'a> {
             "set" => {
                 let parts = children(node);
                 ExprKind::New {
-                    ty: named("set"),
+                    ty: Box::new(named("set")),
                     args: parts.iter().filter_map(|n| self.arg(*n)).collect(),
                 }
             }
             "dictionary" => ExprKind::New {
-                ty: named("dict"),
+                ty: Box::new(named("dict")),
                 args: children(node).iter().map(|n| self.entry(*n)).collect(),
             },
             "list_comprehension"
@@ -1696,7 +1696,7 @@ impl<'a> Body<'a> {
         match (parts.next(), parts.next()) {
             (Some(from), Some(to)) if !has_step => binary(BinaryOp::RangeUntil, from, to),
             (from, to) => ExprKind::New {
-                ty: named("slice"),
+                ty: Box::new(named("slice")),
                 args: from.into_iter().chain(to).chain(parts).map(plain).collect(),
             },
         }
@@ -1730,7 +1730,7 @@ impl<'a> Body<'a> {
                     index: Box::new(self.field(pair, "key")),
                 };
                 let empty = ExprKind::New {
-                    ty: named("dict"),
+                    ty: Box::new(named("dict")),
                     args: vec![],
                 };
                 let kind = StmtKind::Assign {
@@ -1743,7 +1743,7 @@ impl<'a> Body<'a> {
                 let is_set = kind == "set_comprehension";
                 let empty = match is_set {
                     true => ExprKind::New {
-                        ty: named("set"),
+                        ty: Box::new(named("set")),
                         args: vec![],
                     },
                     false => ExprKind::Array(vec![]),
@@ -1879,7 +1879,7 @@ impl<'a> Body<'a> {
                     let tests = types.iter().map(|name| {
                         let kind = ExprKind::IsType {
                             value: Box::new(value.value.clone()),
-                            ty: named(name),
+                            ty: Box::new(named(name)),
                             name: None,
                         };
                         s.expr(node, kind)
@@ -1958,13 +1958,13 @@ impl<'a> Body<'a> {
         }
         inside.extend(first);
         inside.extend(body);
-        let kind = ExprKind::Lambda(Lambda {
+        let kind = ExprKind::Lambda(Box::new(Lambda {
             params: Some(names),
             body: inside,
             is_function: true,
             receiver: None,
             label: None,
-        });
+        }));
         s.expr(node, self.after(node, outside, kind))
     }
 
@@ -1987,7 +1987,7 @@ impl<'a> Body<'a> {
         match is_bytes {
             false => text,
             true => ExprKind::New {
-                ty: named("bytes"),
+                ty: Box::new(named("bytes")),
                 args: vec![plain(self.s.expr(node, text))],
             },
         }

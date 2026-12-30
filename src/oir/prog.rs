@@ -453,7 +453,7 @@ fn expr(e: &Expr) -> Term {
             args,
             safe,
         } => K::Call(maybe(object), name.clone(), self::args(args, *span), *safe),
-        ExprKind::New { ty, args } => K::New(ty.clone(), self::args(args, *span)),
+        ExprKind::New { ty, args } => K::New((**ty).clone(), self::args(args, *span)),
         ExprKind::Index { object, index } => K::Index(boxed(object), boxed(index)),
         ExprKind::Unary { op, value } => {
             let sign = match op {
@@ -480,7 +480,7 @@ fn expr(e: &Expr) -> Term {
                 is_function,
                 receiver,
                 label,
-            } = lambda;
+            } = &**lambda;
             K::Lambda(super::Lambda {
                 is_function: *is_function,
                 label: label.clone(),
@@ -492,9 +492,9 @@ fn expr(e: &Expr) -> Term {
         ExprKind::MethodRef { object, name } => K::Ref(maybe(object), name.clone()),
         ExprKind::Template(parts) => K::Template(all(parts)),
         ExprKind::Array(items) => K::List(all(items)),
-        ExprKind::Cast { value, ty, safe } => K::As(boxed(value), ty.clone(), *safe),
-        ExprKind::IsType { value, ty, name } => K::Is(boxed(value), name.clone(), ty.clone()),
-        ExprKind::TypeLiteral(ty) => K::Type(ty.clone()),
+        ExprKind::Cast { value, ty, safe } => K::As(boxed(value), (**ty).clone(), *safe),
+        ExprKind::IsType { value, ty, name } => K::Is(boxed(value), name.clone(), (**ty).clone()),
+        ExprKind::TypeLiteral(ty) => K::Type((**ty).clone()),
         ExprKind::Diverge(stmt) => K::Do(stmts(std::slice::from_ref(stmt))),
         ExprKind::Unknown(why) => K::Hole(why.clone()),
     };
@@ -995,7 +995,7 @@ fn read_expr(term: &Term) -> Result<Expr> {
             safe: *safe,
         },
         K::New(ty, args) => ExprKind::New {
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
             args: read_args(args, *place)?,
         },
         K::Index(object, index) => ExprKind::Index {
@@ -1026,13 +1026,13 @@ fn read_expr(term: &Term) -> Result<Expr> {
             otherwise: boxed(otherwise)?,
         },
         K::Block(body) => ExprKind::Block(read_stmts(body)?),
-        K::Lambda(lambda) => ExprKind::Lambda(Lambda {
+        K::Lambda(lambda) => ExprKind::Lambda(Box::new(Lambda {
             params: lambda.params.clone(),
             body: read_stmts(&lambda.body)?,
             is_function: lambda.is_function,
             receiver: lambda.receiver.clone(),
             label: lambda.label.clone(),
-        }),
+        })),
         K::Ref(object, name) => ExprKind::MethodRef {
             object: maybe(object)?,
             name: name.clone(),
@@ -1041,15 +1041,15 @@ fn read_expr(term: &Term) -> Result<Expr> {
         K::List(items) => ExprKind::Array(all(items)?),
         K::As(value, ty, safe) => ExprKind::Cast {
             value: boxed(value)?,
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
             safe: *safe,
         },
         K::Is(value, name, ty) => ExprKind::IsType {
             value: boxed(value)?,
-            ty: ty.clone(),
+            ty: Box::new(ty.clone()),
             name: name.clone(),
         },
-        K::Type(ty) => ExprKind::TypeLiteral(ty.clone()),
+        K::Type(ty) => ExprKind::TypeLiteral(Box::new(ty.clone())),
         K::Do(body) => {
             let mut body = read_stmts(body)?;
             match (body.pop(), body.pop()) {
@@ -1058,7 +1058,9 @@ fn read_expr(term: &Term) -> Result<Expr> {
             }
         }
         K::Hole(why) => ExprKind::Unknown(why.clone()),
-        K::Param(_) | K::Given(_) => return wrong(*place, "this is not for a program"),
+        K::Param(_) | K::Given(_) => {
+            return wrong(*place, "this is not for a program");
+        }
     };
     Ok(Expr { kind, span: *span })
 }

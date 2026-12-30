@@ -368,11 +368,11 @@ impl Body<'_> {
             if let ExprKind::Call { name, args, .. } = &value.kind
                 && name == "lazy"
                 && let Some(Expr {
-                    kind: ExprKind::Lambda(Lambda { body, .. }),
+                    kind: ExprKind::Lambda(lambda),
                     span,
                 }) = args.last().map(|a| &a.value)
             {
-                let kind = ExprKind::Block(body.clone());
+                let kind = ExprKind::Block(lambda.body.clone());
                 return Some(Expr { kind, span: *span });
             }
             let kind = ExprKind::Unknown("delegated property".into());
@@ -548,13 +548,13 @@ impl Body<'_> {
 
     fn local_function(&self, node: Node) -> Expr {
         let function = function(self.s, node);
-        let kind = ExprKind::Lambda(Lambda {
+        let kind = ExprKind::Lambda(Box::new(Lambda {
             params: Some(function.params.into_iter().map(|p| p.name).collect()),
             body: function.body.unwrap_or_default(),
             is_function: true,
             receiver: function.receiver,
             label: None,
-        });
+        }));
         self.s.expr(node, kind)
     }
 
@@ -615,7 +615,7 @@ impl Body<'_> {
             ("type_test", Some(ty)) => {
                 let is = ExprKind::IsType {
                     value: Box::new(subject.clone()),
-                    ty: type_ref(s.text(ty)),
+                    ty: Box::new(type_ref(s.text(ty))),
                     name: None,
                 };
                 if has_token(test, "!is") {
@@ -842,7 +842,7 @@ impl Body<'_> {
                 let (object, name) = self.member(node);
                 if name == "class" {
                     let ty = children(node).first().map_or("", |n| s.text(*n));
-                    ExprKind::TypeLiteral(type_ref(ty))
+                    ExprKind::TypeLiteral(Box::new(type_ref(ty)))
                 } else {
                     ExprKind::MethodRef {
                         object: Some(Box::new(object)),
@@ -865,7 +865,7 @@ impl Body<'_> {
                 let name = parts.last().map_or("", |n| s.text(*n));
                 let object = (parts.len() > 1).then(|| type_ref(s.text(parts[0])));
                 match object {
-                    Some(ty) if name == "class" => ExprKind::TypeLiteral(ty),
+                    Some(ty) if name == "class" => ExprKind::TypeLiteral(Box::new(ty)),
                     object => ExprKind::MethodRef {
                         object: object.map(|t| Box::new(s.expr(node, ExprKind::Name(t.name)))),
                         name: name_text(name),
@@ -914,9 +914,10 @@ impl Body<'_> {
             "is_expression" => {
                 let is = ExprKind::IsType {
                     value: boxed("left"),
-                    ty: node
-                        .child_by_field_name("right")
-                        .map_or(type_ref(""), |n| type_ref(s.text(n))),
+                    ty: Box::new(
+                        node.child_by_field_name("right")
+                            .map_or(type_ref(""), |n| type_ref(s.text(n))),
+                    ),
                     name: None,
                 };
                 if has_token(node, "!is") {
@@ -927,9 +928,10 @@ impl Body<'_> {
             }
             "as_expression" => ExprKind::Cast {
                 value: boxed("left"),
-                ty: node
-                    .child_by_field_name("right")
-                    .map_or(type_ref(""), |n| type_ref(s.text(n))),
+                ty: Box::new(
+                    node.child_by_field_name("right")
+                        .map_or(type_ref(""), |n| type_ref(s.text(n))),
+                ),
                 safe: has_token(node, "as?"),
             },
             "range_expression" => match children(node)[..] {
@@ -983,13 +985,13 @@ impl Body<'_> {
                 });
                 let stmts = children(node);
                 body.extend(self.stmts(stmts.into_iter().filter(|n| Some(*n) != list).collect()));
-                ExprKind::Lambda(Lambda {
+                ExprKind::Lambda(Box::new(Lambda {
                     params,
                     body,
                     is_function: false,
                     receiver: None,
                     label: None,
-                })
+                }))
             }
             "anonymous_function" => return self.local_function(node),
             "object_literal" => {

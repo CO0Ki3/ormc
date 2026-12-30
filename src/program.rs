@@ -281,7 +281,7 @@ pub enum ExprKind {
         safe: bool,
     },
     New {
-        ty: TypeRef,
+        ty: Box<TypeRef>,
         args: Vec<Arg>,
     },
     Index {
@@ -306,7 +306,7 @@ pub enum ExprKind {
     },
     /// Statements whose last expression is the value.
     Block(Vec<Stmt>),
-    Lambda(Lambda),
+    Lambda(Box<Lambda>),
     /// `Order::getId`
     MethodRef {
         object: Option<Box<Expr>>,
@@ -317,18 +317,18 @@ pub enum ExprKind {
     Array(Vec<Expr>),
     Cast {
         value: Box<Expr>,
-        ty: TypeRef,
+        ty: Box<TypeRef>,
         /// Null if the value has another type.
         safe: bool,
     },
     IsType {
         value: Box<Expr>,
-        ty: TypeRef,
+        ty: Box<TypeRef>,
         /// The variable that has the value if the type fits.
         name: Option<String>,
     },
     /// `Order.class`
-    TypeLiteral(TypeRef),
+    TypeLiteral(Box<TypeRef>),
     /// `return` and `throw` where a value is expected, as in `a ?: return null`.
     Diverge(Box<Stmt>),
     Unknown(String),

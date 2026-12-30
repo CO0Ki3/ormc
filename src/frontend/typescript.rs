@@ -582,13 +582,13 @@ impl Reader<'_> {
         if let Some(code) = node.child_by_field_name("body") {
             body.extend(inner.function_body(code));
         }
-        let kind = ExprKind::Lambda(Lambda {
+        let kind = ExprKind::Lambda(Box::new(Lambda {
             params: Some(names),
             body,
             is_function: true,
             receiver: None,
             label: None,
-        });
+        }));
         self.s.expr(node, kind)
     }
 }
@@ -674,7 +674,7 @@ fn named_type(name: &str) -> TypeRef {
 
 fn object(args: Vec<Arg>) -> ExprKind {
     ExprKind::New {
-        ty: named_type("Object"),
+        ty: Box::new(named_type("Object")),
         args,
     }
 }

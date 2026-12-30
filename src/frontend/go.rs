@@ -246,19 +246,19 @@ fn index(object: Expr, index: Expr) -> ExprKind {
 fn cast(value: Expr, ty: TypeRef) -> ExprKind {
     ExprKind::Cast {
         value: Box::new(value),
-        ty,
+        ty: Box::new(ty),
         safe: false,
     }
 }
 
 fn lambda(body: Vec<Stmt>, params: Vec<String>) -> ExprKind {
-    ExprKind::Lambda(Lambda {
+    ExprKind::Lambda(Box::new(Lambda {
         params: Some(params),
         body,
         is_function: true,
         receiver: None,
         label: None,
-    })
+    }))
 }
 
 fn operate(op: &str, left: Expr, right: Expr) -> ExprKind {
@@ -551,7 +551,10 @@ impl Go<'_> {
             "type_identifier" if matches!(&*ty.name, "error" | "any") => cast(null(), ty),
             _ => match basic(&ty.name) {
                 Some(literal) if node.kind() == "type_identifier" => ExprKind::Literal(literal),
-                _ => ExprKind::New { ty, args: vec![] },
+                _ => ExprKind::New {
+                    ty: Box::new(ty),
+                    args: vec![],
+                },
             },
         };
         s.expr(node, kind)
@@ -729,7 +732,7 @@ impl Go<'_> {
         if !type_params.is_empty() {
             let args = type_params.into_iter().map(|(name, ty)| Arg {
                 name: Some(name),
-                value: s.expr(node, ExprKind::TypeLiteral(ty)),
+                value: s.expr(node, ExprKind::TypeLiteral(Box::new(ty))),
                 spread: false,
             });
             annotations.push(Annotation {
@@ -1568,7 +1571,7 @@ impl Go<'_> {
                     }
                     _ => ExprKind::IsType {
                         value: Box::new(subject.clone()),
-                        ty: self.ty(*n),
+                        ty: Box::new(self.ty(*n)),
                         name: name.clone(),
                     },
                 };
@@ -1737,7 +1740,7 @@ impl Go<'_> {
             "type_assertion_expression" => match node.child_by_field_name("type") {
                 Some(ty) => ExprKind::Cast {
                     value: boxed("operand"),
-                    ty: self.ty(ty),
+                    ty: Box::new(self.ty(ty)),
                     safe: false,
                 },
                 None => ExprKind::Unknown(s.unknown(node)),
@@ -1789,7 +1792,7 @@ impl Go<'_> {
             }
             // Where an expression could be one, as in `new(T)` or `f[*User]`.
             k if k.ends_with("_type") || k == "type_identifier" => {
-                ExprKind::TypeLiteral(self.ty(node))
+                ExprKind::TypeLiteral(Box::new(self.ty(node)))
             }
             _ => ExprKind::Unknown(s.unknown(node)),
         };
@@ -1888,7 +1891,7 @@ impl Go<'_> {
                         match ty.kind() {
                             // How large it may grow says nothing about what is in it.
                             "map_type" => ExprKind::New {
-                                ty: self.ty(*ty),
+                                ty: Box::new(self.ty(*ty)),
                                 args: vec![],
                             },
                             "slice_type" if empty => {
@@ -1896,7 +1899,7 @@ impl Go<'_> {
                                 cast(none, self.ty(*ty))
                             }
                             _ => {
-                                let ty = s.expr(*ty, ExprKind::TypeLiteral(self.ty(*ty)));
+                                let ty = s.expr(*ty, ExprKind::TypeLiteral(Box::new(self.ty(*ty))));
                                 let rest = rest.iter().map(|n| self.expr(*n));
                                 call(None, name, std::iter::once(ty).chain(rest).collect())
                             }
@@ -2025,7 +2028,7 @@ impl Go<'_> {
                 });
                 ExprKind::New {
                     args: args.collect(),
-                    ty: self.ty(ty),
+                    ty: Box::new(self.ty(ty)),
                 }
             }
         };
@@ -2034,7 +2037,7 @@ impl Go<'_> {
 }
 
 fn s_type(go: &Go, node: Node) -> Expr {
-    go.s.expr(node, ExprKind::TypeLiteral(go.ty(node)))
+    go.s.expr(node, ExprKind::TypeLiteral(Box::new(go.ty(node))))
 }
 
 fn decl(s: &Source, node: Node, name: String, kind: TypeKind) -> TypeDecl {

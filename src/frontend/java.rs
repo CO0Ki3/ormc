@@ -613,7 +613,7 @@ impl Body<'_> {
                 let kind = match parts.as_deref() {
                     Some([.., ty, name]) => ExprKind::IsType {
                         value: Box::new(subject.clone()),
-                        ty: type_ref(s.text(*ty)),
+                        ty: Box::new(type_ref(s.text(*ty))),
                         name: Some(s.text(*name).into()),
                     },
                     _ => ExprKind::Unknown("record pattern".into()),
@@ -702,7 +702,7 @@ impl Body<'_> {
                 anonymous("anonymous class", args.collect(), decl, s.span(node))
             }
             "object_creation_expression" => ExprKind::New {
-                ty: type_ref(&field_text(s, node, "type")),
+                ty: Box::new(type_ref(&field_text(s, node, "type"))),
                 args: self.args(node),
             },
             "array_creation_expression" => match node.child_by_field_name("value") {
@@ -791,13 +791,13 @@ impl Body<'_> {
                     }
                     None => vec![],
                 };
-                ExprKind::Lambda(Lambda {
+                ExprKind::Lambda(Box::new(Lambda {
                     params: Some(params),
                     body,
                     is_function: true,
                     receiver: None,
                     label: None,
-                })
+                }))
             }
             "method_reference" => {
                 let object = children(node).first().copied();
@@ -815,7 +815,7 @@ impl Body<'_> {
             }
             "cast_expression" => ExprKind::Cast {
                 value: boxed("value"),
-                ty: type_ref(&field_text(s, node, "type")),
+                ty: Box::new(type_ref(&field_text(s, node, "type"))),
                 safe: false,
             },
             "instanceof_expression" if node.child_by_field_name("pattern").is_some() => {
@@ -823,16 +823,16 @@ impl Body<'_> {
             }
             "instanceof_expression" => ExprKind::IsType {
                 value: boxed("left"),
-                ty: type_ref(&field_text(s, node, "right")),
+                ty: Box::new(type_ref(&field_text(s, node, "right"))),
                 name: node.child_by_field_name("name").map(|n| s.text(n).into()),
             },
             "class_literal" => {
-                ExprKind::TypeLiteral(type_ref(s.text(node).trim_end_matches(".class")))
+                ExprKind::TypeLiteral(Box::new(type_ref(s.text(node).trim_end_matches(".class"))))
             }
             "annotation" | "marker_annotation" => {
                 let a = annotation(s, node);
                 ExprKind::New {
-                    ty: type_ref(&a.name),
+                    ty: Box::new(type_ref(&a.name)),
                     args: a.args,
                 }
             }

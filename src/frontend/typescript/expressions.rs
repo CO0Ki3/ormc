@@ -481,7 +481,7 @@ impl Reader<'_> {
                 };
                 let args = [part("pattern"), part("flags")];
                 ExprKind::New {
-                    ty: named_type("RegExp"),
+                    ty: Box::new(named_type("RegExp")),
                     args: args.into_iter().flatten().collect(),
                 }
             }
@@ -544,11 +544,11 @@ impl Reader<'_> {
                     let args = node.child_by_field_name("type_arguments").map(children);
                     let args = args.unwrap_or_default();
                     ExprKind::New {
-                        ty: TypeRef {
+                        ty: Box::new(TypeRef {
                             name: dotted(s.text(n)),
                             args: args.iter().map(|n| self.ty(*n)).collect(),
                             nullable: false,
-                        },
+                        }),
                         args: self.args(node),
                     }
                 }
@@ -615,7 +615,9 @@ impl Reader<'_> {
                 "in" => binary(BinaryOp::In, *boxed("left"), *boxed("right")),
                 "instanceof" => ExprKind::IsType {
                     value: boxed("left"),
-                    ty: named_type(node.child_by_field_name("right").map_or("", |n| s.text(n))),
+                    ty: Box::new(named_type(
+                        node.child_by_field_name("right").map_or("", |n| s.text(n)),
+                    )),
                     name: None,
                 },
                 "**" => ExprKind::Call {

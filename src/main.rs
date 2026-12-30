@@ -137,6 +137,15 @@ impl Input {
             };
         }
         let found = self.all();
+        if !steps {
+            // From here on only the paths are needed, and the rest is most of the memory.
+            for file in &mut self.program.files {
+                *file = File {
+                    path: std::mem::take(&mut file.path),
+                    ..File::default()
+                };
+            }
+        }
         let dialect = self.database.unwrap_or(Dialect::MySql);
         match emit {
             None if steps => Ok(steps::steps(&self.program, &found.sent)),

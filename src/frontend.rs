@@ -41,7 +41,30 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
     let source = Source { path, text, id };
     let mut file = read(&source, tree.root_node());
     source.errors(tree.root_node(), &mut file.errors);
+    file.imports.shrink_to_fit();
+    tight(&mut file.fields, &mut file.functions, &mut file.types);
     Some(file)
+}
+
+/// Gives back the room for more that lists have, which is most of what a program takes.
+fn tight(fields: &mut Vec<Field>, functions: &mut Vec<Function>, types: &mut Vec<TypeDecl>) {
+    fields.shrink_to_fit();
+    functions.shrink_to_fit();
+    types.shrink_to_fit();
+    let bodies = fields
+        .iter_mut()
+        .flat_map(|f| [&mut f.getter, &mut f.setter]);
+    bodies.flatten().for_each(Vec::shrink_to_fit);
+    for function in functions {
+        function.params.shrink_to_fit();
+        function.body.iter_mut().for_each(Vec::shrink_to_fit);
+    }
+    for ty in types {
+        ty.supers.shrink_to_fit();
+        ty.constructors.shrink_to_fit();
+        ty.constants.shrink_to_fit();
+        tight(&mut ty.fields, &mut ty.functions, &mut ty.types);
+    }
 }
 
 struct Source<'a> {
@@ -62,13 +85,42 @@ impl<'a> Source<'a> {
         }
     }
 
-    fn expr(&self, node: Node, kind: ExprKind) -> Expr {
+    fn expr(&self, node: Node, mut kind: ExprKind) -> Expr {
         let span = self.span(node);
+        // A list has room for more, which is most of the memory if there are millions of
+        // lists with one element.
+        match &mut kind {
+            ExprKind::Call { args, .. } | ExprKind::New { args, .. } => args.shrink_to_fit(),
+            ExprKind::Array(all) | ExprKind::Template(all) => all.shrink_to_fit(),
+            ExprKind::Block(body) => body.shrink_to_fit(),
+            ExprKind::Lambda(lambda) => lambda.body.shrink_to_fit(),
+            _ => {}
+        }
         Expr { kind, span }
     }
 
-    fn stmt(&self, node: Node, kind: StmtKind) -> Stmt {
+    fn stmt(&self, node: Node, mut kind: StmtKind) -> Stmt {
         let span = self.span(node);
+        match &mut kind {
+            StmtKind::If {
+                then, otherwise, ..
+            } => {
+                then.shrink_to_fit();
+                otherwise.shrink_to_fit();
+            }
+            StmtKind::Each { body, .. } | StmtKind::While { body, .. } => body.shrink_to_fit(),
+            StmtKind::Try {
+                body,
+                handlers,
+                finally,
+            } => {
+                body.shrink_to_fit();
+                finally.shrink_to_fit();
+                handlers.iter_mut().for_each(Vec::shrink_to_fit);
+                handlers.shrink_to_fit();
+            }
+            _ => {}
+        }
         Stmt { kind, span }
     }
 
@@ -289,13 +341,13 @@ fn anonymous(what: &str, args: Vec<Expr>, mut decl: TypeDecl, span: Span) -> Exp
         let fields = decl.fields.into_iter().filter_map(|field| field.init);
         return unknown_of(what.into(), args.into_iter().chain(fields).collect());
     };
-    let lambda = ExprKind::Lambda(Lambda {
+    let lambda = ExprKind::Lambda(Box::new(Lambda {
         params: Some(function.params.into_iter().map(|p| p.name).collect()),
         body: function.body.unwrap_or_default(),
         is_function: true,
         receiver: None,
         label: None,
-    });
+    }));
     let args: Vec<Expr> = args.into_iter().filter(acts).collect();
     if args.is_empty() {
         return lambda;
