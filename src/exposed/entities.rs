@@ -43,8 +43,8 @@ pub enum Property {
         target: usize,
         to: usize,
     },
-    /// Something else answers for it.
-    Unknown,
+    /// Something else answers for it. The column is known if only the other class is not.
+    Unknown(Option<usize>),
 }
 
 /// So that a property can be printed without all of its table.
@@ -149,7 +149,7 @@ impl Entities {
                         table: entities.all[index].table.clone(),
                         ty: owner,
                     };
-                    let property = reader.property(delegate).unwrap_or(Property::Unknown);
+                    let property = reader.property(delegate).unwrap_or(Property::Unknown(None));
                     properties.entry(field.name.clone()).or_insert(property);
                 }
             }
@@ -236,9 +236,12 @@ impl Reader<'_, '_> {
             "transform" | "memoizedTransform" => self.property(object),
             "referencedOn" | "optionalReferencedOn" => {
                 let (_, column) = self.column(first?)?;
+                let Some(to) = self.entity(object) else {
+                    return Some(Property::Unknown(Some(column)));
+                };
                 Some(Property::Reference {
                     column,
-                    to: self.entity(object)?,
+                    to,
                     is_optional: name.starts_with("optional"),
                 })
             }

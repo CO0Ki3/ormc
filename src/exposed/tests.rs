@@ -1247,6 +1247,47 @@ fun find(ids: List<Int>) = transaction {
 }
 
 #[test]
+fn an_object_is_written_with_all_that_is_known_of_it() {
+    let all = sent(
+        r#"
+object Images : IdTable<Int>("images") {
+    override val id: Column<EntityID<Int>> = reference("order_id", Orders.id)
+    val kind = text("kind")
+    val owner = reference("owner_id", Owners)
+}
+class Image(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Image>(Images)
+    var kind by Images.kind
+    var owner by Owner referencedOn Images.owner
+}
+fun add(id: Int, who: Owner) = transaction { Image.new(id) { kind = "png"; owner = who } }
+class Edit(private val image: Image) {
+    fun change(who: Owner) = transaction {
+        image.kind = "gif"
+        image.owner = who
+    }
+}
+"#,
+    );
+    let has = |start: &str, end: &str| {
+        let mut all = all.iter();
+        assert!(
+            all.any(|l| l.starts_with(start) && l.ends_with(end)),
+            "{start} {end}"
+        );
+    };
+    assert_eq!(all.len(), 2, "{all:#?}");
+    has(
+        "add: ",
+        "INSERT INTO images (order_id, kind, owner_id) VALUES (?, ?, ?)",
+    );
+    has(
+        "Edit.change: ",
+        "UPDATE images SET kind=?, owner_id=? WHERE order_id = ?",
+    );
+}
+
+#[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(
         r#"

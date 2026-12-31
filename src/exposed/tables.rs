@@ -401,6 +401,15 @@ impl<'p> Tables<'p> {
             },
         };
         Reader { names }.read(&mut reading, &place, 0);
+        // `override val id = reference("order_id", Orders.id)`
+        let is_id = |s: &TypeRef| last(&s.name).ends_with("IdTable");
+        let mut lineage = names.lineage(ty).into_iter();
+        if reading.table.ids.is_empty()
+            && let Some(at) = reading.table.property("id")
+            && lineage.any(|t| t.decl.supers.iter().any(is_id))
+        {
+            reading.table.ids.push(at);
+        }
         let table = Rc::new(reading.table);
         self.declared.borrow_mut().insert(id, reading.declared);
         self.known.borrow_mut().insert(key, table.clone());

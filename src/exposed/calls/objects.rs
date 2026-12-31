@@ -97,6 +97,11 @@ fn loaded(name: &str) -> String {
     format!("(loaded {name})")
 }
 
+/// `this.order` is another object here each time that the code asks for it.
+fn is_same<'p>(one: &Object<'p, Part<'p>>, other: &Object<'p, Part<'p>>) -> bool {
+    Rc::ptr_eq(&one.fields, &other.fields) || one.ty.id == other.ty.id && one.text == other.text
+}
+
 fn eq(left: Expr, right: Expr) -> Expr {
     Expr::Call("=", vec![left, right], Kind::Bool)
 }
@@ -371,6 +376,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let id = args.first().map(|(_, v)| v);
         let id = id.filter(|v| !self.is_function(v));
         let key = self.id_of(entity);
+        let is_open = !matches!(key, Expr::Column(..));
         if let Expr::Column(source, at) = &key {
             let is_client = source.table.columns[*at].default.is_client;
             match id {
@@ -386,12 +392,11 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             }
         }
         // Which of its columns the id brings is not in the value, and a column can count itself.
-        let several = self.table_of(entity).filter(|table| table.is_composite());
-        let why = |_| {
-            (
-                Guard::ALWAYS,
-                "an id with several columns in it".to_string(),
-            )
+        let table = self.table_of(entity);
+        let is_composite = table.is_some_and(|table| table.is_composite());
+        let why = match is_composite {
+            true => "an id with several columns in it".to_string(),
+            false => format!("the id of {name}"),
         };
         self.library.pending.changes.push(Change {
             object: object.clone(),
@@ -399,7 +404,10 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             is_new: Some(self.path.clone()),
             span,
             set,
-            holes: several.iter().map(why).collect(),
+            holes: is_open
+                .then_some((Guard::ALWAYS, why))
+                .into_iter()
+                .collect(),
             is_muted: self.is_muted(),
             is_making: true,
         });
@@ -409,7 +417,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             self.apply_with(function, Some(this), vec![], Some("new"));
             self.library.making.pop();
         }
-        let is_it = |c: &&mut Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        let is_it = |c: &&mut Change<'p>| is_same(&c.object, object);
         if let Some(change) = self.library.pending.changes.iter_mut().find(is_it) {
             change.is_making = false;
         }
@@ -568,7 +576,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let rest: Vec<_> = names.iter().filter(|n| !is_own(n)).cloned().collect();
         for (_, name) in own {
             let property = self.library.entities.all[entity].properties.get(&name);
-            let property = property.cloned().unwrap_or(Property::Unknown);
+            let property = property.cloned().unwrap_or(Property::Unknown(None));
             let text = self.text(item);
             let ids = |what: &str, marker: Marker| {
                 let one = Expr::Param(format!("{text}.{what}"), marker);
@@ -617,7 +625,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                     query.fields = self.all_fields(to, link.columns().collect());
                     (query, to)
                 }
-                Property::Column(_) | Property::Unknown => {
+                Property::Column(_) | Property::Unknown(_) => {
                     self.send_unknown(&format!("what with() loads for {name}"), span);
                     continue;
                 }
@@ -759,7 +767,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 query.fields = self.all_fields(to, more);
                 Some(self.kept(object, to, name, query))
             }
-            Property::Unknown => Some(unknown(format!("the property {name}"))),
+            Property::Unknown(_) => Some(unknown(format!("the property {name}"))),
         }
     }
 
@@ -860,7 +868,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
 
     /// Whoever asks for the id of a new object makes the database count it.
     fn wants_id(&mut self, object: &Object<'p, Part<'p>>, span: Span) {
-        let is_it = |c: &Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        let is_it = |c: &Change<'p>| is_same(&c.object, object);
         let own = self.library.pending.changes.iter().find(|c| is_it(c));
         let Some((entity, true)) = own.map(|c| (c.entity, c.is_new.is_some())) else {
             return;
@@ -891,7 +899,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         span: Span,
     ) -> Option<V<'p>> {
         let entity = self.library.entities.of_object(object.ty.id)?;
-        let is_it = |c: &Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        let is_it = |c: &Change<'p>| is_same(&c.object, object);
         let key = self.id_of(entity);
         let id = Expr::Param(self.id_text(object), key.marker());
         match name {
@@ -981,8 +989,10 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 };
                 return self.set_links(object, name, &link, (source, target), value, span);
             }
-            Some(Property::Unknown) => {
-                return self.send_unknown(&format!("what {name} changes"), span);
+            Some(Property::Unknown(Some(at))) => at,
+            Some(Property::Unknown(None)) => {
+                let this = Value::Object(object.clone());
+                return self.changes_unseen(&this, &format!("the setter of {name}"));
             }
             _ => return,
         };
@@ -1013,14 +1023,14 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             guard = guard.and(self.loop_runs());
         }
         // A new object has null in it already.
-        let is_it = |c: &Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        let is_it = |c: &Change<'p>| is_same(&c.object, object);
         let own = self.library.pending.changes.iter().find(|c| is_it(c));
         if own.is_some_and(|c| c.is_new.is_some()) {
             guard = guard.and(null.negate());
         }
         let is_muted = self.is_muted();
         let changes = &mut self.library.pending.changes;
-        let is_it = |c: &&mut Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        let is_it = |c: &&mut Change<'p>| is_same(&c.object, object);
         match changes.iter_mut().find(is_it) {
             Some(change) => {
                 if change.set.is_empty() && change.is_new.is_none() {
@@ -1063,7 +1073,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let hole = (self.path.clone(), format!("what {function}() changes"));
         let span = self.place(Span::NOWHERE);
         let changes = &mut self.library.pending.changes;
-        let is_it = |c: &&mut Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        let is_it = |c: &&mut Change<'p>| is_same(&c.object, &object);
         match changes.iter_mut().find(is_it) {
             Some(change) => change.holes.push(hole),
             None => changes.push(Change {
@@ -1269,7 +1279,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
 
     /// `order.flush()` writes one object, in the way of the DSL.
     fn flush_object(&mut self, object: &Object<'p, Part<'p>>, span: Span) {
-        let is_it = |c: &Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        let is_it = |c: &Change<'p>| is_same(&c.object, object);
         let own = self.library.pending.changes.iter().position(is_it);
         let Some(at) = own else {
             return;
