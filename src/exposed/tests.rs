@@ -1076,11 +1076,32 @@ fn an_unknown_function_of_a_statement_can_set_columns() {
         r#"
 fun add(order: Order) = transaction { Orders.insert { it.fill(order) } }
 fun change(order: Order) = transaction { Orders.update({ Orders.id eq 1 }) { it.fill(order) } }
+fun many(all: List<Order>) = transaction { Orders.batchInsert(all) { fill(it) } }
 "#,
     );
     let hole = "/* unknown: what fill() does with it */";
-    assert_eq!(all.len(), 2, "{all:#?}");
+    assert_eq!(all.len(), 3, "{all:#?}");
     assert!(all.iter().all(|l| l.contains(hole)), "{all:#?}");
+    let all = sent(
+        r#"
+class Seat(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Seat>(Customers)
+    var name by Customers.name
+}
+fun fill(dto: Dto) = transaction { Seat.new { fillFrom(dto) } }
+fun set(dto: Dto) = transaction { Seat.new { price = dto.price } }
+fun log(dto: Dto) = transaction { Seat.new { name = dto.name; println(dto); check(dto.ok) } }
+"#,
+    );
+    assert!(
+        all[0].contains("/* unknown: what fillFrom() changes */"),
+        "{all:#?}"
+    );
+    assert!(
+        all[1].contains("/* unknown: what the setter of price() changes */"),
+        "{all:#?}"
+    );
+    assert!(all[2..].iter().all(|l| !l.contains("unknown")), "{all:#?}");
 }
 
 #[test]

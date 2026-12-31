@@ -159,7 +159,7 @@ pub fn is_of_transaction(name: &str) -> bool {
 }
 
 /// Functions that run what they get in a transaction.
-const TRANSACTIONS: [&str; 9] = [
+pub const TRANSACTIONS: [&str; 9] = [
     "transaction",
     "newSuspendedTransaction",
     "suspendTransaction",

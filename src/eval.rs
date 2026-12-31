@@ -560,6 +560,10 @@ pub trait Library<'p>: Sized {
         None
     }
 
+    /// A call of a function that is not in the program, whose result nobody uses, where `this`
+    /// is something that it can change.
+    fn may_change(_me: &mut Interpreter<'p, Self>, _this: &Val<'p, Self>, _name: &str) {}
+
     /// Whether a function that another one gives back can run after the end of that one.
     const OUTLIVES: bool = false;
 
@@ -1369,6 +1373,10 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// Whether something unknown can be null, and whether anything has asked for that in the
     /// present function.
     asks_null: bool,
+    /// The expression that is a statement by itself, or the last one of a function.
+    statement: Option<&'p Expr>,
+    /// Whether the call that is being followed is that one.
+    is_unused: bool,
     has_asked: Cell<bool>,
     asked: Vec<Asked<'p>>,
     /// Whether a part of the function was too much.
@@ -1437,6 +1445,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         limit: STEPS,
         most: (STEPS, L::TANGLE),
         asks_null: false,
+        statement: None,
+        is_unused: false,
         has_asked: Cell::new(false),
         asked: vec![],
         is_partly: false,
@@ -2643,7 +2653,18 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let ends = matches!(&last.kind, StmtKind::Try { .. } if L::WHOLE_TRY);
         let before = ends.then(|| self.left(scope));
         let value = match &last.kind {
-            StmtKind::Expr(e) => self.eval(e, scope),
+            StmtKind::Expr(e) => {
+                // `names.map { format(it) }` uses it, and `Orders.insert { fill(it) }` does not.
+                const EACH: [&str; 5] = ["also", "forEach", "forEachIndexed", "onEach", "repeat"];
+                let lambda = scope.chain().find(|s| s.kind != Kind::Plain);
+                let is_unused = lambda.is_some_and(|s| {
+                    s.kind == Kind::Lambda
+                        && (s.this.is_some()
+                            || s.label.as_deref().is_some_and(|name| EACH.contains(&name)))
+                });
+                self.statement = is_unused.then_some(e);
+                self.eval(e, scope)
+            }
             StmtKind::If {
                 cond,
                 then,
@@ -2890,6 +2911,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.assign(target, value, scope);
             }
             StmtKind::Expr(e) => {
+                self.statement = Some(e);
                 self.eval(e, scope);
             }
             StmtKind::If {
@@ -3725,8 +3747,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     if let Some(value) = L::call_unread(self, name, args, scope) {
                         return value;
                     }
+                    let is_statement = self.statement.is_some_and(|e| std::ptr::eq(e, expr));
                     let args = self.args(args, scope);
                     self.at = expr.span;
+                    self.is_unused = is_statement;
                     return self.call_name(name, args, scope, expr.span);
                 };
                 let is_super = matches!(object.kind, ExprKind::Super(_));
@@ -4647,6 +4671,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     }
                 }
             }
+        }
+        // `Orders.insert { fill(order) }`, where nobody knows what `fill` is.
+        if std::mem::take(&mut self.is_unused)
+            && let Some(this) = scope.chain().find_map(|s| s.this.clone())
+        {
+            L::may_change(self, &this, name);
         }
         L::call_function(self, name, args, scope.file, scope.ty, span)
     }

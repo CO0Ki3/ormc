@@ -900,9 +900,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     pub fn query_leaves(&mut self, value: &V<'p>, to: &str, span: Span) {
         match self.settle(value.clone()) {
             Value::Part(Part::Query(id)) => {
-                let reads = ["print", "log", "debug", "info", "trace", "warn", "error"];
-                let name = crate::names::last(to).to_lowercase();
-                if reads.iter().any(|word| name.contains(word)) {
+                if is_log(to) {
                     return;
                 }
                 let mut query = (*self.query(id)).clone();
@@ -932,9 +930,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 self.changes_unseen(&Value::Part(part.clone()), to);
             }
             Part::Statement(id) => {
-                let reads = ["print", "log", "debug", "info", "trace", "warn", "error"];
-                let name = crate::names::last(to).to_lowercase();
-                if !reads.iter().any(|word| name.contains(word)) {
+                if !is_log(to) {
                     let guard = self.path.clone();
                     let why = format!("what {to}() does with it");
                     self.library.queries[*id].holes.push((guard, why));
@@ -965,6 +961,12 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         }
         // `set(value) { text = value.toString() }`
         let Some((field, ty)) = self.names.field(object.ty, name) else {
+            // Another class with the same name, or a class that is not here, has it. What the
+            // code writes to `_readValues` stays in the object.
+            if !name.starts_with('_') {
+                let this = Value::Object(object.clone());
+                self.changes_unseen(&this, &format!("the setter of {name}"));
+            }
             return;
         };
         let Some(setter) = &field.setter else {
@@ -981,6 +983,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             false => self.changes_unseen(&this, &format!("the setter of {name}")),
         }
     }
+}
+
+/// Whether a function only writes down what it gets, by its name.
+pub fn is_log(name: &str) -> bool {
+    let words = ["print", "log", "debug", "info", "trace", "warn", "error"];
+    let name = crate::names::last(name).to_lowercase();
+    words.iter().any(|word| name.contains(word))
 }
 
 /// Whether an expression is a condition and no plain field.

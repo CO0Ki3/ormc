@@ -244,6 +244,46 @@ impl<'p> Library<'p> for Exposed<'p> {
     const CALLS_FIELDS: bool = true;
     const SUPER_IS_OWN: bool = true;
     const OUTLIVES: bool = true;
+
+    fn may_change(me: &mut Interpreter<'p, Self>, this: &V<'p>, name: &str) {
+        // Those of Kotlin, and those of Exposed that need no object.
+        const OTHERS: [&str; 26] = [
+            "TODO",
+            "addLogger",
+            "assert",
+            "async",
+            "buildList",
+            "check",
+            "checkNotNull",
+            "commit",
+            "coroutineScope",
+            "delay",
+            "error",
+            "exec",
+            "flushCache",
+            "launch",
+            "let",
+            "repeat",
+            "require",
+            "requireNotNull",
+            "rollback",
+            "run",
+            "runBlocking",
+            "runCatching",
+            "synchronized",
+            "with",
+            "withContext",
+            "yield",
+        ];
+        let is_plain = OTHERS.contains(&name)
+            || name.starts_with(char::is_uppercase)
+            || queries::TRANSACTIONS.contains(&name)
+            || tables::is_log(name);
+        if !is_plain {
+            let this = me.settle(this.clone());
+            me.changes_unseen(&this, name);
+        }
+    }
     const GROWS: bool = true;
 
     fn grown(
