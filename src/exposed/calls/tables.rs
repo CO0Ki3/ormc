@@ -960,6 +960,24 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             return self.set_entity(object, name, value);
         }
         // `set(value) { text = value.toString() }`
+        // `var Order.label: String` with a setter, outside of the class.
+        let lineage = self.names.lineage(object.ty);
+        let is_own = |f: &&'p crate::program::Field| {
+            f.name == name
+                && f.receiver.as_ref().is_some_and(|of| {
+                    let of = crate::names::last(&of.name);
+                    lineage.iter().any(|t| t.decl.name == of)
+                })
+        };
+        let program = self.program;
+        let mut files = program.files.iter();
+        let outside = files.find_map(|file| Some((file, file.fields.iter().find(is_own)?)));
+        if let Some((file, field)) = outside
+            && let Some(setter) = &field.setter
+        {
+            let this = Value::Object(object.clone());
+            return self.run_setter_in(setter, file, None, this, value.clone());
+        }
         let Some((field, ty)) = self.names.field(object.ty, name) else {
             // Another class with the same name, or a class that is not here, has it. What the
             // code writes to `_readValues` stays in the object.

@@ -251,6 +251,23 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         };
         let is_short = |receiver: &str| receiver.len() == 1 || receiver == "Any";
         match object {
+            // `buildList { add(1) }` and `all.apply { clear() }`
+            Value::List(_) => matches!(
+                name,
+                "add"
+                    | "addAll"
+                    | "addFirst"
+                    | "addLast"
+                    | "clear"
+                    | "isEmpty"
+                    | "isNotEmpty"
+                    | "remove"
+                    | "removeAll"
+                    | "removeFirst"
+                    | "removeIf"
+                    | "removeLast"
+                    | "retainAll"
+            ),
             Value::Part(Part::Query(_) | Part::Objects(_)) => {
                 let own = [
                     "Query",
@@ -503,10 +520,17 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 if self.starts_statement(name, &args) {
                     return self.of_unknown_table(&why, name, args, span);
                 }
-                if super::queries::is_sent_by(name, false) && self.could_be_query(&why) {
+                let has_lambda = args.iter().any(|(_, v)| is_lambda(v));
+                if super::queries::is_sent_by(name, has_lambda) && self.could_be_query(&why) {
                     self.count_result(span);
                     self.send_unknown(&why, span);
-                    return symbol(self.result_of(span));
+                    let text = self.result_of(span);
+                    if has_lambda {
+                        self.enter_loop();
+                        self.opaque(name, None, args, span);
+                        self.leave_loop();
+                    }
+                    return symbol(text);
                 }
                 // What it does with every element, it does to an unknown number of them.
                 if args.iter().any(|(_, v)| matches!(v, Value::Function(_))) {
@@ -564,7 +588,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
 
     /// Whether something unknown can be a query, so that `toList()` sends it.
     fn could_be_query(&self, why: &str) -> bool {
-        why.ends_with("which changes in a loop") && imports_exposed(self.near())
+        // Followed by what the code has done with it since, as in `query.andWhere { ... }`.
+        why.contains(", which changes in a loop") && imports_exposed(self.near())
     }
 
     /// Whether only a table has this method, so that the value is one.
@@ -983,6 +1008,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 }
                 new
             }
+            "addFirst" | "addLast" => self.jvm_call(Value::List(id), "add", args, span),
             "clear" => {
                 self.lose(id, "clears the list", span);
                 Value::Unit
@@ -1177,9 +1203,10 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let changes = || Some(unknown(format!("{name}, which changes in a loop")));
         // `all = all.filter { ... }` or another query. The old one is not what the code after
         // the loop has.
-        if matches!(before, Value::List(_))
-            || matches!(before, Value::Part(part) if !matches!(part, Part::Expr(_)))
-        {
+        if matches!(before, Value::List(_)) {
+            return Some(unknown(format!("{name}, a list that changes in a loop")));
+        }
+        if matches!(before, Value::Part(part) if !matches!(part, Part::Expr(_))) {
             return changes();
         }
         // `var query: Query? = null`, and a loop makes it. That it can still be null is a
@@ -1636,6 +1663,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             "mapOf" | "mutableMapOf" | "linkedMapOf" | "hashMapOf" | "emptyMap" => {
                 self.new_map(&args)
             }
+            "buildSet" if args.len() == 1 => self.builtin("buildList", args, span),
             "linkedSetOf" | "hashSetOf" | "flowOf" => {
                 self.list(args.into_iter().map(|(_, v)| v).collect())
             }

@@ -943,7 +943,11 @@ fun query(notes: List<String>) = transaction {
     );
     assert_eq!(all.len(), 2, "{all:#?}");
     assert!(
-        all.iter().all(|l| l.contains("which changes in a loop")),
+        all[0].contains("all, a list that changes in a loop"),
+        "{all:#?}"
+    );
+    assert!(
+        all[1].contains("query, which changes in a loop"),
         "{all:#?}"
     );
 }
@@ -1090,6 +1094,10 @@ class Seat(id: EntityID<Int>) : IntEntity(id) {
 }
 fun fill(dto: Dto) = transaction { Seat.new { fillFrom(dto) } }
 fun set(dto: Dto) = transaction { Seat.new { price = dto.price } }
+var Seat.label: Label
+    get() = Label(name)
+    set(value) { name = value.text }
+fun label(seat: Seat, label: Label) = transaction { seat.label = label }
 fun log(dto: Dto) = transaction { Seat.new { name = dto.name; println(dto); check(dto.ok) } }
 "#,
     );
@@ -1102,6 +1110,12 @@ fun log(dto: Dto) = transaction { Seat.new { name = dto.name; println(dto); chec
         "{all:#?}"
     );
     assert!(all[2..].iter().all(|l| !l.contains("unknown")), "{all:#?}");
+    let last = "UPDATE customers SET \"name\"=? WHERE id = ?";
+    assert!(
+        all.iter()
+            .any(|l| l.starts_with("label: ") && l.ends_with(last)),
+        "{all:#?}"
+    );
 }
 
 #[test]
@@ -1195,6 +1209,41 @@ class Seats {
             .any(|l| l.starts_with("Seats.change: ") && l.ends_with(last)),
         "{all:#?}"
     );
+}
+
+#[test]
+fn a_function_can_fill_the_list_that_it_gets() {
+    let all = sent(
+        r#"
+fun build(id: Int) = transaction {
+    val ids = buildList { add(id) }
+    if (ids.isNotEmpty()) Orders.deleteAll()
+}
+fun apply(id: Int) = transaction {
+    val ids = mutableListOf<Int>().apply { add(id) }
+    Customers.batchInsert(ids) { this[Customers.id] = it }
+}
+"#,
+    );
+    let insert = "apply: INSERT INTO customers (id) VALUES (?)";
+    assert_eq!(all, ["build: DELETE FROM orders", insert]);
+}
+
+#[test]
+fn a_query_that_changes_in_a_loop_is_sent() {
+    let all = sent(
+        r#"
+fun find(ids: List<Int>) = transaction {
+    var query = Orders.select(Orders.id)
+    ids.forEachIndexed { index, id ->
+        query = if (index == 0) Orders.select(Orders.id) else query.andWhere { Orders.id eq id }
+    }
+    query.where { Orders.id less 5 }.map { it[Orders.id] }
+}
+"#,
+    );
+    assert!(!all.is_empty());
+    assert!(all.iter().all(|l| l.contains("/* unknown: ")), "{all:#?}");
 }
 
 #[test]

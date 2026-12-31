@@ -564,6 +564,11 @@ pub trait Library<'p>: Sized {
     /// is something that it can change.
     fn may_change(_me: &mut Interpreter<'p, Self>, _this: &Val<'p, Self>, _name: &str) {}
 
+    /// Whether a part of the library has a type with this name.
+    fn is_a(_part: &Self::Part, _ty: &str) -> bool {
+        false
+    }
+
     /// Whether a function that another one gives back can run after the end of that one.
     const OUTLIVES: bool = false;
 
@@ -2026,7 +2031,19 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         if self.depth >= DEPTH {
             return;
         }
-        let scope = self.top_scope(ty.file, Some(ty), Some(this));
+        self.run_setter_in(setter, ty.file, Some(ty), this, value);
+    }
+
+    /// The same for `var Order.label: String`, which can stand outside of all classes.
+    pub fn run_setter_in(
+        &mut self,
+        setter: &'p [Stmt],
+        file: &'p File,
+        ty: Option<Type<'p>>,
+        this: Value<'p, L::Part>,
+        value: Value<'p, L::Part>,
+    ) {
+        let scope = self.top_scope(file, ty, Some(this));
         scope.vars.borrow_mut().insert("value".into(), value);
         self.depth += 1;
         self.stmts(setter, &scope);
@@ -4636,7 +4653,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                                     let mut all = self.names.lineage(o.ty).into_iter();
                                     all.any(|t| t.decl.name == last(&of.name))
                                 }
-                                Value::Part(_) => true,
+                                Value::Part(part) => L::is_a(part, last(&of.name)),
                                 _ => false,
                             });
                             if this.is_some() {

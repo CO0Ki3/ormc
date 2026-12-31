@@ -245,6 +245,20 @@ impl<'p> Library<'p> for Exposed<'p> {
     const SUPER_IS_OWN: bool = true;
     const OUTLIVES: bool = true;
 
+    fn is_a(part: &Part<'p>, ty: &str) -> bool {
+        match part {
+            Part::Query(_) => matches!(ty, "Query" | "AbstractQuery" | "SizedIterable"),
+            Part::Statement(_) => ty.ends_with("Statement") || ty == "UpdateBuilder",
+            Part::Expr(e) => match &**e {
+                Expr::Table(_) | Expr::Joined(_) | Expr::Derived(..) => {
+                    matches!(ty, "FieldSet" | "ColumnSet" | "Join") || ty.ends_with("Table")
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn may_change(me: &mut Interpreter<'p, Self>, this: &V<'p>, name: &str) {
         // Those of Kotlin, and those of Exposed that need no object.
         const OTHERS: [&str; 26] = [
