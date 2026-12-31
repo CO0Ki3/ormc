@@ -244,6 +244,7 @@ impl<'p> Library<'p> for Exposed<'p> {
     const CALLS_FIELDS: bool = true;
     const SUPER_IS_OWN: bool = true;
     const OUTLIVES: bool = true;
+    const EXACT: bool = true;
 
     fn is_a(part: &Part<'p>, ty: &str) -> bool {
         match part {

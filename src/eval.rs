@@ -564,6 +564,9 @@ pub trait Library<'p>: Sized {
     /// is something that it can change.
     fn may_change(_me: &mut Interpreter<'p, Self>, _this: &Val<'p, Self>, _name: &str) {}
 
+    /// Whether a function that needs no default values comes before one that does.
+    const EXACT: bool = false;
+
     /// Whether a part of the library has a type with this name.
     fn is_a(_part: &Self::Part, _ty: &str) -> bool {
         false
@@ -4663,7 +4666,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     } else {
                         // `maybe(id)` in an extension, for another one of the same object.
                         let this = Value::Object(o.clone());
-                        let top = || self.names.top_function(scope.file, name, args.len(), true);
+                        let top = || self.top_function(scope.file, name, args.len(), true);
                         if !L::has_member(self, &this, name)
                             && let Some(callee) = top()
                         {
@@ -4699,7 +4702,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
             around = ty.outer.map(|id| self.names.types[id]);
         }
-        let known = self.names.top_function(scope.file, name, args.len(), false);
+        let known = self.top_function(scope.file, name, args.len(), false);
         let known = known.filter(|c| Self::is_visible(c, scope.file));
         if let Some(callee) = known.filter(|c| L::accepts(self, c, &args)) {
             return self.call(callee, None, args);
@@ -4725,7 +4728,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
                 // `fun Query.last() = page(1)`, where that is `fun Query.page(size: Int)`.
                 if let Some(this) = s.this.as_ref().filter(|v| !matches!(v, Value::Object(_))) {
-                    let own = self.names.top_function(scope.file, name, args.len(), true);
+                    let own = self.top_function(scope.file, name, args.len(), true);
                     let own = L::extension(self, this, name, args.len(), scope.file, own);
                     if let Some(callee) = own.filter(|c| L::accepts(self, c, &args)) {
                         return self.call(callee, Some(this.clone()), args);
@@ -4769,6 +4772,33 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         Some(self.each(function, &mut |me, function| {
             me.apply_with(&function, this.clone(), args.clone(), None)
         }))
+    }
+
+    /// `frame(box, block)` means the function with two parameters, and not the one with three
+    /// that has values for what is missing.
+    fn top_function(
+        &self,
+        file: &File,
+        name: &str,
+        args: usize,
+        extends: bool,
+    ) -> Option<Callee<'p>> {
+        let found = self.names.top_function(file, name, args, extends)?;
+        if !L::EXACT || found.function.params.len() == args {
+            return Some(found);
+        }
+        let of = |c: &Callee<'p>| {
+            let receiver = c.function.receiver.as_ref();
+            receiver.map(|ty| last(&ty.name).to_string())
+        };
+        let mut all = self.names.top_functions();
+        let exact = all.find(|c| {
+            c.function.name == found.function.name
+                && c.function.params.len() == args
+                && c.file.package == found.file.package
+                && of(c) == of(&found)
+        });
+        Some(exact.copied().unwrap_or(found))
     }
 
     fn is_visible(callee: &Callee, file: &File) -> bool {
@@ -4882,7 +4912,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 .and_then(|t| self.names.method(t, name, args.len()));
             let inside = inside.filter(|c| c.function.receiver.is_some());
             let top = || {
-                let top = self.names.top_function(scope.file, name, args.len(), true);
+                let top = self.top_function(scope.file, name, args.len(), true);
                 let top = top.filter(|c| Self::is_visible(c, scope.file));
                 L::extension(self, &object, name, args.len(), scope.file, top)
             };

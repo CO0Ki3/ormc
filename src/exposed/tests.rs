@@ -1309,6 +1309,19 @@ fun Order.toModel() = Model(buyer.name)
 }
 
 #[test]
+fn a_function_without_default_values_comes_first() {
+    let all = sent(
+        r#"
+class Page(val size: Int)
+fun Page.frame(size: Int, block: Page.() -> Unit) = Page(size).apply(block)
+fun Page.frame(left: Int = 0, top: Int = 0, block: Page.() -> Unit) = frame(left + top, block)
+fun Page.write() = frame(1, 2) { transaction { Orders.deleteAll() } }
+"#,
+    );
+    assert_eq!(all, ["write: DELETE FROM orders"]);
+}
+
+#[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(
         r#"
