@@ -48,6 +48,23 @@ class Flows {
             """.trimIndent(),
         ) { it.next() }
     }
+    fun execMargin() = transaction {
+        exec(
+            """
+            |SELECT id
+            |FROM orders
+            """.trimMargin(),
+        ) { it.next() }
+    }
+    fun execMarginOf(own: Boolean) = transaction {
+        val table = if (own) "orders" else "customers"
+        exec(
+            """
+            |DELETE FROM $table
+            |WHERE id = 1 | 2
+            """.trimMargin(),
+        )
+    }
     fun execEmpty() = transaction { exec("") }
     fun execMany() = transaction { execInBatch(listOf("DELETE FROM orders", "DELETE FROM customers")) }
     fun resultDecides(id: Int) = transaction {

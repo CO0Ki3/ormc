@@ -710,6 +710,11 @@ DELETE FROM orders
 -- Flows.execMany
 DELETE FROM customers
 DELETE FROM orders
+-- Flows.execMargin
+SELECT id FROM orders
+-- Flows.execMarginOf
+DELETE FROM customers WHERE id = 1 | 2
+DELETE FROM orders WHERE id = 1 | 2
 -- Flows.execText
 ANALYZE customers
 ANALYZE orders

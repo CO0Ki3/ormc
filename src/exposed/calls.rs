@@ -876,7 +876,6 @@ impl<'p> Library<'p> for Exposed<'p> {
         me.escapes(part, to, span);
     }
 
-    /// `Order` as a value is its companion, and `Orders` is the table.
     fn hole(&self, why: &str, span: Span) -> Box<dyn Statements> {
         Box::new(self.statement(Query::unknown(why, span)))
     }

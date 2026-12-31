@@ -17,11 +17,26 @@ use std::rc::Rc;
 /// How a list says that a loop adds to it, see `jvm.rs`.
 pub const LOOPED: &str = "a loop adds to it";
 
+/// What `trimMargin()` leaves of each line. The first one can go on from another text, and then
+/// it is no line of its own.
+fn without_margin(text: &str, margin: &str, is_start: &mut bool) -> String {
+    let lines = text.split('\n').enumerate().map(|(i, line)| {
+        let own = line.trim_start().strip_prefix(margin);
+        own.filter(|_| i > 0 || *is_start).unwrap_or(line)
+    });
+    let out = lines.collect::<Vec<_>>().join("\n");
+    *is_start = false;
+    out
+}
+
 /// `5.toBigDecimal()` and `"...".trimIndent()` of what stands in the code.
 fn converted(literal: &Literal, name: &str) -> Option<Literal> {
     match (literal, name) {
         // The statement is written in one line anyway.
-        (Literal::Text(_), "trimIndent" | "trimMargin" | "toString") => Some(literal.clone()),
+        (Literal::Text(_), "trimIndent" | "toString") => Some(literal.clone()),
+        (Literal::Text(text), "trimMargin") => {
+            Some(Literal::Text(without_margin(text, "|", &mut true)))
+        }
         (Literal::Text(text), "trim") => Some(Literal::Text(text.trim().into())),
         (Literal::Text(text), "lowercase") => Some(Literal::Text(text.to_lowercase())),
         (Literal::Text(text), "uppercase") => Some(Literal::Text(text.to_uppercase())),
@@ -1351,8 +1366,29 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     fn text_call(&mut self, rope: Rc<Rope>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
         match (name, args.first()) {
             // The statement is written in one line anyway.
-            ("trimIndent" | "trimMargin" | "trim" | "toString" | "replaceIndent", _) => {
+            ("trimIndent" | "trim" | "toString" | "replaceIndent", _) => {
                 Value::Part(Part::Text(rope))
+            }
+            ("trimMargin", margin) => {
+                let margin = match margin {
+                    None => "|".to_string(),
+                    Some((_, Value::Literal(Literal::Text(text)))) => text.clone(),
+                    Some(_) => return unknown("a text without its margin"),
+                };
+                let mut is_start = true;
+                let pieces = rope.iter().map(|(guard, piece)| {
+                    let piece = match piece {
+                        TextPiece::Text(text) => {
+                            TextPiece::Text(without_margin(text, &margin, &mut is_start))
+                        }
+                        piece => {
+                            is_start = false;
+                            piece.clone()
+                        }
+                    };
+                    (guard.clone(), piece)
+                });
+                Value::Part(Part::Text(Rc::new(pieces.collect())))
             }
             ("plus", Some((_, other))) => {
                 let whole = [Value::Part(Part::Text(rope)), other.clone()];
