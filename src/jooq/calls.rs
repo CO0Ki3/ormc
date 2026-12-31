@@ -959,6 +959,11 @@ impl<'p> Library<'p> for Jooq<'p> {
             }
             object => object,
         };
+        // `query::execute` runs where somebody calls it.
+        let span = match span {
+            Span::NOWHERE => me.at,
+            span => span,
+        };
         me.call_member(object, name, args, span)
     }
 

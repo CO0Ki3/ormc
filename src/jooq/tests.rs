@@ -575,3 +575,20 @@ fn a_type_can_have_its_full_name() {
         ]
     );
 }
+
+/// A statement says where it is, also if only the name of its method is given away.
+#[test]
+fn a_method_as_a_value_has_a_place() {
+    let code = "import org.jooq.*; import static shop.db.Tables.ORDERS;
+        class Orders {
+            private final DSLContext dsl;
+            void drop(long id) {
+                Runner.go(dsl.deleteFrom(ORDERS).where(ORDERS.ID.eq(id))::execute);
+            }
+        }";
+    let mut program = Program::default();
+    program.files.extend(parse("Orders.java", code, FileId(0)));
+    let sent = interpret(&program, Jooq::new(&program, Rc::default(), None));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].span.line, 5);
+}
