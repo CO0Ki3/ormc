@@ -188,6 +188,17 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         if matches!(object, Value::Symbol(_)) && self.starts_query(name, &args) {
             return self.context_call(name, args, span);
         }
+        // `Query query = null;`, and a loop makes it.
+        if let Value::Symbol(one) = &object
+            && one.text.ends_with(" after some rounds")
+            && (super::queries::is_sent_by(name) || name == "execute")
+            && super::uses_jooq(self.near())
+        {
+            let why = one.text.clone();
+            self.count_result(span);
+            self.send_unknown(&why, span);
+            return symbol(self.result_of(span));
+        }
         match object {
             Value::Choice(_) => self.each(object, &mut |me, object| {
                 me.call_member(object, name, args.clone(), span)

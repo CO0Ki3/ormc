@@ -540,3 +540,22 @@ fn what_comes_from_outside_is_sent_as_well() {
             .map(|n| format!("/* unknown: {n}, which comes from the caller */"))
     );
 }
+
+#[test]
+fn a_loop_can_make_the_query() {
+    let code = "import org.jooq.*; import static shop.db.Tables.ORDERS;
+        class Orders {
+            private final DSLContext dsl;
+            void all(java.util.List<Long> ids) {
+                Select<?> query = null;
+                for (Long id : ids) {
+                    if (query == null) query = dsl.select(ORDERS.ID).from(ORDERS);
+                }
+                query.fetch();
+            }
+        }";
+    assert_eq!(
+        sent("Orders.java", code, Dialect::MySql),
+        ["/* unknown: query after some rounds */"]
+    );
+}
