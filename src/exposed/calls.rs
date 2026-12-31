@@ -56,6 +56,8 @@ pub struct Exposed<'p> {
     loose: RefCell<Vec<(usize, Guard, Span)>>,
     /// The number of the loop that has added the last condition to a query.
     rounds: HashMap<usize, usize>,
+    /// How many new objects a line has made until now, by what they are.
+    news: HashMap<(String, u32), usize>,
     /// Lists that nobody can change, such as `listOf(1)`. `all += 2` makes another one.
     fixed: HashSet<usize>,
     /// What loops add to lists, by the numbers of those.
@@ -181,6 +183,7 @@ impl<'p> Exposed<'p> {
             count: 0,
             rounds: HashMap::new(),
             loose: RefCell::default(),
+            news: HashMap::new(),
             fixed: HashSet::new(),
             filled: HashMap::new(),
             nullable: RefCell::default(),
@@ -382,6 +385,7 @@ impl<'p> Library<'p> for Exposed<'p> {
         self.loops.clear();
         self.rounds.clear();
         self.loose.borrow_mut().clear();
+        self.news.clear();
         self.fixed.clear();
         self.filled.clear();
         self.nullable.borrow_mut().clear();

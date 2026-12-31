@@ -1375,6 +1375,30 @@ fun maybe(order: Order, who: Buyer, open: Boolean) = transaction { if (open) ord
 }
 
 #[test]
+fn many_new_objects_of_one_line_are_all_inserted() {
+    let mut code = r#"
+class Buyer(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Buyer>(Customers)
+    var name by Customers.name
+}
+private fun add(text: String) = Buyer.new {
+    name = text
+}
+fun many() = transaction {
+"#
+    .to_string();
+    for i in 0..40 {
+        write!(code, "    add(\"{i}\")\n    flushCache()\n").unwrap();
+    }
+    let all = sent(&(code + "}"));
+    assert!(!all.is_empty());
+    assert!(
+        all.iter().all(|l| l.contains("INSERT INTO customers")),
+        "{all:#?}"
+    );
+}
+
+#[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(
         r#"

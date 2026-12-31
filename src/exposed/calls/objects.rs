@@ -368,7 +368,12 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     /// `Order.new { status = "new" }`
     fn new_entity(&mut self, entity: usize, args: &Args<'p>, span: Span) -> V<'p> {
         let name = self.library.entities.all[entity].name.clone();
-        let text = self.name_at(&format!("the new {name} of"), span.line);
+        // Two of them are never the same one, so there is no limit as for other names.
+        let what = format!("the new {name} of");
+        let count = self.library.news.entry((what.clone(), span.line));
+        let count = count.or_default();
+        *count += 1;
+        let text = crate::eval::at_line(&what, span.line, *count);
         let object = self.object_of(entity, &text, false);
         let Value::Object(object) = &object else {
             self.send_unknown(&format!("a new {name}"), span);
