@@ -9,10 +9,10 @@
 
 use super::entities::Entities;
 use super::query::{Expr, Query, Source, hole, join};
-use super::tables::{Table, Tables, imports_exposed};
+use super::tables::{Table, Tables, hide_own_types, imports_exposed};
 use super::{Asked, LAST_OLD, NEWEST, Statement, Version};
 use crate::eval::{self, Interpreter, Library, Object, Statements, Value, symbol, unknown};
-use crate::guard::Guard;
+use crate::guard::{Guard, Test};
 use crate::jvm;
 use crate::names::{Callee, Names, Type as Declared, last};
 use crate::program::{
@@ -57,6 +57,8 @@ pub struct Exposed<'p> {
     filled: HashMap<usize, Vec<V<'p>>>,
     /// Values of which the code says that they can be null.
     nullable: RefCell<HashSet<String>>,
+    /// Objects with a function or a part of a query that the code has given them.
+    given: HashSet<usize>,
     /// Values that are functions which come from the caller.
     functions: RefCell<HashSet<String>>,
     /// The name of what the last statement at a place gives.
@@ -113,7 +115,9 @@ pub struct Each<'p> {
 
 /// `Order.() -> Unit`, of which only a part is in the name if it has types in it.
 pub fn is_function_type(ty: &TypeRef) -> bool {
-    ty.name == "Function" || ty.name.contains("->") || ty.name.contains('(')
+    let has_brackets = |ty: &TypeRef| ty.name.contains('(') || ty.name.ends_with('-');
+    let is_named = ty.name == "Function" || ty.name.contains("->");
+    is_named || has_brackets(ty) || ty.args.iter().any(has_brackets)
 }
 
 pub fn expr<'p>(e: Expr) -> V<'p> {
@@ -139,6 +143,9 @@ const PARTS: [&str; 12] = [
 impl<'p> Exposed<'p> {
     pub fn new(program: &'p Program, asked: Rc<Asked>, repeat: Option<usize>) -> Exposed<'p> {
         let names = Names::new(program);
+        for file in program.files.iter().filter(|f| imports_exposed(f)) {
+            hide_own_types(&names, file);
+        }
         let tables = Tables::new(&names);
         let entities = Entities::new(&names, &tables);
         let mut extensions: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -171,6 +178,7 @@ impl<'p> Exposed<'p> {
             filled: HashMap::new(),
             nullable: RefCell::default(),
             functions: RefCell::default(),
+            given: HashSet::new(),
             results: HashMap::new(),
             kept: vec![],
             pending: objects::Pending::default(),
@@ -225,6 +233,9 @@ impl<'p> Library<'p> for Exposed<'p> {
     const LOCALS_FIRST: bool = true;
     const INIT: bool = true;
     const APART: bool = true;
+    const RUNS_LEFT: bool = true;
+    const CALLS_FIELDS: bool = true;
+    const TELLS_LAMBDAS: bool = true;
     const WHOLE_TRY: bool = true;
     const PRIVATE: bool = true;
     const FROM_ELSEWHERE: bool = true;
@@ -260,13 +271,22 @@ impl<'p> Library<'p> for Exposed<'p> {
         true
     }
 
-    fn relevant(_me: &Interpreter<'p, Self>, file: &'p File) -> bool {
-        file.path.ends_with(".kt") && imports_exposed(file)
+    fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
+        let is_it = file.path.ends_with(".kt") && imports_exposed(file);
+        if is_it {
+            hide_own_types(&me.names, file);
+        }
+        is_it
     }
 
     fn is_specific(me: &Interpreter<'p, Self>, value: &V<'p>) -> bool {
         match value {
             Value::Part(Part::Transaction) => false,
+            // What its methods send depends on what this function has put into it.
+            Value::Object(object) => {
+                let key = Rc::as_ptr(&object.fields) as usize;
+                me.library.given.contains(&key)
+            }
             value => me.is_part(value),
         }
     }
@@ -280,6 +300,7 @@ impl<'p> Library<'p> for Exposed<'p> {
         self.filled.clear();
         self.nullable.borrow_mut().clear();
         self.functions.borrow_mut().clear();
+        self.given.clear();
         self.making.clear();
         self.results.clear();
         self.kept.clear();
@@ -306,10 +327,13 @@ impl<'p> Library<'p> for Exposed<'p> {
         }
         if is_function_type(ty) {
             me.library.functions.borrow_mut().insert(text.into());
+            // `Order.() -> Unit` is no order.
+            return Some(symbol(text));
         }
         let name = last(&ty.name);
         if matches!(name, "Transaction" | "JdbcTransaction" | "R2dbcTransaction")
             && imports_exposed(file)
+            && me.names.type_within(file, &ty.name).is_none()
         {
             return Some(Value::Part(Part::Transaction));
         }
@@ -398,11 +422,46 @@ impl<'p> Library<'p> for Exposed<'p> {
         name: &str,
         value: &V<'p>,
     ) {
+        if kotlin::is_lambda(value) || me.is_part(value) {
+            let key = Rc::as_ptr(&object.fields) as usize;
+            me.library.given.insert(key);
+        }
         if kotlin::is_lambda(value) {
             let one = (me.path.clone(), name.to_string(), value.clone());
             me.library.kept.push(one);
         }
         me.set_property(object, name, value);
+    }
+
+    /// `find(id).getOrElse { return }` goes on if there is one.
+    fn runs(me: &mut Interpreter<'p, Self>, name: &str, function: &V<'p>, span: Span) -> Guard {
+        let Value::Function(eval::Closure::Lambda(lambda, _)) = function else {
+            return Guard::ALWAYS;
+        };
+        if !kotlin::can_leave(&lambda.body, name) {
+            return Guard::ALWAYS;
+        }
+        let line = me.place(span).line;
+        let text = me.name_at(&format!("{name}() of"), line);
+        Guard::atom(&text, Test::Holds(format!("{text} runs its function")))
+    }
+
+    fn inherits(me: &Interpreter<'p, Self>, object: &Object<'p, Part<'p>>, name: &str) -> bool {
+        name == "id" && me.library.entities.of_object(object.ty.id).is_some()
+    }
+
+    fn keeps(me: &Interpreter<'p, Self>, function: &V<'p>) -> bool {
+        let Value::Function(eval::Closure::Lambda(own, _)) = function else {
+            return false;
+        };
+        let mut kept = me.library.kept.iter();
+        kept.any(|(.., one)| {
+            matches!(one, Value::Function(eval::Closure::Lambda(one, _)) if std::ptr::eq(*one, *own))
+        })
+    }
+
+    fn gives_back(me: &mut Interpreter<'p, Self>, result: &V<'p>, name: &str, span: Span) {
+        me.query_leaves(result, name, span);
     }
 
     fn runs_for(me: &mut Interpreter<'p, Self>, this: &V<'p>, function: &str) {
@@ -421,7 +480,12 @@ impl<'p> Library<'p> for Exposed<'p> {
             }
             let given = symbol(format!("a value of {name}"));
             me.enter_loop();
-            me.under(guard, |me| me.apply(&function, vec![given.clone(), given]));
+            let place = me.lambda_place(&function);
+            me.under(guard, |me| {
+                let result = me.apply(&function, vec![given.clone(), given]);
+                me.query_leaves(&result, &name, place);
+                Value::Unit
+            });
             me.leave_loop();
         }
         me.flush_all("at the end of the transaction");
@@ -676,6 +740,10 @@ impl<'p> Library<'p> for Exposed<'p> {
 
     fn has_member(me: &Interpreter<'p, Self>, object: &V<'p>, name: &str) -> bool {
         me.has_member(object, name)
+    }
+
+    fn has_library_member(me: &Interpreter<'p, Self>, object: &V<'p>, name: &str) -> bool {
+        me.has_method(object, name, false)
     }
 
     fn own_call(

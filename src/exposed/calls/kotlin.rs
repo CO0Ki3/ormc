@@ -8,7 +8,9 @@ use crate::eval::{self, Closure, Interpreter, Value, choice, symbol, unknown};
 use crate::guard::{Guard, Test};
 use crate::jvm;
 use crate::names::last;
-use crate::program::{BinaryOp, File, Literal, Node, Span, TypeKind, TypeRef};
+use crate::program::{
+    BinaryOp, Exit, ExprKind, File, Literal, Node, Span, Stmt, StmtKind, TypeKind, TypeRef,
+};
 use crate::rope::{Rope, TextPiece, either};
 use std::rc::Rc;
 
@@ -81,6 +83,30 @@ fn added(before: &Rc<Expr>, new: &Rc<Expr>) -> Option<(bool, Vec<Item>)> {
 /// `ids.isEmpty()`
 pub fn is_empty(text: &str) -> Guard {
     Guard::atom(text, Test::Holds(format!("{text}.isEmpty()")))
+}
+
+/// Whether code can end more than itself: with an error, or with a `return` of the function
+/// around it. `name` is the function that gets it.
+pub fn can_leave(body: &[Stmt], name: &str) -> bool {
+    let mut found = false;
+    let mut see = |node: Node| {
+        found |= match node {
+            Node::Stmt(s) => match &s.kind {
+                StmtKind::Return { from, .. } => match from {
+                    Exit::Function => true,
+                    Exit::Label(label) => label != name,
+                    Exit::Block => false,
+                },
+                StmtKind::Throw(_) | StmtKind::Break(_) | StmtKind::Continue(_) => true,
+                _ => false,
+            },
+            Node::Expr(e) => matches!(&e.kind,
+                ExprKind::Call { object: None, name, .. }
+                    if matches!(name.as_str(), "error" | "TODO" | "fail")),
+        };
+    };
+    crate::program::each_stmt(body, &mut see);
+    found
 }
 
 pub fn is_lambda(value: &V) -> bool {
@@ -188,6 +214,11 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     /// Whether Exposed or the standard library gives the value a method of this name, so that no
     /// function of the program is meant that extends it.
     pub fn has_member(&self, object: &V<'p>, name: &str) -> bool {
+        self.has_method(object, name, true)
+    }
+
+    /// The same, where functions of the program only count if they are `asked` for.
+    pub fn has_method(&self, object: &V<'p>, name: &str, asked: bool) -> bool {
         if jvm::SCOPE.contains(&name) {
             return true;
         }
@@ -197,7 +228,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             i.path.starts_with("org.jetbrains.exposed") && crate::names::last(&i.path) == name
         });
         let has_own = |fits: &dyn Fn(&str) -> bool| {
-            if is_exposed || !self.sees_extension(file, name) {
+            if !asked || is_exposed || !self.sees_extension(file, name) {
                 return false;
             }
             let own = self.library.extensions.get(name);
@@ -266,6 +297,28 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         }
     }
 
+    /// A function outside of types in this package.
+    fn function_of(
+        &self,
+        package: &str,
+        name: &str,
+        args: usize,
+    ) -> Option<crate::names::Callee<'p>> {
+        if !package.contains('.') && !package.starts_with(char::is_lowercase) {
+            return None;
+        }
+        let mut all = self.names.top_functions();
+        all.find(|c| {
+            let params = &c.function.params;
+            let least = params.iter().filter(|p| p.default.is_none()).count();
+            c.function.name == name
+                && c.file.package == package
+                && c.function.receiver.is_none()
+                && (least..=params.len()).contains(&args)
+        })
+        .copied()
+    }
+
     /// Whether a function of the program that extends something can be called in a file. One that
     /// is private is only there for its own file.
     fn sees_extension(&self, file: &File, name: &str) -> bool {
@@ -299,9 +352,12 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 object,
                 Value::Choice(_) | Value::List(_) | Value::Part(Part::Each(_))
             );
-        let before = self.applied;
+        let before = self.runs_so_far();
         let value = self.follow_member(object, name, args, span);
-        if !functions.is_empty() && !is_known && self.applied == before {
+        // What an object keeps runs later, or at the end if nobody has run it.
+        let mut functions = functions;
+        functions.retain(|(_, f)| !self.has_run(f, before));
+        if !functions.is_empty() && !is_known {
             // Nothing has run them, and nobody knows whether something does.
             self.enter_loop();
             self.opaque(name, None, functions, span);
@@ -330,6 +386,11 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             && let Some(value) = converted(literal, name)
         {
             return Value::Literal(value);
+        }
+        if matches!(object, Value::Object(_))
+            && let Some(value) = self.call_field(&object, name, &args)
+        {
+            return value;
         }
         match object {
             // `order.fill()`, where `fill` is a function that comes from the caller.
@@ -387,6 +448,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 };
                 made.unwrap_or_else(|| self.function_call(name, args, file, span))
             }
+            // `shop.tools.retry { ... }`, a function by its full name.
+            Value::Symbol(ref one) if self.function_of(&one.text, name, args.len()).is_some() => {
+                match self.function_of(&one.text, name, args.len()) {
+                    Some(callee) => self.call(callee, None, args),
+                    None => unknown(name),
+                }
+            }
             Value::Symbol(ref one) => {
                 let text = one.text.clone();
                 if self.starts_statement(name, &args) {
@@ -442,6 +510,10 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             | "updateReturning"
             | "upsertReturning" => lambda,
             "slice" => has_field,
+            // `flow.update { it + 1 }` and `list.select()` are something else.
+            "select" => !args.is_empty(),
+            "insert" | "replace" => args.len() == 1 && lambda,
+            "update" | "upsert" => args.len() > 1 && lambda,
             _ => false,
         };
         is_it && imports_exposed(self.near())
@@ -681,15 +753,16 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 if let Some(f) = f {
                     self.run_often(&f, None, vec![each.item.clone()], name);
                 }
-                match &each.item {
-                    Value::Symbol(_) => {
-                        let text = format!("{}.{name}()", each.text);
-                        match name.ends_with("OrNull") || name.starts_with("find") {
-                            true => symbol(text),
-                            false => self.computed(text),
-                        }
+                let text = format!("{}.{name}()", each.text);
+                let can_miss = name.ends_with("OrNull") || name.starts_with("find");
+                match (&each.item, can_miss) {
+                    (Value::Symbol(_), true) => symbol(text),
+                    (Value::Symbol(_), false) => self.computed(text),
+                    (item @ Value::Object(_), true) => self.one_object(item, &text, true),
+                    (item, true) => {
+                        choice(Guard::atom(text, Test::Null), Value::Null, item.clone())
                     }
-                    item => item.clone(),
+                    (item, false) => item.clone(),
                 }
             }
             ("size" | "count", None) => self.computed(format!("{}.{name}()", each.text)),
@@ -1399,6 +1472,16 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     }
 
     /// Whether what a function in a field sends is in the report already.
+    /// Where a function ends, which is what it gives back.
+    pub fn lambda_place(&self, function: &V<'p>) -> Span {
+        match function {
+            Value::Function(Closure::Lambda(lambda, _)) => {
+                lambda.body.last().map_or(Span::NOWHERE, |s| s.span)
+            }
+            _ => Span::NOWHERE,
+        }
+    }
+
     pub fn has_sent_in(&self, function: &V<'p>) -> bool {
         let Value::Function(Closure::Lambda(lambda, _)) = function else {
             return true;

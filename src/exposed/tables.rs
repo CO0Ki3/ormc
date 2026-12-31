@@ -229,6 +229,86 @@ pub fn imports_exposed(file: &File) -> bool {
     imports.any(|i| i.path.starts_with("org.jetbrains.exposed"))
 }
 
+/// A program can have a `Table` of its own, which other files do not mean if they import the
+/// one of Exposed.
+pub fn hide_own_types(names: &Names, file: &File) {
+    const OTHERS: [&str; 47] = [
+        "Alias",
+        "AndOp",
+        "Avg",
+        "Case",
+        "Column",
+        "Concat",
+        "Count",
+        "Coalesce",
+        "CustomFunction",
+        "Database",
+        "Entity",
+        "EntityClass",
+        "EntityID",
+        "Exists",
+        "Expression",
+        "ExpressionWithColumnType",
+        "FieldSet",
+        "Function",
+        "Index",
+        "IntEntity",
+        "IntEntityClass",
+        "JdbcTransaction",
+        "Join",
+        "JoinType",
+        "LongEntity",
+        "LongEntityClass",
+        "Max",
+        "Min",
+        "Op",
+        "OrOp",
+        "Query",
+        "Random",
+        "ReferenceOption",
+        "ResultRow",
+        "Schema",
+        "SchemaUtils",
+        "Sequence",
+        "SizedCollection",
+        "SizedIterable",
+        "SortOrder",
+        "SqlExpressionBuilder",
+        "Sum",
+        "Transaction",
+        "TransactionManager",
+        "UUIDEntity",
+        "UUIDEntityClass",
+        "Version",
+    ];
+    let is_exposed = |path: &str| path.starts_with("org.jetbrains.exposed");
+    let mut has_all = false;
+    for import in file.imports.iter().filter(|i| is_exposed(&i.path)) {
+        has_all |= import.wildcard;
+        let name = import.alias.as_deref().unwrap_or(last(&import.path));
+        if !import.wildcard && name.starts_with(char::is_uppercase) {
+            names.hide(file, name);
+        }
+    }
+    if !has_all {
+        return;
+    }
+    for name in TABLES.iter().chain(&OTHERS) {
+        let Some(own) = names.type_named(file, name) else {
+            continue;
+        };
+        let package = &own.file.package;
+        let is_here = own.file.path == file.path || *package == file.package;
+        let is_imported = file.imports.iter().any(|i| match i.wildcard {
+            true => i.path == *package,
+            false => !is_exposed(&i.path) && last(&i.path) == *name,
+        });
+        if !is_here && !is_imported {
+            names.hide(file, name);
+        }
+    }
+}
+
 /// Whether a type inherits from a table of Exposed, by the names of what it extends. What a
 /// library has between them is taken for one if it has a name like that.
 fn is_table(ty: Type, names: &Names) -> bool {
@@ -348,7 +428,9 @@ impl<'p> Tables<'p> {
         };
         let (owner, property) = match &expr.kind {
             // Only its name, inside of the table itself.
-            ExprKind::Name(name) if !name.starts_with(char::is_uppercase) => {
+            ExprKind::Name(name)
+                if !name.starts_with(char::is_uppercase) && table.property(name).is_some() =>
+            {
                 let at = table.property(name)?;
                 let own = self.of(names, ty, &[])?;
                 return Some((own, at));

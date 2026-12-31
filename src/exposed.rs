@@ -41,7 +41,7 @@ pub fn find(program: &Program) -> (Vec<Sent>, Vec<String>) {
     let sent = interpret(program, library);
     let about = match sent.is_empty() {
         true => vec![],
-        false => about(program, &asked),
+        false => about(program, &asked, &sent),
     };
     (sent, about)
 }
@@ -93,7 +93,7 @@ const SETTINGS: [&str; 3] = [
     "preserveKeywordCasing",
 ];
 
-fn about(program: &Program, asked: &Asked) -> Vec<String> {
+fn about(program: &Program, asked: &Asked, sent: &[Sent]) -> Vec<String> {
     let mut lines = vec![];
     if asked.has_list.get() {
         lines.push(
@@ -102,7 +102,9 @@ fn about(program: &Program, asked: &Asked) -> Vec<String> {
                 .into(),
         );
     }
-    if asked.has_object.get() {
+    // The report says so itself if there is a flush.
+    let has_flush = sent.iter().any(|one| one.query.call().is_some());
+    if asked.has_object.get() && !has_flush {
         lines.push(
             "What gets one object by its id is not sent if the transaction has that object \
              already."
@@ -208,6 +210,10 @@ impl Statements for Statement {
 
     fn write(&self, yes: &BTreeSet<Atom>, dialect: report::Dialect) -> report::Statement {
         lower::print(&self.lower(&self.query.choose(yes), dialect))
+    }
+
+    fn call(&self) -> Option<&str> {
+        self.head.as_ref().map(|_| crate::hibernate::FLUSH)
     }
 
     fn head(&self) -> Option<&str> {

@@ -293,6 +293,24 @@ pub trait Library<'p>: Sized {
         Self::member(me, part, name)
     }
 
+    /// Whether the library has a member, whatever the program has with the same name.
+    fn has_library_member(
+        _me: &Interpreter<'p, Self>,
+        _object: &Val<'p, Self>,
+        _name: &str,
+    ) -> bool {
+        false
+    }
+
+    /// Whether an object has a member from a class without source.
+    fn inherits(
+        _me: &Interpreter<'p, Self>,
+        _object: &Object<'p, Self::Part>,
+        _name: &str,
+    ) -> bool {
+        false
+    }
+
     /// A member of any value, before all others are asked.
     fn property(
         _me: &mut Interpreter<'p, Self>,
@@ -505,6 +523,22 @@ pub trait Library<'p>: Sized {
         true
     }
 
+    /// Whether a function that a function of the program gets and never runs, as far as anybody
+    /// can tell, runs an unknown number of times. The other one may have no code here.
+    const RUNS_LEFT: bool = false;
+
+    /// Whether an object has this function, and somebody can run it later.
+    fn keeps(_me: &Interpreter<'p, Self>, _function: &Val<'p, Self>) -> bool {
+        false
+    }
+
+    /// Whether `load(id)` can call a function in the property `load` of `this`.
+    const CALLS_FIELDS: bool = false;
+
+    /// Whether two functions in the text of a question are told apart, as in
+    /// `!code.any { it.isDigit() } && !code.any { it.isLetter() }`. Scripts always do.
+    const TELLS_LAMBDAS: bool = false;
+
     /// Whether a `try` that is a value runs all its handlers and `finally` as well.
     const WHOLE_TRY: bool = false;
 
@@ -603,6 +637,25 @@ pub trait Library<'p>: Sized {
         _args: &Args<'p, Self::Part>,
     ) -> Option<Val<'p, Self>> {
         None
+    }
+
+    /// Code without source, of which this is the name, gets the result of a function.
+    fn gives_back(
+        _me: &mut Interpreter<'p, Self>,
+        _result: &Val<'p, Self>,
+        _name: &str,
+        _span: Span,
+    ) {
+    }
+
+    /// When code without source, of which this is the name, runs a function that it gets.
+    fn runs(
+        _me: &mut Interpreter<'p, Self>,
+        _name: &str,
+        _function: &Val<'p, Self>,
+        _span: Span,
+    ) -> Guard {
+        Guard::ALWAYS
     }
 
     /// A function without source runs for `this`, and may change it.
@@ -1291,6 +1344,8 @@ pub struct Interpreter<'p, L: Library<'p>> {
     names_at: HashMap<String, usize>,
     /// How many functions that are values were called until now.
     pub applied: usize,
+    /// These functions, if that is of interest.
+    ran: Vec<*const Lambda>,
     /// How many handlers are around that go on after an error.
     catching: usize,
     /// The fields that each file changes, by its address.
@@ -1321,6 +1376,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         names: Names::of(&files),
         lists: vec![],
         applied: 0,
+        ran: vec![],
         names_at: HashMap::new(),
         sent: vec![],
         path: Guard::ALWAYS,
@@ -1732,6 +1788,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// Forgets the function before.
     fn start(&mut self, function: String) {
         self.library.reset();
+        self.ran.clear();
         self.names_at.clear();
         self.lists.clear();
         self.loops.clear();
@@ -2056,8 +2113,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.muted += own as usize;
         let thrown = self.thrown.clone();
         L::enter(self, callee, &this, own);
+        let ran = self.ran.len();
         let value = self.run(callee, None, this, vars);
         L::leave(self, callee, &thrown);
+        if L::RUNS_LEFT && self.steps <= self.limit {
+            let mut left: Vec<_> = given
+                .0
+                .iter()
+                .filter(|(_, v)| !self.has_run(v, ran))
+                .collect();
+            // The order of a map is another one each time.
+            left.sort_by_key(|(name, _)| *name);
+            let left: Vec<_> = left.into_iter().map(|(_, v)| (None, v.clone())).collect();
+            if !left.is_empty() {
+                self.enter_loop();
+                self.opaque(&callee.function.name, None, left, Span::NOWHERE);
+                self.leave_loop();
+            }
+        }
         if self.catching == 0 && L::fails(self) && self.thrown != thrown {
             let given = self.given.clone().and(self.thrown.clone().negate());
             // If nothing goes on, something was not understood on the way.
@@ -2266,6 +2339,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             Value::Function(Closure::Lambda(lambda, outer)) => {
                 if self.depth >= DEPTH {
                     return unknown("functions call each other without end");
+                }
+                if L::RUNS_LEFT {
+                    self.ran.push(lambda);
                 }
                 let mut vars = HashMap::new();
                 match &lambda.params {
@@ -3997,7 +4073,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         match self.settle(this.clone()) {
             Value::Object(object) => {
                 let known = object.fields.borrow().contains_key(name);
-                (known || self.names.field(object.ty, name).is_some())
+                let has = known || self.names.field(object.ty, name).is_some();
+                (has || L::inherits(self, &object, name))
                     .then(|| self.member(&Value::Object(object), name))
             }
             Value::Part(part) => L::own_member(self, &part, name),
@@ -4445,7 +4522,51 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         if name.starts_with(char::is_uppercase) {
             return self.construct(name, args, scope.file, span);
         }
+        if L::CALLS_FIELDS {
+            for s in scope.chain() {
+                // `fun Orders.update(op) = update({ op }) { ... }` is not about itself.
+                if let Some(this @ Value::Part(_)) = &s.this
+                    && L::has_library_member(self, this, name)
+                {
+                    return L::call(self, this.clone(), name, args, span);
+                }
+                if let Some(this @ Value::Object(_)) = &s.this
+                    && let Some(value) = self.call_field(this, name, &args)
+                {
+                    return value;
+                }
+            }
+        }
         L::call_function(self, name, args, scope.file, scope.ty, span)
+    }
+
+    /// A call of a function that is in a property of an object.
+    pub fn call_field(
+        &mut self,
+        object: &Value<'p, L::Part>,
+        name: &str,
+        args: &Args<'p, L::Part>,
+    ) -> Option<Value<'p, L::Part>> {
+        let Value::Object(own) = object else {
+            return None;
+        };
+        self.names.field(own.ty, name)?;
+        let function = self.member(object, name);
+        let function = self.settle(function);
+        let is_one = |v: &Value<'p, L::Part>| matches!(v, Value::Function(_));
+        let is_function = match &function {
+            Value::Choice(items) => items.iter().any(|(_, v)| is_one(v)),
+            one => is_one(one),
+        };
+        if !is_function {
+            return None;
+        }
+        let args: Vec<_> = args.iter().map(|(_, v)| v.clone()).collect();
+        // `val map: Rows.() -> T` can be called as `map(rows)`.
+        let this = args.first().filter(|v| L::is_specific(self, v)).cloned();
+        Some(self.each(function, &mut |me, function| {
+            me.apply_with(&function, this.clone(), args.clone(), None)
+        }))
     }
 
     fn is_visible(callee: &Callee, file: &File) -> bool {
@@ -4548,7 +4669,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let top = self.names.top_function(scope.file, name, args.len(), true);
                 top.filter(|c| Self::is_visible(c, scope.file))
             };
-            if let Some(callee) = inside.or_else(top) {
+            let own = inside.or_else(top);
+            if let Some(callee) = own.filter(|c| L::accepts(self, c, &args)) {
                 return self.call(callee, Some(object), args);
             }
         }
@@ -4681,8 +4803,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     let element = L::element_of(self, text);
                     let element = element.unwrap_or_else(|| symbol(format!("a value of {text}")));
                     let thrown = self.thrown.clone();
-                    let result = self.apply(arg, vec![element.clone(), element]);
-                    if L::CONSTRUCTORS && self.thrown != thrown {
+                    let runs = L::runs(self, text, arg, span);
+                    let is_sure = runs == Guard::ALWAYS;
+                    let result = self.under(runs, |me| {
+                        me.apply(arg, vec![element.clone(), element.clone()])
+                    });
+                    L::gives_back(self, &result, text, span);
+                    if L::CONSTRUCTORS && is_sure && self.thrown != thrown {
                         // Nobody knows whether it runs, as in `names.ifEmpty { throw ... }`.
                         let new = self.thrown.clone().and(thrown.clone().negate());
                         let runs = Guard::from(throws(self.place(span)));
@@ -4735,6 +4862,21 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         })
     }
 
+    pub fn runs_so_far(&self) -> usize {
+        self.ran.len()
+    }
+
+    /// Whether a value is no function, or one that has run since there were so many.
+    pub fn has_run(&self, value: &Value<'p, L::Part>, since: usize) -> bool {
+        match value {
+            Value::Function(Closure::Lambda(lambda, _)) => {
+                let lambda: *const Lambda = *lambda;
+                self.ran[since.min(self.ran.len())..].contains(&lambda) || L::keeps(self, value)
+            }
+            _ => true,
+        }
+    }
+
     pub fn is_running(&self, function: &Function) -> bool {
         self.running.iter().any(|f| std::ptr::eq(*f, function))
     }
@@ -4748,12 +4890,21 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// Neither is one that is made twice with other values, as in
     /// `const having = (role) => all.filter((a) => a.role === role)`.
     fn lambda_text(&self, lambda: &'p Lambda, scope: &Rc<Scope<'p, L::Part>>) -> String {
-        let Some(first) = lambda.body.first().filter(|_| L::SCRIPT) else {
+        let tells = L::SCRIPT || L::TELLS_LAMBDAS;
+        let Some(first) = lambda.body.first().filter(|_| tells) else {
             return "a function".into();
         };
         let with = self.captured(lambda, scope);
         let mut lambdas = self.lambdas.borrow_mut();
-        let same_line = lambdas.entry(first.span).or_default();
+        // The text has no file in it.
+        let place = match L::TELLS_LAMBDAS {
+            true => Span {
+                file: FileId(0),
+                ..first.span
+            },
+            false => first.span,
+        };
+        let same_line = lambdas.entry(place).or_default();
         let is_same = |(l, w): &(&Lambda, String)| std::ptr::eq(*l, lambda) && *w == with;
         let known = same_line.iter().position(is_same);
         let index = known.unwrap_or_else(|| {

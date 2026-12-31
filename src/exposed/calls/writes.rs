@@ -238,6 +238,16 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             return self.result(span);
         };
         let id = self.fill(query, Some(table.clone()), &body);
+        let is_empty = match &body {
+            Value::Function(crate::eval::Closure::Lambda(lambda, _)) => lambda.body.is_empty(),
+            _ => false,
+        };
+        let filled = &mut self.library.queries[id];
+        if filled.set.is_empty() && filled.holes.is_empty() && !is_empty {
+            // Its code does something else than to set columns, as far as anybody can tell.
+            let why = "what an update sets".into();
+            filled.holes.push((Guard::ALWAYS, why));
+        }
         self.send_statement(id, span);
         self.result(span)
     }

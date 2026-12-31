@@ -147,7 +147,7 @@ fn whole(statement: &Statement) -> Statement {
         .rev()
     {
         let before = &statement.sql[..at];
-        let between = [", ", " or ", " and ", ","].into_iter();
+        let between = [", ", " or ", " and ", " OR ", " AND ", ","].into_iter();
         let between = between.filter(|between| before.ends_with(between));
         let between = between.map(str::len).max().unwrap_or(0);
         let from = at - between;
@@ -467,7 +467,7 @@ mod tests {
     use crate::Input;
     use serde_json::Value;
 
-    const EXAMPLES: [&str; 7] = [
+    const EXAMPLES: [&str; 8] = [
         "querydsl",
         "spring-data",
         "calls",
@@ -475,6 +475,7 @@ mod tests {
         "sqlalchemy",
         "drizzle",
         "jooq",
+        "exposed",
     ];
 
     /// On a thread of its own, since the order of questions depends on those before.

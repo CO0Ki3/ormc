@@ -1,0 +1,65 @@
+oir 1
+use sql = 1
+
+file Orders = "examples/exposed/Orders.kt"
+
+@Orders:37 sql.statement find when email != null and status != null {
+  for mysql
+  text "SELECT orders.id, orders.total"
+  text " FROM orders"
+  text " INNER JOIN customers ON customers.id = orders.buyer_id"
+  text " WHERE (customers.email = ?) AND (orders.status = ?)", ?email, ?status
+  text " ORDER BY orders.total DESC"
+  text " LIMIT 20"
+}
+
+@Orders:37 sql.statement find when email == null and status != null {
+  for mysql
+  text "SELECT orders.id, orders.total"
+  text " FROM orders"
+  text " INNER JOIN customers ON customers.id = orders.buyer_id"
+  text " WHERE orders.status = ?", ?status
+  text " ORDER BY orders.total DESC"
+  text " LIMIT 20"
+}
+
+@Orders:37 sql.statement find when email != null and status == null {
+  for mysql
+  text "SELECT orders.id, orders.total"
+  text " FROM orders"
+  text " INNER JOIN customers ON customers.id = orders.buyer_id"
+  text " WHERE customers.email = ?", ?email
+  text " ORDER BY orders.total DESC"
+  text " LIMIT 20"
+}
+
+@Orders:37 sql.statement find when email == null and status == null {
+  for mysql
+  text "SELECT orders.id, orders.total"
+  text " FROM orders"
+  text " INNER JOIN customers ON customers.id = orders.buyer_id"
+  text " ORDER BY orders.total DESC"
+  text " LIMIT 20"
+}
+
+@Orders:42 sql.statement remind {
+  for mysql
+  text "SELECT orders.id, orders.buyer_id, orders.status, orders.total"
+  text " FROM orders"
+  text " WHERE orders.status = ?", ?"open"
+}
+
+@Orders:43 sql.statement remind {
+  for mysql
+  times "for each distinct orders.buyer_id that is not loaded yet"
+  text "SELECT customers.id, customers.email"
+  text " FROM customers"
+  text " WHERE customers.id = ?", ?`each of the result of line 42.buyer`
+}
+
+@Orders:44 sql.statement remind {
+  for mysql
+  flush "at the end of the transaction"
+  times "for each of the result of line 42 that changes"
+  text "UPDATE orders SET status=? WHERE id = ?", ?"reminded", ?`each of the result of line 42.id`
+}

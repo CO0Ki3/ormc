@@ -241,6 +241,12 @@ impl<'p> Names<'p> {
         found
     }
 
+    /// In this file the name means something of a library, whatever types the program has.
+    pub fn hide(&self, file: &File, name: &str) {
+        let mut all = self.meanings.borrow_mut();
+        all.entry(file).or_default().insert(name.into(), None);
+    }
+
     /// `Cart.Item`, where another type can have an `Item` as well.
     pub fn type_within(&self, file: &File, path: &str) -> Option<Type<'p>> {
         let name = last(path);

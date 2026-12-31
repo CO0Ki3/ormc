@@ -34,6 +34,50 @@ pub fn known(text: &str) -> String {
     String::from_utf8(bytes).expect("only whole characters were moved")
 }
 
+/// The grammar takes the body in `object Orders : Log by Logger() { ... }` for a function that
+/// `Logger` gets, so nothing of the type would be left. Without the ` by Logger()` it is one. This
+/// is only for files with Exposed, like the next one.
+pub fn with_bodies(text: &str) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    if !text.contains("org.jetbrains.exposed") {
+        return text.into();
+    }
+    for (at, _) in text.match_indices(" by ") {
+        let rest = &text[at + 4..];
+        let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '<' | '>');
+        let open = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
+        if open == 0 {
+            continue;
+        }
+        let args = match rest[open..].starts_with('(') {
+            true => closing(&rest[open..]),
+            false => 0,
+        };
+        let end = at + 4 + open + args;
+        if !text[end..].trim_start().starts_with('{') || text[at..end].contains('\n') {
+            continue;
+        }
+        // The words in front of it, without what is in brackets.
+        let (mut depth, mut before) = (0, String::new());
+        for c in text[..at].chars().rev() {
+            match c {
+                ')' => depth += 1,
+                '(' if depth == 0 => break,
+                '(' => depth -= 1,
+                '{' | '}' | ';' if depth == 0 => break,
+                c if depth == 0 => before.insert(0, c),
+                _ => {}
+            }
+        }
+        let mut words = before.split_whitespace().rev();
+        let kind = words.find(|w| matches!(*w, "class" | "object" | "val" | "var" | "fun"));
+        if matches!(kind, Some("class" | "object")) {
+            bytes[at..end].fill(b' ');
+        }
+    }
+    String::from_utf8(bytes).expect("whole characters became spaces")
+}
+
 /// What stands for `get` between two values, which the grammar takes for the getter of a
 /// property: `val id = Orders.insert { ... } get Orders.id`. Everybody who uses Exposed can
 /// write that, so only their files are changed.

@@ -511,6 +511,102 @@ class Shop {
 }
 
 #[test]
+fn code_after_a_function_that_may_end_it_is_there() {
+    let all = sent(
+        r#"
+data class Row(val id: Int, val note: String?)
+private fun rows() = Orders.selectAll().map { Row(it[Orders.id].value, it[Orders.note]) }
+fun a(text: String) = transaction {
+    val id = runCatching { text.toInt() }.getOrElse { throw IllegalStateException() }
+    Orders.deleteWhere { Orders.id eq id }
+}
+fun b(text: String) = transaction {
+    val id = known.getOrPut(text) { return@transaction 0 }
+    Orders.deleteWhere { Orders.id eq id }
+}
+fun c() = transaction {
+    if (rows().firstOrNull() != null) return@transaction 0
+    Customers.deleteAll()
+}
+"#,
+    );
+    let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+    assert_eq!(
+        (count("a: "), count("b: "), count("c: ")),
+        (1, 1, 2),
+        "{all:#?}"
+    );
+    assert!(
+        all.last()
+            .is_some_and(|l| l.contains(" == null: DELETE FROM customers")),
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn a_function_in_an_object_runs_with_its_methods() {
+    let all = sent(
+        r#"
+class Search {
+    private var query: () -> Query = {
+        error("none")
+    }
+
+    fun search(block: () -> Query) {
+        query = block
+    }
+
+    fun run() = query().toList()
+}
+
+fun search(block: Search.() -> Unit) = transaction {
+    Search().apply(block).run()
+}
+
+fun find(id: Int) = search {
+    search {
+        Orders.select(Orders.id).where { Orders.id eq id }
+    }
+}
+
+fun other(id: Int) = remote.search {
+    Orders.select(Orders.id).where { Orders.id eq id }
+}
+"#,
+    );
+    let query = "SELECT orders.id FROM orders WHERE orders.id = ?";
+    let hole = "/* unknown: what remote.search() does with it */";
+    assert_eq!(
+        all,
+        [format!("find: {query}"), format!("other: {query} {hole}")]
+    );
+}
+
+#[test]
+fn a_function_that_nobody_runs_is_reported() {
+    let all = sent(
+        r#"
+interface Runner {
+    fun <T> run(block: () -> T): T
+}
+
+abstract class Base {
+    abstract fun <T> tx(block: () -> T): T
+}
+
+class Repo(private val runner: Runner) : Base() {
+    fun a() = runner.run { Orders.deleteAll() }
+    fun b() = tx { Orders.deleteAll() }
+}
+"#,
+    );
+    assert_eq!(
+        all,
+        ["Repo.a: DELETE FROM orders", "Repo.b: DELETE FROM orders"]
+    );
+}
+
+#[test]
 fn a_private_function_of_another_file_is_not_meant() {
     let other =
         format!("{IMPORTS}private infix fun Op<Boolean>.and(other: Op<Boolean>) = Op.FALSE");
@@ -524,6 +620,56 @@ fn a_private_function_of_another_file_is_not_meant() {
 }
 
 #[test]
+fn a_question_with_a_function_is_not_every_question() {
+    let all = sent(
+        r#"
+private fun wrong(code: String): String? = when {
+    !code.any { it.isLetter() } -> "no letter"
+    code.any { it.isDigit() } -> "a digit"
+    else -> null
+}
+fun clear(code: String) = transaction {
+    wrong(code)?.let { return@transaction }
+    Orders.deleteAll()
+}
+"#,
+    );
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert!(all[0].ends_with("DELETE FROM orders"), "{all:#?}");
+}
+
+#[test]
+fn a_public_function_can_make_others_write() {
+    let all = sent(
+        r#"
+class Tag(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Tag>(Customers)
+    var name by Customers.name
+    fun text() = "$id $name"
+}
+fun tag() = transaction { Tag.new { name = "a" }.text() }
+"#,
+    );
+    assert_eq!(
+        all,
+        ["tag: when the code needs its id in line 8: INSERT INTO customers (\"name\") VALUES (?)"]
+    );
+}
+
+#[test]
+fn a_table_of_a_restaurant_is_no_table_of_a_database() {
+    let own = "package shop.seats\ndata class Table(val id: Int)\nclass Column\nclass Op";
+    assert_eq!(
+        sent_by(&[
+            own,
+            SHOP,
+            &format!("{IMPORTS}fun all() = transaction {{ Orders.deleteAll() }}")
+        ]),
+        ["all: DELETE FROM orders"]
+    );
+}
+
+#[test]
 fn another_file_can_give_a_variable_its_value() {
     let state = format!("{IMPORTS}object State {{ var buyer: Int? = null }}");
     let code = format!(
@@ -533,6 +679,29 @@ fun mine() = transaction {{ Orders.deleteWhere {{ Orders.buyer eq State.buyer!! 
     assert_eq!(
         sent_by(&[SHOP, &state, &code]),
         ["mine: DELETE FROM orders WHERE orders.buyer_id = ?"]
+    );
+}
+
+#[test]
+fn a_type_with_a_delegate_has_its_body() {
+    let all = sent(
+        r#"
+object Cleaner : Job(), Log by logger {
+    fun run() = transaction { Orders.deleteAll() }
+}
+class Other(private val log: Log) : Log by log.named("a") {
+    val size by lazy() { transaction { Orders.selectAll().count() } }
+    fun run() = transaction { Customers.deleteAll() }
+}
+"#,
+    );
+    assert_eq!(
+        all,
+        [
+            "Other.size: SELECT COUNT(*) FROM orders",
+            "Cleaner.run: DELETE FROM orders",
+            "Other.run: DELETE FROM customers",
+        ]
     );
 }
 

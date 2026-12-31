@@ -24,6 +24,11 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
     } else {
         (typescript::language(path)?, typescript::file)
     };
+    let whole = match path.ends_with(".kt") {
+        true => kotlin::with_bodies(text),
+        false => String::new(),
+    };
+    let text = if whole.is_empty() { text } else { &whole };
     let mut parser = Parser::new();
     parser
         .set_language(&language)

@@ -33,6 +33,8 @@ struct Change<'p> {
     span: Span,
     set: Vec<(Guard, usize, Expr)>,
     holes: Vec<(Guard, String)>,
+    /// Whether a function has made it that is reported with its own name.
+    is_muted: bool,
 }
 
 /// Everything that waits to be written.
@@ -379,6 +381,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             span,
             set,
             holes: vec![],
+            is_muted: self.is_muted(),
         });
         if let Some((_, function)) = args.last().filter(|(_, v)| self.is_function(v)) {
             let this = Value::Object(object.clone());
@@ -992,6 +995,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         if own.is_some_and(|c| c.is_new.is_some()) {
             guard = guard.and(null.negate());
         }
+        let is_muted = self.is_muted();
         let changes = &mut self.library.pending.changes;
         let is_it = |c: &&mut Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
         match changes.iter_mut().find(is_it) {
@@ -1008,6 +1012,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 span,
                 set: vec![(guard, at, value)],
                 holes: vec![],
+                is_muted,
             }),
         }
     }
@@ -1016,6 +1021,11 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     pub fn changes_unseen(&mut self, this: &V<'p>, function: &str) {
         let object = match this {
             Value::Object(object) => object.clone(),
+            Value::Part(Part::Query(id)) => {
+                let hole = (self.path.clone(), format!("what {function}() does with it"));
+                self.library.queries[*id].holes.push(hole);
+                return;
+            }
             Value::Part(part) => {
                 let span = self.at;
                 return self.escapes(&part.clone(), function, span);
@@ -1025,6 +1035,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let Some(entity) = self.library.entities.of_object(object.ty.id) else {
             return;
         };
+        let is_muted = self.is_muted();
         let hole = (self.path.clone(), format!("what {function}() changes"));
         let span = self.place(Span::NOWHERE);
         let changes = &mut self.library.pending.changes;
@@ -1038,6 +1049,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 span,
                 set: vec![],
                 holes: vec![hole],
+                is_muted,
             }),
         }
     }
@@ -1209,7 +1221,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         if let Some(of) = change.object.text.strip_prefix("each of ") {
             statement.first = format!("for each of {of} that changes");
         }
+        // A function that is reported on its own can be what makes others write.
+        let muted = self.muted;
+        if !change.is_muted {
+            self.muted = 0;
+        }
         self.send(Box::new(statement), span);
+        self.muted = muted;
     }
 
     /// `order.flush()` writes one object, in the way of the DSL.

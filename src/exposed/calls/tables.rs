@@ -97,11 +97,10 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
 
     /// `Orders` is the table, and `Order` the companion of an entity.
     pub fn library_name(&mut self, name: &str, file: &'p File) -> Option<V<'p>> {
-        if name.starts_with(char::is_uppercase) {
-            let ty = self.names.type_named(file, name);
-            if let Some(part) = ty.and_then(|ty| self.of_type(ty)) {
-                return Some(part);
-            }
+        // Some write `object orders : Table("orders")`.
+        let ty = self.names.type_named(file, name);
+        if let Some(part) = ty.and_then(|ty| self.of_type(ty)) {
+            return Some(part);
         }
         if !imports_exposed(file) {
             return None;
@@ -539,6 +538,11 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             "String", "Int", "Long", "Boolean", "UUID", "List", "Double", "Instant",
         ];
         let params = &callee.function.params;
+        // `fun tx(block: () -> Unit) = tx(statement = block)` is not about itself.
+        let mut names = args.iter().filter_map(|(name, _)| name.as_ref());
+        if !names.all(|name| params.iter().any(|p| p.name == *name)) {
+            return false;
+        }
         let own = |i: usize, name: &Option<String>| match name {
             Some(name) => params.iter().find(|p| p.name == *name),
             // One behind the brackets is the last one.
@@ -554,7 +558,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 let own = self.names.type_within(callee.file, &ty.name);
                 // An interface can be a function.
                 let is_class = own.is_some_and(|t| t.decl.kind != TypeKind::Interface);
-                let is_plain = PLAIN.contains(&crate::names::last(&ty.name));
+                let name = crate::names::last(&ty.name);
+                let is_plain = PLAIN.contains(&name) || super::PARTS.contains(&name);
                 super::is_function_type(ty) || !is_class && !is_plain
             })
         })
@@ -882,10 +887,42 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         }
     }
 
+    /// Code without source gets a query, and is where it is sent, if at all.
+    pub fn query_leaves(&mut self, value: &V<'p>, to: &str, span: Span) {
+        match self.settle(value.clone()) {
+            Value::Part(Part::Query(id)) => {
+                let reads = ["print", "log", "debug", "info", "trace", "warn", "error"];
+                let name = crate::names::last(to).to_lowercase();
+                if reads.iter().any(|word| name.contains(word)) {
+                    return;
+                }
+                let mut query = (*self.query(id)).clone();
+                query
+                    .holes
+                    .push((Guard::ALWAYS, format!("what {to}() does with it")));
+                let span = self.place(span);
+                self.send_query(query, span);
+            }
+            Value::Choice(items) => {
+                for (guard, one) in items {
+                    self.under(guard, |me| {
+                        me.query_leaves(&one, to, span);
+                        Value::Unit
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Code without source gets a part of a query.
-    pub fn escapes(&mut self, part: &Part<'p>, to: &str, _span: Span) {
+    pub fn escapes(&mut self, part: &Part<'p>, to: &str, span: Span) {
         match part {
-            Part::Query(id) | Part::Statement(id) => {
+            Part::Query(_) => {
+                self.query_leaves(&Value::Part(part.clone()), to, span);
+                self.changes_unseen(&Value::Part(part.clone()), to);
+            }
+            Part::Statement(id) => {
                 let reads = ["print", "log", "debug", "info", "trace", "warn", "error"];
                 let name = crate::names::last(to).to_lowercase();
                 if !reads.iter().any(|word| name.contains(word)) {

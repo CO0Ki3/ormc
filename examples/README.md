@@ -15,6 +15,7 @@ code is read, and `sql.oir` once there are statements.
 | [drizzle](drizzle/steps.md) | [prog](drizzle/prog.oir), [sql](drizzle/sql.oir) | TypeScript. A condition that `undefined` takes away, and a table that knows its database. |
 | [sqlalchemy](sqlalchemy/steps.md) | [prog](sqlalchemy/prog.oir), [sql](sqlalchemy/sql.oir) | Python. A join under a condition, and an `UPDATE` that nobody calls for. |
 | [gorm](gorm/steps.md) | [prog](gorm/prog.oir), [sql](gorm/sql.oir) | Go. One query that is used twice, and an `UPDATE` that needs a key. |
+| [exposed](exposed/steps.md) | [prog](exposed/prog.oir), [sql](exposed/sql.oir) | Kotlin. A query that gets its conditions one by one, an object that loads another one in a loop, and an `UPDATE` at the end of the transaction. |
 | [jooq](jooq/steps.md) | [prog](jooq/prog.oir), [sql](jooq/sql.oir) | Java. Tables from migrations, a condition that is put together, and a record that is stored. |
 
 ## The steps
