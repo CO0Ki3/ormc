@@ -1,6 +1,7 @@
 //! The dialect `sql`: statements as text in pieces, some of which depend on a condition.
 
 use super::parts::{Parts, parts};
+pub use super::parts::{marks, outside};
 use super::{Arg, Given, Kind, Op, Result, SAFE, Term, wrong};
 use crate::eval::{Sent, Statements};
 use crate::guard::{Atom, Guard, InFile, Test, add_new, in_order};

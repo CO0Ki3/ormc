@@ -1,5 +1,6 @@
 mod drizzle;
 mod eval;
+mod format;
 mod frontend;
 mod golang;
 mod gorm;
@@ -17,6 +18,7 @@ mod report;
 mod sqlalchemy;
 mod steps;
 
+use format::Format;
 use program::{File, FileId, Program};
 use report::{Dialect, Found};
 use std::collections::HashSet;
@@ -24,7 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: ormc [--database mysql|postgresql] [--order] [--emit prog|sql] [-o FILE] PATH...
+    "usage: ormc [--database mysql|postgresql] [--order] [--format json|sql] [-o FILE] PATH...
+       ormc [--database mysql|postgresql] [--order] --emit prog|sql [-o FILE] PATH...
        ormc steps PATH...
 
 Prints the SQL that the queries in the given files and folders send: those of
@@ -33,7 +36,8 @@ GORM in Go, and of Drizzle in TypeScript and JavaScript. The entities or tables
 have to be among the files. A table of Drizzle says itself which database it is
 for. `--emit` stops after a step and writes a file that ends in .oir: `prog` is the
 program, and `sql` has the statements. ormc goes on from such a file if it is given
-as a path. `--order` prints something else for Java and Kotlin: for each function
+as a path. `--format` prints the same for other programs: as JSON, or as a file with
+each statement once and its places in comments. `--order` prints something else for Java and Kotlin: for each function
 that has a transaction or that nobody calls, everything that it sends in order.
 `ormc steps` shows every step from the code to the SQL.";
 
@@ -61,7 +65,7 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<String>) -> Result<String, String> {
     let mut database = None;
-    let (mut emit, mut output) = (None, None);
+    let (mut emit, mut output, mut format) = (None, None, None);
     let mut paths = vec![];
     let mut args = args.into_iter().peekable();
     // The name that `--emit prog` had before there was more to choose from.
@@ -78,17 +82,23 @@ fn run(args: Vec<String>) -> Result<String, String> {
                 database = Some(Dialect::named(&name).ok_or(USAGE)?);
             }
             "--order" if is_open => order = true,
+            "--format" if is_open => {
+                let name = args.next().unwrap_or_default();
+                format = Some(Format::named(&name).ok_or(USAGE)?);
+            }
             "--emit" if is_open => emit = Some(args.next().ok_or(USAGE)?),
             "-o" => output = Some(args.next().ok_or(USAGE)?),
             _ if arg.starts_with('-') => return Err(USAGE.into()),
             _ => paths.push(arg),
         }
     }
-    if paths.is_empty() {
+    // `--emit` has a form of its own.
+    if paths.is_empty() || emit.is_some() && format.is_some() {
         return Err(USAGE.into());
     }
     let mut input = Input {
         database,
+        format,
         ..Input::default()
     };
     input.read(&paths).map_err(|e| format!("ormc: {e}"))?;
@@ -116,6 +126,8 @@ pub struct Input {
     pub orders: Vec<order::Order>,
     /// The one that was asked for, or else the one that a `.oir` file is for.
     pub database: Option<Dialect>,
+    /// How to print what is found, if not for people.
+    pub format: Option<Format>,
 }
 
 impl Input {
@@ -152,7 +164,11 @@ impl Input {
         let dialect = self.database.unwrap_or(Dialect::MySql);
         match emit {
             None if steps => Ok(steps::steps(&self.program, &found.sent)),
-            None => Ok(report::report(&self.program, &found, dialect)),
+            None => Ok(match self.format {
+                Some(Format::Json) => format::json(&self.program, &found, dialect),
+                Some(Format::Sql) => format::sql(&self.program, &found, dialect),
+                None => report::report(&self.program, &found, dialect),
+            }),
             Some("sql") => {
                 let found = oir::sql::lower(&found, dialect);
                 oir::sql::write_all(&self.program, &found, &self.orders, dialect)
@@ -182,7 +198,16 @@ impl Input {
                 .collect::<Vec<_>>(),
         );
         match emit {
-            None => Ok(order::report(&self.program, &orders, &about, tests)),
+            None => match self.format {
+                Some(Format::Json) => {
+                    let text = format::order_json(&self.program, &orders, &about, tests, dialect);
+                    Ok(text)
+                }
+                Some(Format::Sql) => {
+                    Err("a file with SQL has each statement once and no order, but JSON has".into())
+                }
+                None => Ok(order::report(&self.program, &orders, &about, tests)),
+            },
             Some(_) => {
                 self.orders = orders;
                 self.go_on(emit, false)

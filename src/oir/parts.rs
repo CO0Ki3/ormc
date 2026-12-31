@@ -650,6 +650,21 @@ fn places(sql: &str) -> Vec<At> {
     out
 }
 
+/// Where this stands outside of names, texts and comments.
+pub fn outside(sql: &str, word: &str) -> Vec<usize> {
+    let at = places(sql);
+    let found = sql.match_indices(word).map(|(i, _)| i);
+    found.filter(|i| at[*i] != At::Quoted).collect()
+}
+
+/// Where the question marks for parameters are.
+pub fn marks(sql: &str) -> Vec<usize> {
+    let at = places(sql);
+    let marks = sql.bytes().zip(at).enumerate();
+    let marks = marks.filter(|(_, (c, at))| *c == b'?' && *at != At::Quoted);
+    marks.map(|(i, _)| i).collect()
+}
+
 /// Whether a text goes on with this at a place outside of all brackets.
 fn has(sql: &str, at: &[At], i: usize, word: &str) -> bool {
     let next = sql.as_bytes().get(i..i + word.len());

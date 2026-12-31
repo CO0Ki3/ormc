@@ -74,7 +74,10 @@ ormc src/main                           # for MySQL
 ormc --database postgresql src/main     # for PostgreSQL
 ormc --order src/main                   # what each method sends, in order
 ormc steps src/main                     # every step from the code to the SQL
+ormc --format json src/main             # for other programs, or `sql` for a file with statements
 ```
+
+[docs/formats.md](docs/formats.md) has the fields of the JSON and what is in the file.
 
 ## Status
 
@@ -188,7 +191,6 @@ From this ormc prints one statement, with both conditions below it. Every
 | | |
 | --- | --- |
 | Next | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |
-| Later | Output for other programs ([#10](https://github.com/CO0Ki3/ormc/issues/10)) |
 
 ## Related projects
 

@@ -117,7 +117,7 @@ const FORMS: usize = 4;
 /// More than this are too many to try.
 pub const TRY: usize = 8;
 /// Steps to put the conditions of two ways together.
-const WORK: usize = 100_000;
+pub const WORK: usize = 100_000;
 
 pub struct Variant {
     /// When this statement is sent. Empty if there is only one.
@@ -503,7 +503,7 @@ pub fn report(program: &Program, found: &Found, dialect: Dialect) -> String {
     out
 }
 
-fn place(program: &Program, span: Span) -> String {
+pub fn place(program: &Program, span: Span) -> String {
     match program.files.get(span.file.0 as usize) {
         Some(file) => format!("{}:{}", file.path, span.line),
         None => "?".into(),
@@ -575,27 +575,55 @@ fn calls_together(calls: &[Vec<&Sent>], program: &Program, dialect: Dialect) -> 
     (out, partly)
 }
 
+/// All that there is to say about the statements of one place.
+pub struct Shown {
+    /// What a flush at this place is, in words.
+    pub head: Option<String>,
+    /// The queries that are one statement with all their forms. They come first.
+    pub forms: Vec<Sent>,
+    pub variants: Vec<Variant>,
+    /// How many questions change the others, if there are more cases than these.
+    pub too_many: Option<usize>,
+}
+
+pub fn shown(all: &[&Sent], dialect: Dialect) -> Shown {
+    let (forms, others) = split(all, dialect);
+    let mut found: Vec<Variant> = forms.iter().filter_map(whole).collect();
+    let mut too_many = None;
+    if !others.is_empty() {
+        let (variants, asked) = variants(&others, dialect);
+        too_many = asked.too_many;
+        found.extend(variants);
+    }
+    Shown {
+        head: all[0].query.head().map(String::from),
+        forms,
+        variants: found,
+        too_many,
+    }
+}
+
 /// The statements of one place, and whether there is a hole in them. What is not understood
 /// at the place itself goes without it, if the report gives that elsewhere.
 fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>) -> (String, bool) {
     let mut out = String::new();
-    if let Some(head) = all[0].query.head() {
+    let Shown {
+        head,
+        forms,
+        variants: found,
+        too_many,
+    } = shown(all, dialect);
+    if let Some(head) = head {
         let _ = writeln!(out, "  {head}");
     }
-    let (forms, others) = split(all, dialect);
-    let mut found: Vec<Variant> = forms.iter().filter_map(whole).collect();
     let (mut hidden, mut more) = (0..0, None);
-    if !others.is_empty() {
-        let (variants, asked) = variants(&others, dialect);
-        if variants.len() > 1 << LIST {
-            // Only the first and the last are shown.
-            hidden = found.len() + 1..found.len() + variants.len() - 1;
-            more = Some(format!("and {} more", hidden.len()));
-        }
-        if let Some(conditions) = asked.too_many {
-            more = Some(format!("and more, depending on {conditions} conditions"));
-        }
-        found.extend(variants);
+    if found.len() - forms.len() > 1 << LIST {
+        // Only the first and the last are shown.
+        hidden = forms.len() + 1..found.len() - 1;
+        more = Some(format!("and {} more", hidden.len()));
+    }
+    if let Some(conditions) = too_many {
+        more = Some(format!("and more, depending on {conditions} conditions"));
     }
     let statements = found.iter().flat_map(|v| {
         let loads = v.then.iter().map(|load| &load.statement);

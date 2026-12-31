@@ -119,7 +119,13 @@ impl Printer<'_> {
                 self.text(" where ");
                 self.pairs(by, " and ");
             }
-            Query::Text(sql) => self.text(sql),
+            Query::Text(sql) => {
+                self.text(sql);
+                // Only the numbers for new ids come from such texts.
+                let count = sql.matches('?').count();
+                self.params
+                    .extend((0..count).map(|_| "a number for new ids".into()));
+            }
         }
     }
 
