@@ -15,6 +15,7 @@ import java.util.UUID;
 import org.jooq.DSLContext;
 import org.jooq.JSON;
 import org.jooq.JSONB;
+import org.jooq.impl.SQLDataType;
 import depot.enums.ParcelStatus;
 import depot.tables.Parcels;
 import depot.tables.records.BoxesRecord;
@@ -107,6 +108,12 @@ public class Kinds {
     public void untyped() {
         dsl.select(field("a")).from("t").where(field("a").eq(ID), field("b").gt(TIME), field("c").eq(1.5), field("d").eq("x"), field("e").eq(ParcelStatus.sent), field("f").eq(JSONB.valueOf("{}")), field(name("g")).lt(WHEN), field("h", Object.class).eq(ID)).fetch();
         dsl.fetch("select * from t where a = ? and b = ? and c = ? and d = ?", ID, TIME, 1.5, ParcelStatus.sent);
+    }
+
+    public void enumByName() {
+        var column = field("status", SQLDataType.VARCHAR.asEnumDataType(ParcelStatus.class).nullable(false));
+        dsl.insertInto(table("log")).set(column, ParcelStatus.packed).execute();
+        dsl.selectOne().from(table("log")).where(column.eq(ParcelStatus.packed).andNot(exists(selectOne().from(BOXES)))).fetch();
     }
 
     public void multisets() {

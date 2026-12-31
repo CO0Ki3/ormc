@@ -318,7 +318,13 @@ impl<'p> Library<'p> for Jooq<'p> {
         let mut parts = std::iter::once(ty).chain(&ty.args).map(|t| last(&t.name));
         let is_open = parts.any(|name| PARTS.contains(&name) && imports(name));
         // A generated table can have any other name.
-        let is_table = || me.library.tables.of_class(name, file).is_some() && uses_jooq(file);
+        // Another class of the program can have the name of a table as well.
+        let is_table = || {
+            let own = me.names.type_within(file, &ty.name);
+            own.is_none_or(|own| is_table(own.decl))
+                && me.library.tables.of_class(name, file).is_some()
+                && uses_jooq(file)
+        };
         (is_open || is_table()).then(|| me.open(format!("{text}, which comes from the caller")))
     }
 
@@ -438,7 +444,9 @@ impl<'p> Library<'p> for Jooq<'p> {
         match part {
             Part::Expr(e) => match &**e {
                 Expr::Param(text, _) => text.clone(),
-                _ => "an expression".into(),
+                Expr::Hole(why, _) => format!("unknown ({why})"),
+                // In a condition it has to be another one than all others.
+                e => crate::eval::clip(format!("{e:?}")),
             },
             Part::Query(_) => "a query".into(),
             Part::Context | Part::Config => "the context".into(),

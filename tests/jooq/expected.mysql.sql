@@ -640,6 +640,9 @@ select cast(`depot`.`parcels`.`status` as char), cast(`depot`.`parcels`.`id` as 
 select `depot`.`parcels`.`id` from `depot`.`parcels` where (`depot`.`parcels`.`label` = ? and `depot`.`parcels`.`weight` > ? and `depot`.`parcels`.`height` < ? and `depot`.`parcels`.`price` >= ? and `depot`.`parcels`.`sent_on` = ? and `depot`.`parcels`.`sent_from` > ? and `depot`.`parcels`.`sent_at` < ? and `depot`.`parcels`.`created_at` between ? and ? and `depot`.`parcels`.`content` = ? and `depot`.`parcels`.`status` = ? and `depot`.`parcels`.`status` in (?, ?) and `depot`.`parcels`.`fragile` = ? and `depot`.`parcels`.`note` like ? and `depot`.`parcels`.`id` in (?, ?) and `depot`.`parcels`.`status` <> ? and `depot`.`parcels`.`status` = 'sent')
 -- Kinds.deleted
 delete from `depot`.`parcels` where `depot`.`parcels`.`created_at` < ?
+-- Kinds.enumByName
+insert into log (status) values (?)
+select 1 as `one` from log where (status = ? and not exists (select 1 as `one` from `depot`.`boxes`))
 -- Kinds.inText
 select '00000000-0000-0000-0000-000000000001', timestamp with time zone '2026-01-02 03:04:00+00:00' from `depot`.`parcels`
 -- Kinds.inserted

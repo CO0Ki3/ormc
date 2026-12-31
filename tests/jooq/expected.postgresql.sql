@@ -642,6 +642,9 @@ select cast("depot"."parcels"."status" as varchar), cast("depot"."parcels"."id" 
 select "depot"."parcels"."id" from "depot"."parcels" where ("depot"."parcels"."label" = ? and "depot"."parcels"."weight" > cast(? as double precision) and "depot"."parcels"."height" < cast(? as real) and "depot"."parcels"."price" >= ? and "depot"."parcels"."sent_on" = cast(? as date) and "depot"."parcels"."sent_from" > cast(? as time(6)) and "depot"."parcels"."sent_at" < cast(? as timestamp(6)) and "depot"."parcels"."created_at" between cast(? as timestamp(6) with time zone) and cast(? as timestamp(6) with time zone) and "depot"."parcels"."content" = cast(? as jsonb) and "depot"."parcels"."status" = cast(? as "depot"."parcel_status") and "depot"."parcels"."status" in (cast(? as "depot"."parcel_status"), cast(? as "depot"."parcel_status")) and "depot"."parcels"."fragile" = ? and "depot"."parcels"."note" like ? and "depot"."parcels"."id" in (cast(? as uuid), cast(? as uuid)) and "depot"."parcels"."status" <> cast(? as "depot"."parcel_status") and "depot"."parcels"."status" = cast('sent' as "depot"."parcel_status"))
 -- Kinds.deleted
 delete from "depot"."parcels" where "depot"."parcels"."created_at" < cast(? as timestamp(6) with time zone)
+-- Kinds.enumByName
+insert into log (status) values (cast(? as "depot"."parcel_status"))
+select 1 as "one" from log where (status = cast(? as "depot"."parcel_status") and not exists (select 1 as "one" from "depot"."boxes"))
 -- Kinds.inText
 select cast('00000000-0000-0000-0000-000000000001' as uuid), timestamp with time zone '2026-01-02 03:04:00+00:00' from "depot"."parcels"
 -- Kinds.inserted

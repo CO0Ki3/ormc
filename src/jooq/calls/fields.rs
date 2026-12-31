@@ -1143,6 +1143,15 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                     is_array: true,
                     ..ty
                 }),
+                // The class says the name of the type and its schema.
+                "asEnumDataType" => {
+                    let class = args.first().map(|(_, v)| self.text(v)).unwrap_or_default();
+                    let class = class.strip_suffix(" class").unwrap_or(&class);
+                    match super::super::tables::enum_of(class, self.near(), &self.names) {
+                        Some(ty) => super::java::type_value(ty),
+                        None => self.open(format!("the type {class}")),
+                    }
+                }
                 "convert" if args.len() == 1 => {
                     let text = format!("convert{}", self.arguments(&args));
                     self.library.types.borrow_mut().insert(text.clone(), ty);

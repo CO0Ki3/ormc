@@ -1436,7 +1436,7 @@ fn called_names(file: &File) -> HashSet<&str> {
 }
 
 /// The start of a long text, and a number that tells it from others.
-fn clip(text: String) -> String {
+pub fn clip(text: String) -> String {
     if text.len() <= TEXT {
         return text;
     }

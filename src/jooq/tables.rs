@@ -511,6 +511,8 @@ pub fn enum_of(class: &str, file: &File, names: &Names) -> Option<Type> {
             }
             _ => None,
         },
+        // `new SchemaImpl(DSL.name("public"), null)`
+        ExprKind::New { args, .. } => first_text(&args.first()?.value),
         _ => None,
     });
     Some(Base::Enum(schema, name.unwrap_or(ty.decl.name.clone())).into())
