@@ -321,7 +321,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
                     return None;
                 }
                 self.send_all(value, 0);
-                Some(symbol(format!("the batch at line {}", span.line)))
+                Some(symbol(self.name_at("the batch at", span.line)))
             }
             "findMany" | "findFirst" => {
                 let text = text?;
@@ -876,7 +876,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
         }
         self.path = path;
         let what = table.unwrap_or("the result".into());
-        symbol(format!("{what} at line {}", span.line))
+        symbol(self.name_at(&format!("{what} at"), span.line))
     }
 }
 

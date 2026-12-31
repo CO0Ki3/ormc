@@ -11,7 +11,9 @@ use super::settings::Settings;
 use super::tables::{Table, Tables, is_generated_path, is_record, is_table};
 use super::types::Type;
 use super::{Asked, Statement, dialect_of};
-use crate::eval::{self, Interpreter, Library, Object, Statements, Value, symbol, unknown};
+use crate::eval::{
+    self, Interpreter, Library, Object, Statements, Value, at_line, symbol, unknown,
+};
 use crate::guard::Guard;
 use crate::jvm;
 use crate::names::{Callee, Names, Type as Declared, is_last, last, parent};
@@ -59,7 +61,7 @@ pub struct Jooq<'p> {
     /// Queries that are a table without a name, which gets a number then.
     nameless: RefCell<Vec<usize>>,
     /// How often the function has sent something at each place.
-    results: RefCell<HashMap<Span, usize>>,
+    results: RefCell<HashMap<Span, String>>,
     /// The packages that jOOQ has generated.
     generated: HashSet<String>,
     /// How many elements stand for an unknown number. Only for tests.
@@ -1322,17 +1324,15 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         Expr::Renamed(Rc::new(Expr::Derived(self.query(id))), name, vec![])
     }
 
-    pub fn count_result(&self, span: Span) {
-        *self.library.results.borrow_mut().entry(span).or_default() += 1;
+    pub fn count_result(&mut self, span: Span) {
+        let name = self.name_at("the result of", span.line);
+        self.library.results.borrow_mut().insert(span, name);
     }
 
-    /// A name for what the last statement at a place gives. A helper that is called twice gives
-    /// two results: if the first one is there, the second one can still be null.
+    /// A name for what the last statement at a place gives.
     pub fn result_of(&self, span: Span) -> String {
-        match self.library.results.borrow().get(&span) {
-            None | Some(1) => format!("the result of line {}", span.line),
-            Some(n) => format!("result {n} of line {}", span.line),
-        }
+        let known = self.library.results.borrow().get(&span).cloned();
+        known.unwrap_or_else(|| at_line("the result of", span.line, 1))
     }
 
     /// Something that stands for a part of a query that nobody understands.

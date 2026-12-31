@@ -169,8 +169,12 @@ const SMALL: usize = 40;
 const LARGE: usize = 400;
 /// What was in the structure before that.
 const BEFORE: &str = "(before)";
-/// How the text of an error starts.
-pub const ERROR: &str = "the error of line ";
+/// What the error of a line is called.
+pub const ERROR: &str = "the error of";
+
+fn is_error_text(text: &str) -> bool {
+    text.starts_with(ERROR) || text.starts_with("error ") && text.contains(" of line ")
+}
 
 pub struct Go<'p> {
     files: HashMap<&'p str, &'p File>,
@@ -1176,8 +1180,10 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         value
     }
 
-    fn go_error(&self, span: Span) -> V<'p, L> {
-        self.go_symbol(format!("{ERROR}{}", span.line), None, true)
+    /// The error of something that runs now.
+    pub fn go_error(&mut self, span: Span) -> V<'p, L> {
+        let text = self.name_at(ERROR, span.line);
+        self.go_symbol(text, None, true)
     }
 
     /// What a variable of this type starts with.
@@ -1363,7 +1369,13 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     let cell = &self.library.go().cells[*id];
                     match (cell.filled, self.go_kind(&cell.ty)) {
                         (false, _) => Guard::ALWAYS,
-                        (true, Kind::Pointer(_)) => Guard::NEVER,
+                        // GORM makes the struct before it asks. A number is nil if the database
+                        // gives null, as `max(id)` does without rows.
+                        (true, Kind::Pointer(to))
+                            if matches!(self.go_kind(&to), Kind::Struct(_)) =>
+                        {
+                            Guard::NEVER
+                        }
                         (true, _) => atom(cell.name.clone()),
                     }
                 }
@@ -1659,7 +1671,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                     ..o.clone()
                 })
             }
-            Value::Symbol(s) if is_error && s.nullable && !s.text.starts_with(ERROR) => {
+            Value::Symbol(s) if is_error && s.nullable && !is_error_text(&s.text) => {
                 self.go_error(span)
             }
             Value::Part(part) => {
@@ -2402,7 +2414,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
             Value::Symbol(s) => s.text.rsplit('.').next().unwrap_or("").starts_with("Err"),
             _ => false,
         };
-        let error = |v: &V<'p, L>| matches!(v, Value::Symbol(s) if s.text.starts_with(ERROR));
+        let error = |v: &V<'p, L>| matches!(v, Value::Symbol(s) if is_error_text(&s.text));
         let (one, name) = match (left, right) {
             _ if error(left) && named(right) => (left, right),
             _ if error(right) && named(left) => (right, left),
@@ -2767,7 +2779,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         let Some(ty) = returns else {
             return Value::Unit;
         };
-        let one = |me: &Self, ty: &TypeRef, text: &str| match &*ty.name {
+        let one = |me: &mut Self, ty: &TypeRef, text: &str| match &*ty.name {
             "error" => me.go_error(span),
             _ => {
                 let ty = GoType {
@@ -2925,6 +2937,10 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         if let Some((guard, _)) = rows.last_mut() {
             *guard = Guard::ALWAYS;
         }
+        let failure = match error {
+            Some(_) => self.go_error(span),
+            None => Value::Null,
+        };
         let mut values = vec![];
         for i in 0..types.len() {
             let all: Vec<_> = rows
@@ -2933,7 +2949,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                 .collect();
             let nil = all.iter().all(|(_, v)| matches!(v, Value::Null));
             values.push(match error == Some(i) && (fails_at_all || !nil) {
-                true => self.go_error(span),
+                true => failure.clone(),
                 false => {
                     let value = self.go_distinct(all, &same);
                     // `old, _ := find(name)` asks for no error.
@@ -2949,8 +2965,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
                         .find(|v| matches!(v, Value::Null) || is_fixed(v) && is_fixed(&value));
                     match without.filter(|v| !same(v, &value)) {
                         Some(without) => {
-                            let error = self.go_error(span);
-                            let fails = self.go_is_nil(&error).negate();
+                            let fails = self.go_is_nil(&failure).negate();
                             let items = vec![(fails, without.clone()), (Guard::ALWAYS, value)];
                             Value::Choice(items)
                         }
@@ -3909,7 +3924,7 @@ impl<'p, L: GoLibrary<'p>> Interpreter<'p, L> {
         let mut atoms = BTreeSet::new();
         self.path.atoms(&mut atoms);
         let mut answers = vec![];
-        for atom in atoms.iter().filter(|a| a.subject.starts_with(ERROR)) {
+        for atom in atoms.iter().filter(|a| is_error_text(&a.subject)) {
             let null = Guard::atom(&atom.subject, Test::Null);
             if !self.path.clone().and(null.clone().negate()).possible() {
                 let nil = Atom {

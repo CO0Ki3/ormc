@@ -136,12 +136,12 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 Value::Part(Part::Db(Db {
                     chain,
                     copy,
-                    ran: Some(span.line),
+                    ran: Some((span.line, self.next_at(ERROR, span.line))),
                     of: None,
                 }))
             }
             "Commit" | "Rollback" | "RollbackTo" => Value::Part(Part::Db(Db {
-                ran: Some(span.line),
+                ran: Some((span.line, self.next_at(ERROR, span.line))),
                 ..db
             })),
             "Set" | "InstanceSet" | "InstanceGet" => {
@@ -159,14 +159,14 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 let chain = self.instance(&db, span);
                 self.association(chain, &args)
             }
-            "AddError" => self.go_symbol(format!("{ERROR}{}", span.line), None, true),
+            "AddError" => self.go_error(span),
             _ if CHAIN.contains(&name) => {
                 let chain = self.instance(&db, span);
                 self.chain_call(chain, name, args, span);
                 Value::Part(Part::Db(Self::started(chain)))
             }
             "DB" => {
-                let (db, error) = (symbol("sqlDB"), self.db_error(span));
+                let (db, error) = (symbol("sqlDB"), self.go_error(span));
                 self.list(vec![db, error])
             }
             _ => {
@@ -180,8 +180,10 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         }
     }
 
+    /// The error of what runs at a place, for which `next_at` has been called.
     pub(super) fn db_error(&self, span: Span) -> V<'p> {
-        self.go_symbol(format!("{ERROR}{}", span.line), None, true)
+        let number = self.last_at(ERROR, span.line);
+        self.go_symbol(at_line(ERROR, span.line, number), None, true)
     }
 
     pub(super) fn settled(&mut self, args: Args<'p, Part<'p>>) -> Args<'p, Part<'p>> {
@@ -230,16 +232,17 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         };
         let one = self.go_zero(&ty, 0);
         let one = self.go_declare("row", one, None, span);
+        self.next_at(ERROR, span.line);
         let error = self.db_error(span);
         match name {
             "First" | "Take" | "Last" => {
-                self.finish(from, name, vec![(None, one.clone())], span);
+                self.finish_this(from, name, vec![(None, one.clone())], span);
                 self.list(vec![one, error])
             }
             "Find" => {
                 let rows = self.go_zero(&many, 0);
                 let rows = self.go_declare("rows", rows, None, span);
-                self.finish(from, name, vec![(None, rows.clone())], span);
+                self.finish_this(from, name, vec![(None, rows.clone())], span);
                 self.list(vec![rows, error])
             }
             "Create" | "CreateInBatches" | "Scan" => {
@@ -248,15 +251,15 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                     let rows = self.rows(&one, false);
                     self.add(chain, span, StepKind::Model(Some(rows)));
                 }
-                self.finish(Self::started(chain), name, args, span);
+                self.finish_this(Self::started(chain), name, args, span);
                 error
             }
             "Delete" => {
-                self.finish(from, name, vec![(None, one)], span);
+                self.finish_this(from, name, vec![(None, one)], span);
                 self.list(vec![symbol("rows"), error])
             }
             "Updates" => {
-                self.finish(from, name, args, span);
+                self.finish_this(from, name, args, span);
                 self.list(vec![symbol("rows"), error])
             }
             "Update" | "Count" | "Exec" => {
@@ -266,9 +269,9 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 let db = Self::started(chain);
                 if name == "Count" {
                     self.chain_call(chain, "Select", args, span);
-                    self.finish(db, name, vec![], span);
+                    self.finish_this(db, name, vec![], span);
                 } else {
-                    self.finish(db, name, args, span);
+                    self.finish_this(db, name, args, span);
                 }
                 match name {
                     "Exec" => error,

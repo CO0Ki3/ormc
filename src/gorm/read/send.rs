@@ -127,12 +127,25 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         args: Args<'p, Part<'p>>,
         span: Span,
     ) -> V<'p> {
+        self.next_at(ERROR, span.line);
+        self.finish_this(db, name, args, span)
+    }
+
+    /// The same for something that has its number already.
+    pub(super) fn finish_this(
+        &mut self,
+        db: Db<'p>,
+        name: &str,
+        args: Args<'p, Part<'p>>,
+        span: Span,
+    ) -> V<'p> {
         let first = args.first().map_or(Value::Null, |(_, v)| v.clone());
         let rest = args.get(1..).unwrap_or_default().to_vec();
+        let number = self.last_at(ERROR, span.line);
         let error = self.db_error(span);
         let done = |chain: usize| {
             Value::Part(Part::Db(Db {
-                ran: Some(span.line),
+                ran: Some((span.line, number)),
                 ..Self::started(chain)
             }))
         };
@@ -851,7 +864,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
             self.leave_loop();
         }
         Value::Part(Part::Db(Db {
-            ran: Some(span.line),
+            ran: Some((span.line, self.last_at(ERROR, span.line))),
             ..Self::started(chain)
         }))
     }
@@ -928,7 +941,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         self.go_fill(&dest, Some(&error));
         self.mark_loaded(&dest, &[]);
         Value::Part(Part::Db(Db {
-            ran: Some(span.line),
+            ran: Some((span.line, self.last_at(ERROR, span.line))),
             ..Self::started(chain)
         }))
     }

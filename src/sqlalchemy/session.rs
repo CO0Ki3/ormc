@@ -45,7 +45,7 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
         let loaded = self.loaded_with(&q, entity);
         let text = match entity {
             Some(entity) => self.library.model.entities[entity].name.clone(),
-            None => format!("the result of line {}", span.line),
+            None => self.name_at("the result of", span.line),
         };
         Value::Part(Part::Rows(Rows {
             entity,
@@ -245,7 +245,10 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
             }
             "count" => {
                 self.send_query(q.with(path, Kind::Count, span), span);
-                self.computed(format!("the count of line {}", span.line))
+                {
+                    let text = self.name_at("the count of", span.line);
+                    self.computed(text)
+                }
             }
             "get" | "get_or_404" => {
                 let source = q.clauses.iter().find_map(|c| match &c.kind {
@@ -305,7 +308,10 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                     new = new.with(path, Kind::Unsynchronized, span);
                 }
                 self.send_query(new, span);
-                self.computed(format!("the rows of line {}", span.line))
+                {
+                    let text = self.name_at("the rows of", span.line);
+                    self.computed(text)
+                }
             }
             // Run by hand, on a connection or in the style of an older version.
             "execute" => self.send_query(q, span),

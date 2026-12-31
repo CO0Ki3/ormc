@@ -845,3 +845,17 @@ repository counts the same, the most common reason is a table that is only a nam
 its columns: the build makes the classes, and not every repository has files with SQL instead. Next
 are functions with too many conditions or too much code. By the number of queries it is a text of
 SQL that many conditions decide, and four of five of those are in one repository.
+
+### One name for two results
+
+The review of jOOQ asked whether the other ORMs have its mistake with `the result of line 41`, and
+they had it. If a helper is called twice, and the code goes on only if the first result is there, then a
+statement for the case that the second one is missing was impossible, and it was not in the report.
+The same went for two files with a query in the same line, for loops, for errors in Go, and for
+variables that a loop changes. All of them get their name in one place now, `name_at` in `eval.rs`,
+which writes `result 2 of line 41` for the second one.
+
+More names are more questions, and code with too many of them is not followed to its end. So a
+line has at most three names, and a fourth result shares the one of the third. In 249 repositories with
+Go this finds about 600 more forms of statements. It gives up at about 40 places that were understood before, and
+says so there.

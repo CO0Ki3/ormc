@@ -14,7 +14,7 @@ use super::chain::{
 };
 use super::dialect;
 use super::model::{Model, Models, Relation, Way};
-use crate::eval::{Args, Interpreter, Library, Object, Scope, Statements, Value, symbol};
+use crate::eval::{Args, Interpreter, Library, Object, Scope, Statements, Value, at_line, symbol};
 use crate::golang::{self, ERROR, Go, GoLibrary, GoType, Kind, LOADED, MADE, Map, Piece};
 use crate::guard::{Atom, Guard, Test};
 use crate::names::{Callee, Type};
@@ -86,8 +86,8 @@ pub enum Part<'p> {
 pub struct Db<'p> {
     chain: usize,
     copy: Copy,
-    /// The line of the last statement, for its error.
-    ran: Option<u32>,
+    /// The line of the last statement, for its error, and which one of that line it is.
+    ran: Option<(u32, usize)>,
     /// `gorm.G[T](db)`
     of: Option<GoType<'p>>,
 }
@@ -504,11 +504,13 @@ impl<'p> Library<'p> for Gorm<'p> {
             },
             Part::Go(part) => me.go_member(part, name),
             Part::Db(db) => match (name, db.ran) {
-                ("Error", Some(line)) => me.go_symbol(format!("{ERROR}{line}"), None, true),
+                ("Error", Some((line, number))) => {
+                    me.go_symbol(at_line(ERROR, line, number), None, true)
+                }
                 ("Error", None) => Value::Null,
-                ("RowsAffected", line) => {
-                    let line = line.unwrap_or(0);
-                    symbol_of(me, &format!("the rows of line {line}"), "int64")
+                ("RowsAffected", ran) => {
+                    let (line, number) = ran.unwrap_or((0, 1));
+                    symbol_of(me, &at_line("the rows of", line, number), "int64")
                 }
                 _ => symbol(format!("db.{name}")),
             },

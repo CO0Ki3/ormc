@@ -380,6 +380,7 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
         span: Span,
     ) -> V<'p> {
         let args = self.settled(args);
+        self.next_at(ERROR, span.line);
         let error = self.db_error(span);
         let relation = &of.relation;
         let model = |model: &Rc<Model>| Rows {
@@ -410,10 +411,10 @@ impl<'p> Interpreter<'p, Gorm<'p>> {
                 }
                 let db = Self::started(chain);
                 if name == "Count" {
-                    self.finish(db, "Count", vec![], span);
+                    self.finish_this(db, "Count", vec![], span);
                     return symbol_of(self, &format!("the count of line {}", span.line), "int64");
                 }
-                self.finish(db, "Find", args, span);
+                self.finish_this(db, "Find", args, span);
                 return error;
             }
             "Append" | "Replace" | "Clear" => {

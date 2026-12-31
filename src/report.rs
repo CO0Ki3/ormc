@@ -694,6 +694,90 @@ pub(crate) mod tests {
     use crate::program::FileId;
     use std::collections::BTreeMap;
 
+    /// What is known of the first result says nothing about the second one. With one name for
+    /// both, the last statement of each of these was missing without a word.
+    #[test]
+    fn what_happens_twice_has_two_names() {
+        let java = |helpers: &str, code: &str| {
+            format!(
+                "import jakarta.persistence.*; import com.querydsl.jpa.impl.*; import java.util.*;
+                @Entity class Item {{ @Id Long id; String name; }}
+                class Items {{
+                    JPAQueryFactory q; EntityManager em; Other other; QItem item = QItem.item;
+                    {helpers}
+                    void add(String a, String b, List<String> x, List<String> y) {{
+                        {code} em.createNativeQuery(\"insert into items\").executeUpdate();
+                    }}
+                }}"
+            )
+        };
+        let find = "Item find(String a) {
+            return q.selectFrom(item).where(item.name.eq(a)).fetchOne(); }";
+        let twice = "if (find(a) == null) return; if (find(b) != null) return;";
+        let full = "boolean full(List<String> all) {
+            boolean is = false; for (String one : all) is = true; return is; }";
+        let loops = "if (!full(x)) return; if (full(y)) return;";
+        let line = java(
+            find,
+            "if (find(a) == null) return; if (other.find(b) != null) return;",
+        );
+        let line = line.lines().position(|l| l.contains("fetchOne")).unwrap();
+        let other = format!(
+            "class Other {{ JPAQueryFactory q; QItem item = QItem.item; {}{find} }}",
+            "\n".repeat(line - 1)
+        );
+        let files = java(
+            find,
+            "if (find(a) == null) return; if (other.find(b) != null) return;",
+        );
+        let jooq = "import org.jooq.*; import static org.jooq.impl.DSL.*;
+            class Items { DSLContext dsl;
+                Object find(String a) {
+                    return dsl.selectOne().from(\"items\").where(field(\"a\").eq(a)).fetchOne(); }
+                void add(String a, String b) {
+                    if (find(a) == null) return; if (find(b) != null) return;
+                    dsl.execute(\"insert into items\"); } }";
+        let go = "package shop\nimport \"gorm.io/gorm\"\ntype Item struct { ID uint; Name string }
+            func find(db *gorm.DB, a string) (Item, error) {
+                var i Item; err := db.First(&i, \"name = ?\", a).Error; return i, err }
+            func Add(db *gorm.DB, a string, b string) error {
+                if _, err := find(db, a); err != nil { return err }
+                if _, err := find(db, b); err != nil { db.Exec(\"insert into items\") }
+                return nil }";
+        let number = "package shop\nimport \"gorm.io/gorm\"\ntype Item struct { ID uint }
+            func Add(db *gorm.DB) { var last *int
+                db.Model(&Item{}).Select(\"max(id)\").Scan(&last)
+                if last == nil { db.Exec(\"insert into items\") } }";
+        let script = "import { pgTable, integer, text } from 'drizzle-orm/pg-core';
+            import { eq } from 'drizzle-orm';
+            export const items = pgTable('items', { id: integer('id'), name: text('name') });
+            async function find(db: any, a: string) {
+                const rows = await db.select().from(items).where(eq(items.name, a));
+                return rows[0]; }
+            export async function add(db: any, a: string, b: string) {
+                if (!(await find(db, a))) return;
+                if (!(await find(db, b))) await db.insert(items).values({ id: 1 }); }";
+        let (twice, loops) = (java(find, twice), java(full, loops));
+        let all: [&[(&str, &str)]; 7] = [
+            &[("Items.java", &twice)],
+            &[("Items.java", &loops)],
+            &[("Items.java", &files), ("Other.java", &other)],
+            &[("Items.java", jooq)],
+            &[("items.go", go)],
+            &[("items.go", number)],
+            &[("items.ts", script)],
+        ];
+        for (i, files) in all.into_iter().enumerate() {
+            let mut program = Program::default();
+            for (path, code) in files {
+                let id = FileId(program.files.len() as u32);
+                program.files.extend(parse(path, code, id));
+            }
+            let text = report(&program, &find_all(&program), Dialect::MySql);
+            assert!(text.contains("insert into "), "{i}: {text}");
+        }
+    }
+
     /// With many questions, of which the first looks free until a later one is
     /// asked.
     #[test]

@@ -243,7 +243,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             | "getResultCount"
             | "scroll" => {
                 let entity = self.send_typed(id, span);
-                let text = format!("the result of line {}", span.line);
+                let text = self.result_of(span);
                 let Some(entity) = entity.filter(|_| !self.library.is_quiet) else {
                     return symbol(text);
                 };
@@ -290,7 +290,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     fn send_typed(&mut self, id: usize, span: Span) -> Option<String> {
         let Typed { of, rows, more } = self.library.typed[id].clone();
         let asked = rows;
-        let result = format!("the result of line {}", span.line);
+        self.count_result(span);
+        let result = self.result_of(span);
         let model = self.library.model.clone();
         let hole = |why: String| Query {
             verb: Verb::Select,
@@ -878,7 +879,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             paging
         });
         self.ask(&entity, name, &spec, paging, span);
-        Some(symbol(format!("the result of line {}", span.line)))
+        Some(symbol(self.result_of(span)))
     }
 
     /// `findAll(sort)` and `findAll(pageable)`
@@ -902,6 +903,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             (id, root)
         };
         let one = || Expr::Literal(Literal::Number("1".into()));
+        self.count_result(span);
         let mut queries = vec![];
         match name {
             "delete" => queries.push(made(self, Verb::Delete).0),
@@ -939,7 +941,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                     self.library.queries[id] = query;
                 }
                 if name == "findAll" && !self.library.is_quiet {
-                    let text = format!("the result of line {}", span.line);
+                    let text = self.result_of(span);
                     let fetched = super::later::fetched(&self.library.queries[id]);
                     self.rows_with(&text, fetched);
                     self.library.rows.insert(text, entity.into());

@@ -1136,12 +1136,14 @@ struct Loop {
     lists: usize,
     path: Guard,
     line: u32,
+    /// Which loop of this line it is, since a function can run more than once.
+    number: usize,
 }
 
 impl Loop {
     /// That it has a round, which nobody knows.
     fn runs(&self) -> Guard {
-        let name = format!("the loop at line {}", self.line);
+        let name = at_line("the loop at", self.line, self.number);
         let runs = Test::Holds(format!("{name} runs"));
         Guard::atom(name, runs)
     }
@@ -1241,6 +1243,8 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// `steps` must not go beyond this.
     limit: usize,
     pub muted: usize,
+    /// How many things there are for each name that comes from a line or a variable.
+    names_at: HashMap<String, usize>,
     /// How many functions that are values were called until now.
     pub applied: usize,
     /// How many handlers are around that go on after an error.
@@ -1269,6 +1273,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         names: Names::of(&files),
         lists: vec![],
         applied: 0,
+        names_at: HashMap::new(),
         sent: vec![],
         path: Guard::ALWAYS,
         loops: vec![],
@@ -1445,6 +1450,22 @@ fn called_names(file: &File) -> HashSet<&str> {
 /// Where a round keeps what a variable was before it. No variable has a name like this.
 fn first_of(name: &str) -> String {
     format!("{name} before the round")
+}
+
+/// How many things of one line have names of their own. Each name is a question more in the
+/// conditions after it. With no limit, functions of 60 places in Go were too hard to follow that
+/// were understood before, and this limit finds as much as that.
+const NAMES: usize = 3;
+
+/// `the result of line 7`, or `result 2 of line 7` for the second one.
+pub fn at_line(what: &str, line: u32, number: usize) -> String {
+    match what.rsplit_once(' ') {
+        Some((name, word)) if number > 1 => {
+            let name = name.trim_start_matches("the ").trim_start_matches("a ");
+            format!("{name} {number} {word} line {line}")
+        }
+        _ => format!("{what} line {line}"),
+    }
 }
 
 /// The start of a long text, and a number that tells it from others.
@@ -1634,6 +1655,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// Forgets the function before.
     fn start(&mut self, function: String) {
         self.library.reset();
+        self.names_at.clear();
         self.lists.clear();
         self.loops.clear();
         self.path = Guard::ALWAYS;
@@ -2827,7 +2849,15 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     pub fn vary_name(&mut self, name: &str, scope: &Rc<Scope<'p, L::Part>>, span: Span) {
         if let Some((s, old)) = Self::variable(name, scope) {
-            let new = L::varies(self, name, &old, span);
+            // A function that runs twice has two variables of this name.
+            let count = self.names_at.entry(format!("{name} in a loop"));
+            let count = count.or_default();
+            *count = (*count + 1).min(NAMES);
+            let shown = match *count {
+                1 => name.to_string(),
+                n => format!("{name} {n}"),
+            };
+            let new = L::varies(self, &shown, &old, span);
             s.vars.borrow_mut().insert(name.into(), new);
         }
     }
@@ -2863,11 +2893,37 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.leave_loop();
     }
 
+    /// How many things with this name there are at a line until now, with this one.
+    pub fn next_at(&mut self, what: &str, line: u32) -> usize {
+        let name = at_line(what, line, 1);
+        let count = self.names_at.entry(name).or_default();
+        *count = (*count + 1).min(NAMES);
+        *count
+    }
+
+    /// The number of the last one, for what it is asked again.
+    pub fn last_at(&self, what: &str, line: u32) -> usize {
+        self.names_at
+            .get(&at_line(what, line, 1))
+            .map_or(1, |count| *count)
+    }
+
+    /// A name for what happens at a line, such as `the result of line 7`. A function that is
+    /// called twice gives two results, and another file has a line 7 as well. With one name,
+    /// what is known of the first one would rule out cases of the second.
+    pub fn name_at(&mut self, what: &str, line: u32) -> String {
+        let number = self.next_at(what, line);
+        at_line(what, line, number)
+    }
+
     pub fn enter_loop(&mut self) {
+        let line = self.next_loop.take().unwrap_or(self.at.line);
+        let number = self.next_at("the loop at", line);
         self.loops.push(Loop {
             lists: self.lists.len(),
             path: self.path.clone(),
-            line: self.next_loop.take().unwrap_or(self.at.line),
+            line,
+            number,
         });
         self.library.enter_loop();
     }

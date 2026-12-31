@@ -8,8 +8,8 @@ use super::session::{Inlined, Sessions, Tx};
 use super::sql;
 use super::text::{Entities, Piece, Rope};
 use crate::eval::{
-    self, Interpreter, Library, Object, Reach, STEPS, Sent, Statements, Value, choice, lower_first,
-    symbol, unknown,
+    self, Interpreter, Library, Object, Reach, STEPS, Sent, Statements, Value, at_line, choice,
+    lower_first, symbol, unknown,
 };
 use crate::guard::{Atom, Guard, Test};
 use crate::jvm;
@@ -76,6 +76,8 @@ pub struct QueryDsl<'p> {
     left_out: HashSet<*const File>,
     /// Whether calls without a query are not looked at in the present function.
     pub is_quiet: bool,
+    /// The name of the last result at each place.
+    results: HashMap<Span, String>,
     /// Whether nobody looks at what a flush writes.
     pub is_plain: bool,
     /// The entities in the rows of queries that select several things, by the text of the rows.
@@ -657,6 +659,7 @@ impl<'p> QueryDsl<'p> {
             queries_in,
             left_out,
             is_quiet: false,
+            results: HashMap::new(),
             is_plain: false,
             inner: HashMap::new(),
             only_calls: false,
@@ -854,6 +857,7 @@ impl<'p> Library<'p> for QueryDsl<'p> {
 
     fn reset(&mut self) {
         self.queries.clear();
+        self.results.clear();
         self.builders.clear();
         self.criteria.clear();
         self.roots.clear();
@@ -1927,6 +1931,18 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         }
     }
 
+    /// Something is sent here once more.
+    pub fn count_result(&mut self, span: Span) {
+        let name = self.name_at("the result of", span.line);
+        self.library.results.insert(span, name);
+    }
+
+    /// A name for what the last query at a place gives.
+    pub fn result_of(&self, span: Span) -> String {
+        let known = self.library.results.get(&span).cloned();
+        known.unwrap_or_else(|| at_line("the result of", span.line, 1))
+    }
+
     /// Rows of several things can have objects in them, which the session has as well.
     pub fn remember_inner(&mut self, query: &Query, span: Span) {
         fn flat<'e>(items: &'e [Expr], out: &mut Vec<&'e Expr>) {
@@ -1950,7 +1966,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             .filter_map(|e| self.entity_of(e));
         let inner: Vec<String> = inner.collect();
         if all.len() > 1 && !inner.is_empty() {
-            let text = format!("the result of line {}", span.line);
+            let text = self.result_of(span);
             self.library.inner.insert(text, inner);
         }
     }
@@ -1975,17 +1991,18 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     }
 
     fn sent_as(&mut self, query: Query, span: Span) -> V<'p> {
+        self.count_result(span);
         let entity = self.rows_entity(&query);
         self.remember_inner(&query, span);
         if let Some(entity) = entity {
-            let text = format!("the result of line {}", span.line);
+            let text = self.result_of(span);
             self.rows_with(&text, super::later::fetched(&query));
             self.library.rows.insert(text, entity);
         }
         for one in statements(&self.library.model.clone(), query) {
             self.send(one, span);
         }
-        symbol(format!("the result of line {}", span.line))
+        symbol(self.result_of(span))
     }
 
     fn builder_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> V<'p> {
