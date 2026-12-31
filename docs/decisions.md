@@ -859,3 +859,66 @@ More names are more questions, and code with too many of them is not followed to
 line has at most three names, and a fourth result shares the one of the third. In 249 repositories with
 Go this finds about 600 more forms of statements. It gives up at about 40 places that were understood before, and
 says so there.
+
+## Exposed
+
+Exposed writes SQL in Kotlin, so its IR in `exposed/query.rs` is close to SQL, as for jOOQ. What is
+different is the DAO. `exposed/calls/objects.rs` keeps what the code has done to each object, with its
+condition, and makes an `INSERT` or an `UPDATE` of it when Exposed would: at the end of the outer
+transaction, before a query on the same table, before any statement that changes rows, or when the
+code reads the id of a new object.
+
+- **No database runs for the tests.** Exposed only asks the driver for its name, its version and its
+  words. The driver in `tests/exposed` is one file that answers that, and gives each query as many rows
+  as it is told. So the same test takes seconds and works in the CI without a container.
+- **The words come from the databases.** Exposed quotes a name if the driver calls it a word of its own.
+  The lists in `keywords.*.txt` are those of MySQL 8.4 and PostgreSQL 17.
+- **A version is a number in the IR.** The recorder ran with 0.41, 0.56, 0.61 and 1.6, and the places
+  where they differ have the version as a condition in `lower.rs`. Most of them are about new rows.
+- **Properties keep what answers for them.** `var note by Orders.note` says which column an object has.
+  The program IR has a place for that now.
+
+### What was missing without a word
+
+A script compared the report with all calls on tables in the code. 15% had nothing next to them. Each
+reason was in many repositories:
+
+- **A class of the program with the name of one in the library.** If a program has a
+  `class Table` of its own, no file with `import org.jetbrains.exposed.sql.*` had any table. An import
+  decides now.
+- **Two questions with the same text.** `!code.any { it.isDigit() }` and `!code.any { it.isLetter() }` were
+  both about `code.any(a function)`, so `code` was always wrong, and nothing came after the check. It is
+  the same rule once more: a name in a condition has to stand for one thing.
+- **Code that may end the function.** `text.toIdOrNull().getOrElse { return }` was followed into its
+  `return`, and what came next was impossible.
+- **`rows.map { toOrder(it) }.firstOrNull()` was never null,** since `toOrder` gives an object.
+- **A map that is empty in its declaration.** Another function fills it, so what it has is a question.
+- **A query that only a library gets.** `query.singleOrNone()` left a hole in a query that nothing sent.
+- **`all += one` in a loop.** The program IR has `all = all + one` for it, and for a list that can change
+  this is not the same. The code after the loop had the list from before it. A condition in such a
+  list was not in the query, and nothing said so. A list of `listOf` is copied, since who has the old
+  one keeps it.
+- **A function that another one gives back.** `fun remover() = { id: Int -> ... }` ends with a `return`,
+  and that ended all that stands in it.
+- **A file without an import.** `Order.findById(id)` needs none if the entity is in the program. 118 files
+  in 40 repositories were like that. A script for Gradle has a `Project` too, so the file has to see
+  the table, by its package or by an import.
+- **What stands after `?:`,** if nobody knows what is before it.
+- **Two of `AtomicBoolean(false)`.** They had one name, so `open.get() && !closed.get()` could not be. It is
+  the rule from above again, and the third time in this work.
+- **An extension without `this`.** `fun FieldSet.choose(...) = where(...)` calls another extension, and
+  `buildList { add(id) }` a method of the list. Both were functions that nobody knows.
+- **Functions that nobody ran.** The first rule for that asked whether *any* function had run in the
+  meantime. Now it is about the function itself.
+- **What the grammar does not know.** `} get Orders.id` broke 167 files, and `object Jobs : Log by Logger() {`
+  lost its body without an error.
+
+Worse than a missing statement is one that looks complete. `Orders.insert { it.fill(order) }` with a `fill`
+that is not in the program had no columns, and `DEFAULT VALUES` in its place. It is a hole now, and so is
+a call without an object there, and an object whose property its class does not have.
+
+Of these, the questions with the same text, `all += one`, a function that is given back,
+`getOrElse { return }`, `firstOrNull()` after `map`, the map that others fill, `finally` in a `try` that is
+a value, and the body behind `by Logger()` are in code that jOOQ in Kotlin uses too. The switches for
+them are off there, so that its report did not change with this. They are the constants of `Library`
+in `eval.rs`.

@@ -8,6 +8,7 @@ The [README](../README.md#how-far-to-trust-it) has the short version.
 - [GORM](#gorm)
 - [Drizzle](#drizzle)
 - [jOOQ](#jooq)
+- [Exposed](#exposed)
 
 A **hole** is a part of a statement that ormc did not understand. It looks like
 `/* unknown: ... */`, with the reason below the statement. A query is **understood in full** if
@@ -453,3 +454,119 @@ Without a word:
 - The report for 522 repositories with Hibernate is the same as before in 517. The other 5 use jOOQ as
   well, and got its queries in addition.
 - All repositories together take 7 minutes of processor time, and the slowest one 126 seconds.
+
+## Exposed
+
+### What it reports
+
+Everything that Exposed sends in Kotlin, for MySQL and PostgreSQL:
+
+- queries of tables, with joins, subqueries, functions, aggregates, unions and conditions that several
+  lines put together, as in `andWhere`, `adjustWhere` and `compoundAnd`,
+- `insert`, `batchInsert`, `insertIgnore`, `upsert`, `replace`, `update`, `deleteWhere` and
+  `exec("...")`,
+- the DAO: `findById`, `find`, `all`, `new` and `delete`, what a reference or a list of an object loads
+  when the code reads it, what `with()` and `load()` load at once, and the `INSERT` and `UPDATE` that
+  nobody calls for, with the time when they are sent.
+
+Both forms of the library are known: `org.jetbrains.exposed.sql` with `slice` and `select { }`, and
+`org.jetbrains.exposed.v1`. The version comes from the build file closest to the code, since a new
+row before 0.57 has all defaults and empty columns in it.
+
+### What it assumes
+
+- **The version is 1.6, or 0.61 with the old packages,** if no build file says it.
+- **A list with one element** gets `= ?` instead of `IN (?)`. The report shows the form for several,
+  and says so at its top.
+- **An object is written at the end of the transaction,** or before a query that needs its table, or
+  when the code reads the id of a new one. That is for one transaction in the code, not for one that
+  a framework starts.
+- **What a property sends has the name of the property,** as `Reports.count` for
+  `val count by lazy { transaction { ... } }`, and is not in every function that reads it.
+- **A function that nobody is seen to run** runs an unknown number of times. That goes for all code
+  that a function without source gets, and for wrappers such as `retry { ... }`.
+- **`find(id).getOrElse { return }` may go on.** The statements behind it have that as their
+  condition: `if !(find(id).getOrElse() of line 7 runs its function)`.
+- **A file does not have to import Exposed.** It is read if it names a table or an object of one.
+- **Something that is not understood can be null** if the code asks for it. So what comes after `?:`
+  is in the report with that question as its condition.
+- **Rounds of a loop can differ**, for conditions and for the columns of an `UPDATE`. The statement has
+  a note then.
+
+### Left out
+
+As a hole, with its reason:
+
+- a table that comes from the caller, as in `abstract class Repository(val table: IdTable<Int>)`,
+- a table in a variable, as in `val seats = object : Table("seats") { ... }`, where other code uses it,
+- ids with several columns where their value is given at once, also in the `INSERT` of a new object,
+  `explain { }`, and what a class with a `toQueryBuilder` of more than one step writes,
+- a query or a condition that starts as `null` and that a loop makes, and a list or a query that a
+  loop replaces with another one,
+- what a function that is not in the program sets, as in `Orders.insert { it.fill(order) }`,
+- what code without source does with a query, and what a function from the caller does with a
+  new row or an object,
+- what a database does not have, such as `replace` for PostgreSQL, where Exposed throws an error.
+
+With a line at the top of the report: `SchemaUtils` and `MigrationUtils`, interceptors, and settings
+for the case of names.
+
+Without a word:
+
+- a function that only gives a query back, if nobody in the program sends it,
+- what the receiver of a function decides in Kotlin, if two functions with the same name only differ
+  in the type of the function that they get,
+- cache settings of the DAO, `EntityHook`, and what triggers do.
+
+`ormc --order` does not know Exposed.
+
+### How it was checked
+
+- [tests/exposed](../tests/exposed) calls 433 functions on a real Exposed 1.6.2 for MySQL and 435 for
+  PostgreSQL. No database is needed, since the driver only says which one it is and writes down
+  what it gets. For 428 and 430 of them ormc predicts the same statements, to the last character,
+  which are 566 of 574 and 568 of 576. It reports four of the others as not understood, and one is a
+  loop whose rounds differ, which has a note.
+- [tests/exposed/old](../tests/exposed/old) does the same for 19 functions on Exposed 0.41, 0.56 and 0.61.
+  All of them match.
+- In 378 public repositories it finds about 39,400 places outside of tests that send something, in 368
+  of them, and understands 89% in full, also if every repository counts the same. One repository has
+  19% of the places, and without it 87% are understood. The work was based on these repositories, so
+  expect less from others. What is left are mostly tables and conditions that come from the caller,
+  and functions without source that change a query.
+- Of 280 understood queries, drawn at random and compared with their source by the model that wrote
+  the code, 272 were right. They were seven times 40 others, with 38, 39, 38, 40, 37, 40 and 40 right,
+  and the mistakes were fixed after each time. Among them: an object as `it` where Exposed gives none,
+  so half of a row was written too early, `insert { ... } get Orders.id`, which the grammar takes for
+  the getter of a property, a property with a setter of its own, an id that is a `reference(...)`, which
+  the `INSERT` did not have, and two changes of one object that were two updates.
+- What only the last changes had found was drawn apart, since it is where new mistakes are. The first
+  time 9 of 30 were wrong, all because an object got a new relation and the report had a query for
+  the old one. Then 2 of 30 were, and then none of 30. There will be others.
+- A script finds 20,900 calls such as `Orders.insert {` in functions outside of tests. 96.7% of them
+  have a statement of the report within six lines or in the same function, and another 1.6% are in files
+  that could not be read. It was 85% at first, and [the decisions](decisions.md#exposed) say what was
+  missing. The other 351, sorted by a second script and not one by one:
+
+  | Calls | What they are |
+  | --- | --- |
+  | 109 | in the report, further down in the same function, where a long chain ends |
+  | 48 | in functions whose name is in the report for another line, mostly of a helper |
+  | 64 | a part of another query, such as a subquery or an alias |
+  | 52 | a function of the program with the same name, such as its own `insert(order)` |
+  | 14 | a query that nothing there sends |
+  | 22 | in a property, an enum or a test that is written as texts |
+  | 3 | their table is in a file that could not be read |
+  | 39 | not explained: 13 in the tests of one repository, 17 in two of the three largest, 9 elsewhere |
+
+- A SQL parser reads what ormc understands in full, for both databases. Of 57,800 statements it cannot
+  read 50. Those are texts of SQL for another database than the one that was asked for, `delete ignore`,
+  which MySQL knows, and one text whose last quote is lost: `"""rename to "state""""`.
+- The report for 522 repositories with Hibernate is the same as before in 515, and for 267 with jOOQ in
+  266. The other 8 use Exposed as well, and got its statements in addition. For 249 with GORM, 288 with
+  SQLAlchemy and 281 with Drizzle nothing changed. 15 more with Drizzle take over a minute each and
+  were not compared.
+- 1,377 of the 80,600 files in Kotlin could not be read in full, and about 200 of 10,100 that use
+  Exposed. The report names each of those that import Exposed, and the first five of all others.
+- The report is the same each time for all 378, and so it is after a way through both kinds of `.oir`.
+- All repositories together take 5 to 6 minutes of processor time, and the slowest one 70 seconds.
