@@ -1,0 +1,923 @@
+//! What the calls of jOOQ mean.
+//!
+//! - `context` has what a `DSLContext` makes, and `queries` what is done to it then.
+//! - `fields` has the functions of `DSL`, and the methods of fields, conditions and tables.
+//! - `records` has rows that write themselves.
+//! - `texts` reads SQL that the code writes itself.
+//! - `java` has lists, maps and texts, as far as parts of queries are in them.
+
+use super::query::{Expr, Ident, Kind, Query, Shared, Verb, Window, hole, join};
+use super::settings::Settings;
+use super::tables::{Table, Tables, is_generated_path, is_record, is_table};
+use super::types::Type;
+use super::{Asked, Statement, dialect_of};
+use crate::eval::{self, Interpreter, Library, Object, Statements, Value, symbol, unknown};
+use crate::guard::Guard;
+use crate::jvm;
+use crate::names::{Callee, Names, Type as Declared, is_last, last, parent};
+use crate::program::{
+    BinaryOp, Expr as Code, ExprKind, Field, File, Function, Program, Span, TypeDecl, TypeRef,
+    UnaryOp,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+mod context;
+mod fields;
+mod java;
+mod queries;
+mod records;
+mod texts;
+
+pub use records::Record;
+
+pub type V<'p> = Value<'p, Part<'p>>;
+pub type Args<'p> = eval::Args<'p, Part<'p>>;
+
+/// What jOOQ makes while the code is followed.
+pub struct Jooq<'p> {
+    program: &'p Program,
+    tables: Rc<Tables>,
+    settings: Rc<Settings>,
+    /// What there is to say about the whole program in the end.
+    asked: Rc<Asked>,
+    queries: Vec<Query>,
+    /// A `StringBuilder` and a `Map`, by their numbers.
+    texts: Vec<Rope>,
+    maps: Vec<Vec<(Guard, V<'p>, V<'p>)>>,
+    /// How many queries and maps there were before each loop.
+    loops: Vec<(usize, usize)>,
+    /// The types of values, by the code that computes them.
+    types: RefCell<HashMap<String, Type>>,
+    /// What loops add to lists, by the numbers of those.
+    filled: HashMap<usize, Vec<V<'p>>>,
+    /// Queries that are a table without a name, which gets a number then.
+    nameless: RefCell<Vec<usize>>,
+    /// How many elements stand for an unknown number. Only for tests.
+    repeat: Option<usize>,
+}
+
+/// A text with pieces that depend on conditions.
+pub type Rope = Vec<(Guard, TextPiece)>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextPiece {
+    Text(String),
+    /// Only known when the code runs.
+    Open(String),
+}
+
+#[derive(Clone)]
+pub enum Part<'p> {
+    /// A field, a condition, an order or a table.
+    Expr(Rc<Expr>),
+    /// By its number in the library.
+    Query(usize),
+    Context,
+    /// A `Configuration`
+    Config,
+    /// `DSL.name("orders")`
+    Name(Vec<Ident>),
+    /// `name("few").fields("a")` before `as`
+    Named(Ident, Vec<Ident>),
+    /// `dsl.with(...)`, and whether it is recursive.
+    With(Vec<Rc<Shared>>, bool),
+    Window(Rc<Window>),
+    Row(Vec<(Guard, Expr)>),
+    /// `id.between(1)` before `and(2)`
+    Between(&'static str, Rc<Expr>, Rc<Expr>),
+    Record(Rc<Record<'p>>),
+    /// Statements that are sent together, and whether their values are in the text.
+    Batch(Rc<Vec<(Guard, V<'p>)>>, Change),
+    Text(Rc<Rope>),
+    Building(usize),
+    Map(usize),
+    /// A list of unknown length whose elements are all like this one.
+    Each(Rc<Each<'p>>),
+    Optional(Rc<V<'p>>),
+}
+
+pub struct Each<'p> {
+    pub item: V<'p>,
+    /// The code of the list.
+    pub text: String,
+    /// Whether it has nothing in it.
+    pub empty: Guard,
+}
+
+/// What a batch does with records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// They are queries.
+    Send,
+    Insert,
+    Update,
+    Store,
+    Merge,
+    Delete,
+}
+
+pub fn expr<'p>(e: Expr) -> V<'p> {
+    Value::Part(Part::Expr(Rc::new(e)))
+}
+
+/// Types whose values are parts of a query.
+const PARTS: [&str; 34] = [
+    "Condition",
+    "Field",
+    "TableField",
+    "SelectField",
+    "SelectFieldOrAsterisk",
+    "SelectFieldOrTable",
+    "GroupField",
+    "OrderField",
+    "SortField",
+    "Table",
+    "TableLike",
+    "Select",
+    "Query",
+    "ResultQuery",
+    "SelectQuery",
+    "InsertQuery",
+    "UpdateQuery",
+    "DeleteQuery",
+    "RowCountQuery",
+    "SelectConditionStep",
+    "SelectJoinStep",
+    "SelectWhereStep",
+    "SelectOnConditionStep",
+    "SelectSeekStepN",
+    "SelectLimitStep",
+    "SelectHavingStep",
+    "SelectFinalStep",
+    "SelectForUpdateStep",
+    "InsertSetMoreStep",
+    "UpdateSetMoreStep",
+    "UpdateConditionStep",
+    "DeleteConditionStep",
+    "CommonTableExpression",
+    "QueryPart",
+];
+
+/// Whether the file has to do with jOOQ.
+fn uses_jooq(file: &File) -> bool {
+    let is_own = |path: &str| {
+        path.starts_with("org.jooq")
+            || is_generated_path(path)
+            || path.ends_with("Record") && path.contains(".records.")
+    };
+    file.imports.iter().any(|i| is_own(&i.path))
+}
+
+/// Whether jOOQ has generated the file, so that nobody has to follow what is in it.
+fn is_generated(file: &File) -> bool {
+    let is_own = |decl: &TypeDecl| {
+        let mut supers = decl.supers.iter();
+        is_table(decl)
+            || is_record(decl)
+            || supers.any(|s| {
+                matches!(
+                    last(&s.name),
+                    "SchemaImpl" | "CatalogImpl" | "EnumType" | "DAOImpl"
+                )
+            })
+    };
+    file.types.iter().any(is_own)
+}
+
+impl<'p> Jooq<'p> {
+    pub fn new(program: &'p Program, asked: Rc<Asked>, repeat: Option<usize>) -> Jooq<'p> {
+        let names = Names::new(program);
+        let tables = Tables::new(program, &names);
+        Jooq {
+            program,
+            tables: Rc::new(tables),
+            settings: Rc::new(Settings::new(program)),
+            asked,
+            queries: vec![],
+            texts: vec![],
+            maps: vec![],
+            loops: vec![],
+            types: RefCell::default(),
+            filled: HashMap::new(),
+            nameless: RefCell::default(),
+            repeat,
+        }
+    }
+}
+
+impl<'p> Library<'p> for Jooq<'p> {
+    type Part = Part<'p>;
+
+    const CAREFUL: bool = true;
+    const CONSTRUCTORS: bool = true;
+    const FIELDS: bool = true;
+    const ASKS_NULL: bool = false;
+    const LEFTOVERS: bool = true;
+
+    fn reads(file: &File) -> bool {
+        file.path.ends_with(".java") || file.path.ends_with(".kt")
+    }
+
+    fn relevant(_me: &Interpreter<'p, Self>, file: &'p File) -> bool {
+        uses_jooq(file) && !is_generated(file)
+    }
+
+    fn can_send(_me: &Interpreter<'p, Self>, file: &File, _function: &Function) -> bool {
+        !is_generated(file)
+    }
+
+    fn is_aside(me: &Interpreter<'p, Self>, file: &'p File, _own: bool) -> bool {
+        !me.is_relevant(file) && !is_generated(file)
+    }
+
+    fn is_specific(me: &Interpreter<'p, Self>, value: &V<'p>) -> bool {
+        match value {
+            // What the function has asked for by its type.
+            Value::Part(Part::Record(record)) => !record.is_given(),
+            value => me.is_part(value),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.queries.clear();
+        self.texts.clear();
+        self.maps.clear();
+        self.loops.clear();
+        self.types.borrow_mut().clear();
+        self.filled.clear();
+        self.nameless.borrow_mut().clear();
+    }
+
+    fn enter_loop(&mut self) {
+        self.loops.push((self.queries.len(), self.maps.len()));
+    }
+
+    fn leave_loop(&mut self) {
+        self.loops.pop();
+    }
+
+    // ---- values
+
+    fn typed(me: &Interpreter<'p, Self>, file: &File, ty: &TypeRef, text: &str) -> Option<V<'p>> {
+        let name = last(&ty.name);
+        let imports = |name: &str| {
+            let mut all = file.imports.iter();
+            all.any(|i| i.path.starts_with("org.jooq") && (i.wildcard || is_last(&i.path, name)))
+        };
+        match name {
+            "DSLContext" | "DefaultDSLContext" => return Some(Value::Part(Part::Context)),
+            "Configuration" if imports("Configuration") => return Some(Value::Part(Part::Config)),
+            _ => {}
+        }
+        if let Some(table) = me.library.tables.of_record(name, file)
+            && name.ends_with("Record")
+        {
+            let record = Record::given(table, text, Self::nullable(file, ty));
+            return Some(Value::Part(Part::Record(Rc::new(record))));
+        }
+        if let Some(ty) = Type::of_type(ty) {
+            let mut types = me.library.types.borrow_mut();
+            types.insert(text.into(), ty);
+            return None;
+        }
+        let mut parts = std::iter::once(ty).chain(&ty.args).map(|t| last(&t.name));
+        let is_open = parts.any(|name| PARTS.contains(&name) && imports(name));
+        // A generated table can have any other name.
+        let is_table = || me.library.tables.of_class(name, file).is_some() && uses_jooq(file);
+        (is_open || is_table()).then(|| unknown(format!("{text}, which comes from the caller")))
+    }
+
+    fn nullable(file: &File, ty: &TypeRef) -> bool {
+        jvm::nullable(file, ty)
+    }
+
+    /// A parameter for a context gets one, wherever that comes from.
+    fn arguments(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, args: Args<'p>) -> Args<'p> {
+        let params = &callee.function.params;
+        let args = args.into_iter().enumerate().map(|(i, (name, value))| {
+            let param = match &name {
+                Some(name) => params.iter().find(|p| p.name == *name),
+                None => params.get(i),
+            };
+            let typed = match (&value, param.and_then(|p| p.ty.as_ref())) {
+                (Value::Symbol(one), Some(ty)) => Self::typed(me, callee.file, ty, &one.text),
+                _ => None,
+            };
+            let is_known = matches!(typed, Some(Value::Part(Part::Context | Part::Config)));
+            (name, typed.filter(|_| is_known).unwrap_or(value))
+        });
+        args.collect()
+    }
+
+    fn text(me: &Interpreter<'p, Self>, part: &Part<'p>) -> String {
+        match part {
+            Part::Expr(e) => match &**e {
+                Expr::Param(text, _) => text.clone(),
+                _ => "an expression".into(),
+            },
+            Part::Query(_) => "a query".into(),
+            Part::Context | Part::Config => "the context".into(),
+            Part::Name(path) => {
+                let path: Vec<&str> = path.iter().map(|n| &*n.text).collect();
+                path.join(".")
+            }
+            Part::Record(record) => record.text().to_string(),
+            Part::Text(rope) => rope_text(rope),
+            Part::Building(id) => rope_text(&me.library.texts[*id]),
+            Part::Map(_) => "a map".into(),
+            Part::Each(each) => each.text.clone(),
+            Part::Optional(value) => me.text(value),
+            Part::Batch(..) => "a batch".into(),
+            Part::Named(..)
+            | Part::With(..)
+            | Part::Window(_)
+            | Part::Row(_)
+            | Part::Between(..) => "a part of a query".into(),
+        }
+    }
+
+    fn is_part(part: &Part<'p>) -> bool {
+        match part {
+            Part::Context | Part::Config | Part::Text(_) | Part::Building(_) => false,
+            Part::Each(each) => match &each.item {
+                Value::Part(part) => Self::is_part(part),
+                Value::Unknown(_) | Value::Function(_) => true,
+                _ => false,
+            },
+            Part::Optional(value) => match &**value {
+                Value::Part(part) => Self::is_part(part),
+                value => matches!(value, Value::Unknown(_)),
+            },
+            _ => true,
+        }
+    }
+
+    fn null(me: &Interpreter<'p, Self>, value: &V<'p>) -> Option<Guard> {
+        match value {
+            Value::Part(Part::Record(record)) => Some(record.null()),
+            Value::Part(Part::Optional(_)) => Some(Guard::NEVER),
+            Value::Part(Part::Expr(e)) => match &**e {
+                Expr::Choice(_) => None,
+                _ => Some(Guard::NEVER),
+            },
+            _ => {
+                let _ = me;
+                None
+            }
+        }
+    }
+
+    fn concat(me: &Interpreter<'p, Self>, parts: &[V<'p>]) -> Option<V<'p>> {
+        me.joined_text(parts)
+    }
+
+    fn operator(
+        me: &mut Interpreter<'p, Self>,
+        op: BinaryOp,
+        left: &V<'p>,
+        right: &V<'p>,
+    ) -> Option<V<'p>> {
+        if op == BinaryOp::Add && matches!(left, Value::List(_)) {
+            return me.list_plus(left, right);
+        }
+        // `ORDERS.TOTAL + 1` in Kotlin.
+        let name = match op {
+            BinaryOp::Add => "plus",
+            BinaryOp::Sub => "minus",
+            BinaryOp::Mul => "times",
+            BinaryOp::Div => "div",
+            BinaryOp::Rem => "rem",
+            _ => return None,
+        };
+        match left {
+            Value::Part(Part::Expr(_)) => {
+                let args = vec![(None, right.clone())];
+                Some(me.call_member(left.clone(), name, args, Span::NOWHERE))
+            }
+            _ => None,
+        }
+    }
+
+    fn unary(me: &mut Interpreter<'p, Self>, op: UnaryOp, part: &Part<'p>) -> Option<V<'p>> {
+        let object = Value::Part(part.clone());
+        match (op, part) {
+            (UnaryOp::Minus, Part::Expr(_)) => {
+                Some(me.call_member(object, "neg", vec![], Span::NOWHERE))
+            }
+            // `!condition` in Kotlin.
+            (UnaryOp::Not, Part::Expr(_)) => {
+                Some(me.call_member(object, "not", vec![], Span::NOWHERE))
+            }
+            _ => None,
+        }
+    }
+
+    fn merge(
+        _me: &Interpreter<'p, Self>,
+        guard: &Guard,
+        then: &Part<'p>,
+        otherwise: &Part<'p>,
+    ) -> Option<Part<'p>> {
+        match (then, otherwise) {
+            (Part::Expr(new), Part::Expr(old)) => Some(Part::Expr(Rc::new(join(guard, new, old)))),
+            (Part::Text(new), Part::Text(old)) => {
+                Some(Part::Text(Rc::new(texts::either(guard, new, old)?)))
+            }
+            _ => None,
+        }
+    }
+
+    fn join(me: &mut Interpreter<'p, Self>, guard: Guard, new: V<'p>, old: V<'p>) -> V<'p> {
+        let is_text = |v: &V<'p>| matches!(v, Value::Part(Part::Text(_)));
+        if is_text(&new) || is_text(&old) {
+            let ropes = me.rope(&new).zip(me.rope(&old));
+            if let Some(one) = ropes.and_then(|(new, old)| texts::either(&guard, &new, &old)) {
+                return Value::Part(Part::Text(Rc::new(one)));
+            }
+        }
+        if let (Value::Part(a), Value::Part(b)) = (&new, &old)
+            && guard != Guard::ALWAYS
+            && guard != Guard::NEVER
+            && let Some(one) = Self::merge(me, &guard, a, b)
+        {
+            return Value::Part(one);
+        }
+        eval::choice(guard, new, old)
+    }
+
+    fn is_same(old: &V<'p>, new: &V<'p>) -> bool {
+        match (old, new) {
+            (Value::Part(Part::Query(a)), Value::Part(Part::Query(b))) => a == b,
+            (Value::Part(Part::Building(a)), Value::Part(Part::Building(b))) => a == b,
+            (Value::Part(Part::Record(a)), Value::Part(Part::Record(b))) => Rc::ptr_eq(a, b),
+            (Value::List(a), Value::List(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// A condition grows in every round. What it was before is still in it.
+    fn varies(me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
+        match old {
+            Value::Part(Part::Expr(e)) => expr(Expr::Before(e.clone())),
+            Value::Part(Part::Query(_) | Part::Record(_) | Part::Building(_) | Part::Map(_))
+            | Value::List(_) => old.clone(),
+            old if me.is_part(old) => unknown(format!("{name}, which changes in a loop")),
+            Value::Part(Part::Text(_)) => unknown(format!("{name}, which changes in a loop")),
+            // Another value is still one, but what was known of the old one says nothing.
+            _ => symbol(format!("{name} after some rounds")),
+        }
+    }
+
+    fn varied(
+        me: &mut Interpreter<'p, Self>,
+        name: &str,
+        before: &V<'p>,
+        new: &V<'p>,
+    ) -> Option<V<'p>> {
+        let Value::Part(Part::Expr(before)) = before else {
+            return None;
+        };
+        let Expr::Before(old) = &**before else {
+            return None;
+        };
+        let added = match new {
+            Value::Part(Part::Expr(new)) => java::added(before, new),
+            _ => None,
+        };
+        let Some((or, added)) = added else {
+            return Some(unknown(format!("{name}, which changes in a loop")));
+        };
+        let guard = me.path.clone().and(me.loop_runs());
+        let mut all: Expr = (**old).clone();
+        for (own, one) in added {
+            let each = Expr::Each(one);
+            let one = java::when(&guard.clone().and(own), each);
+            all = super::query::combine(or, &Rc::new(all), Rc::new(one));
+        }
+        Some(expr(all))
+    }
+
+    // ---- names
+
+    fn name(_me: &mut Interpreter<'p, Self>, name: &str, file: &'p File) -> Option<V<'p>> {
+        // A superclass without source has it.
+        if matches!(name, "dsl" | "dslContext" | "ctx" | "create" | "jooq") && uses_jooq(file) {
+            return Some(Value::Part(Part::Context));
+        }
+        if name == "configuration" && uses_jooq(file) {
+            return Some(Value::Part(Part::Config));
+        }
+        None
+    }
+
+    fn imported(
+        me: &mut Interpreter<'p, Self>,
+        file: &'p File,
+        of: &str,
+        member: &str,
+        direct: bool,
+    ) -> Option<V<'p>> {
+        let named = |i: &crate::program::Import| match direct {
+            true => is_last(&i.path, member) && last(parent(&i.path)) == of,
+            false => i.wildcard && last(&i.path) == of,
+        };
+        let import = file.imports.iter().find(|i| named(i))?;
+        if import.path.starts_with("org.jooq") {
+            return None;
+        }
+        let is_constant = member.chars().all(|c| !c.is_lowercase());
+        if !is_constant {
+            return None;
+        }
+        // `import shop.tables.references.ORDERS` in Kotlin, and `shop.Tables.ORDERS`.
+        let is_list = of == "Tables" || of == "references" || is_generated_path(&import.path);
+        if is_list && let Some(table) = me.library.tables.of_constant(member, file) {
+            return Some(me.table(table));
+        }
+        if let Some(table) = me.library.tables.of_class(of, file) {
+            // `import static shop.tables.Orders.ID` does not exist, but `ORDERS` does.
+            return Some(me.table(table));
+        }
+        // Nothing generated and no file with SQL has it.
+        let has_source = me.names.type_named(file, of).is_some();
+        let is_guess = is_list && !has_source && (direct || of == "Tables" || of == "references");
+        is_guess.then(|| {
+            let table = me.library.tables.guess(member);
+            me.table(table)
+        })
+    }
+
+    fn own_member(me: &mut Interpreter<'p, Self>, part: &Part<'p>, name: &str) -> Option<V<'p>> {
+        match part {
+            Part::Record(record) => record.member(name).map(|_| Self::member(me, part, name)),
+            Part::Expr(e) => match &**e {
+                Expr::Table(source) => {
+                    source.table.column(name)?;
+                    Some(Self::member(me, part, name))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn member(me: &mut Interpreter<'p, Self>, part: &Part<'p>, name: &str) -> V<'p> {
+        me.part_member(part, name)
+    }
+
+    fn member_at(me: &mut Interpreter<'p, Self>, part: &Part<'p>, name: &str, span: Span) -> V<'p> {
+        match part {
+            Part::Query(_) | Part::Optional(_) => {
+                me.call_member(Value::Part(part.clone()), name, vec![], span)
+            }
+            _ => me.part_member(part, name),
+        }
+    }
+
+    /// `configuration.dsl()` and the like of an object that only its text tells.
+    fn static_member(me: &mut Interpreter<'p, Self>, ty: &str, name: &str) -> Option<V<'p>> {
+        let place = me.place(Span::NOWHERE);
+        let file = me.file(place)?;
+        let is_constant = name.chars().all(|c| !c.is_lowercase());
+        if ty == "SQLDataType" {
+            return Type::named(name).map(java::type_value);
+        }
+        // `BigDecimal.ONE`
+        if let Some(own) = Type::of_class(ty) {
+            let text = format!("{ty}.{name}");
+            me.library.types.borrow_mut().insert(text.clone(), own);
+            return Some(me.computed(text));
+        }
+        if ty == "Tables" && is_constant {
+            let known = me.library.tables.of_constant(name, file);
+            let own = me.names.type_named(file, ty).is_some();
+            if known.is_none() && own {
+                return None;
+            }
+            let table = known.unwrap_or_else(|| me.library.tables.guess(name));
+            return Some(me.table(table));
+        }
+        if is_constant && let Some(table) = me.library.tables.of_class(ty, file) {
+            return Some(me.table(table));
+        }
+        // A class of a table that is not there.
+        let is_missing = me.names.type_named(file, ty).is_none();
+        let is_imported = || {
+            let mut all = file.imports.iter();
+            all.any(|i| is_last(&i.path, ty) && is_generated_path(&i.path) && !i.wildcard)
+        };
+        if is_constant && is_missing && super::tables::camel(name) == ty && is_imported() {
+            let table = me.library.tables.guess(name);
+            return Some(me.table(table));
+        }
+        None
+    }
+
+    fn field(me: &mut Interpreter<'p, Self>, field: &'p Field, file: &'p File) -> Option<V<'p>> {
+        let init = field.init.as_ref()?;
+        // The constants in `Keys` go by their names.
+        if let ExprKind::Call { name, .. } = &init.kind
+            && matches!(&**name, "createForeignKey" | "createUniqueKey")
+        {
+            return Some(symbol(field.name.clone()));
+        }
+        // `public static final Orders ORDERS = new Orders();`
+        let class = match &init.kind {
+            ExprKind::New { ty, args } if args.is_empty() => last(&ty.name),
+            ExprKind::Call {
+                object: None,
+                name,
+                args,
+                ..
+            } if args.is_empty() => name,
+            _ => return None,
+        };
+        if !class.starts_with(char::is_uppercase) {
+            return None;
+        }
+        let table = me.library.tables.of_class(class, file)?;
+        // Another class can have that name too.
+        let ty = me.names.type_named(file, class)?;
+        is_table(ty.decl).then(|| me.table(table))
+    }
+
+    // ---- calls
+
+    fn has_member(me: &Interpreter<'p, Self>, object: &V<'p>, name: &str) -> bool {
+        me.has_member(object, name)
+    }
+
+    fn own_call(
+        me: &mut Interpreter<'p, Self>,
+        this: &Object<'p, Part<'p>>,
+        name: &str,
+        args: &[(Option<String>, V<'p>)],
+        span: Span,
+    ) -> Option<V<'p>> {
+        me.dao_call(this, name, args, span)
+    }
+
+    fn call(
+        me: &mut Interpreter<'p, Self>,
+        object: V<'p>,
+        name: &str,
+        args: Args<'p>,
+        span: Span,
+    ) -> V<'p> {
+        // A name in capitals looks like a constant.
+        let object = match object {
+            Value::Constant(name, None)
+                if matches!(&*name, "DSL" | "UUID" | "JSON" | "JSONB" | "XML") =>
+            {
+                Value::Type(name)
+            }
+            object => object,
+        };
+        me.call_member(object, name, args, span)
+    }
+
+    fn call_function(
+        me: &mut Interpreter<'p, Self>,
+        name: &str,
+        args: Args<'p>,
+        file: &'p File,
+        _ty: Option<Declared<'p>>,
+        span: Span,
+    ) -> V<'p> {
+        // `import static org.jooq.impl.DSL.*`
+        let of = file.imports.iter().find_map(|i| {
+            let of = match i.wildcard {
+                true => &*i.path,
+                false if is_last(&i.path, name) => parent(&i.path),
+                false => return None,
+            };
+            let is_dsl = of.starts_with("org.jooq") && last(of) == "DSL";
+            // Of several stars nobody knows which one it is.
+            (is_dsl || !i.wildcard).then(|| last(of).to_string())
+        });
+        match of {
+            Some(of) if of == "DSL" => me.dsl_function(name, args, span),
+            Some(of) if of.starts_with(char::is_uppercase) => {
+                me.call_member(Value::Type(of), name, args, span)
+            }
+            _ if matches!(name, "dsl" | "ctx" | "create" | "dslContext") && args.is_empty() => {
+                Value::Part(Part::Context)
+            }
+            _ => me.builtin(name, args, span),
+        }
+    }
+
+    fn call_super(
+        _me: &mut Interpreter<'p, Self>,
+        name: &str,
+        _args: &Args<'p>,
+        _span: Span,
+    ) -> Option<V<'p>> {
+        matches!(name, "dsl" | "ctx").then_some(Value::Part(Part::Context))
+    }
+
+    fn construct(
+        me: &mut Interpreter<'p, Self>,
+        ty: &str,
+        args: &Args<'p>,
+        file: &'p File,
+    ) -> Option<V<'p>> {
+        if ty.ends_with("Record")
+            && let Some(table) = me.library.tables.of_record(ty, file)
+        {
+            return Some(me.new_record(table, args));
+        }
+        let decl = me.names.type_named(file, ty).map(|t| t.decl);
+        let table = me.library.tables.of_class(ty, file)?;
+        if decl.is_some_and(|decl| !is_table(decl)) {
+            return None;
+        }
+        // `new Orders("o")`
+        Some(match args.first() {
+            None => me.table(table),
+            Some((_, alias)) => {
+                let source = me.table(table);
+                let args = vec![(None, alias.clone())];
+                me.call_member(source, "as", args, Span::NOWHERE)
+            }
+        })
+    }
+
+    fn construct_unknown(
+        me: &mut Interpreter<'p, Self>,
+        ty: &str,
+        args: Args<'p>,
+        span: Span,
+    ) -> V<'p> {
+        me.construct_library(ty, args, span)
+    }
+
+    fn elements(me: &mut Interpreter<'p, Self>, values: &V<'p>, span: Span) -> Option<V<'p>> {
+        match values {
+            // A query is a list of its rows.
+            Value::Part(Part::Query(id)) => Some(me.send_rows(*id, span)),
+            Value::Part(Part::Each(each)) => Some(each.item.clone()),
+            _ => None,
+        }
+    }
+
+    fn filled(me: &mut Interpreter<'p, Self>, list: usize, value: &V<'p>) {
+        me.library
+            .filled
+            .entry(list)
+            .or_default()
+            .push(value.clone());
+    }
+
+    fn set_index(me: &mut Interpreter<'p, Self>, object: &V<'p>, index: &V<'p>, value: V<'p>) {
+        match object {
+            // `record[ORDERS.STATUS] = "new"` in Kotlin.
+            Value::Part(Part::Record(record)) => {
+                me.set_in_record(&record.clone(), index, &value);
+            }
+            Value::Part(Part::Map(id)) => me.put(*id, index.clone(), value),
+            _ => {}
+        }
+    }
+
+    fn index(
+        me: &mut Interpreter<'p, Self>,
+        object: &V<'p>,
+        index: &V<'p>,
+        span: Span,
+    ) -> Option<V<'p>> {
+        match object {
+            Value::Part(_) => {
+                let args = vec![(None, index.clone())];
+                Some(me.call_member(object.clone(), "get", args, span))
+            }
+            _ => None,
+        }
+    }
+
+    /// `record.status = "new"` in Kotlin.
+    fn assign(
+        me: &mut Interpreter<'p, Self>,
+        target: &'p Code,
+        value: &V<'p>,
+        scope: &Rc<eval::Scope<'p, Part<'p>>>,
+    ) -> bool {
+        let ExprKind::Member { object, name, .. } = &target.kind else {
+            return false;
+        };
+        // Something that is asked twice must not have an effect.
+        if !matches!(object.kind, ExprKind::Name(_) | ExprKind::This(_)) {
+            return false;
+        }
+        let object = me.eval(object, scope);
+        let mut is_record = false;
+        me.each(object, &mut |me, object| {
+            if let Value::Part(Part::Record(record)) = object {
+                me.set_property(&record, name, value);
+                is_record = true;
+            }
+            Value::Unit
+        });
+        is_record
+    }
+
+    fn assign_own(me: &mut Interpreter<'p, Self>, part: &Part<'p>, name: &str, value: &V<'p>) {
+        if let Part::Record(record) = part {
+            me.set_property(&record.clone(), name, value);
+        }
+    }
+
+    fn escape(me: &mut Interpreter<'p, Self>, part: &Part<'p>, to: &str, span: Span) {
+        // What jOOQ makes never changes, but for a query and a record.
+        match part {
+            Part::Query(id) => {
+                let reads = ["print", "log", "debug", "info", "trace", "warn", "error"];
+                let name = last(to).to_lowercase();
+                if !reads.iter().any(|word| name.contains(word)) {
+                    me.change(*id, Kind::Hole(format!("what {to}() does with it")), span);
+                }
+            }
+            Part::Record(record) => record.open(format!("what {to}() sets")),
+            Part::Building(id) => {
+                let piece = TextPiece::Open(format!("what {to}() adds"));
+                me.library.texts[*id].push((me.path.clone(), piece));
+            }
+            Part::Map(id) => {
+                let value = unknown(format!("what {to}() puts into it"));
+                let guard = me.path.clone();
+                me.library.maps[*id].push((guard, value.clone(), value));
+            }
+            _ => {}
+        }
+    }
+
+    fn hole(&self, why: &str, span: Span) -> Box<dyn Statements> {
+        let mut query = Query::new(Verb::Unknown, span);
+        query = query.with(Kind::Hole(why.into()));
+        Box::new(self.statement(query, false))
+    }
+}
+
+impl<'p> Jooq<'p> {
+    pub fn statement(&self, query: Query, is_batch: bool) -> Statement {
+        let path = self.program.files.get(query.span.file.0 as usize);
+        let render = self.settings.of(path.map_or("", |f| &f.path));
+        Statement {
+            database: dialect_of(&render),
+            render,
+            query,
+            is_batch,
+            repeat: self.repeat,
+        }
+    }
+}
+
+impl<'p> Interpreter<'p, Jooq<'p>> {
+    pub fn file(&self, span: Span) -> Option<&'p File> {
+        self.program.files.get(span.file.0 as usize)
+    }
+
+    pub fn table(&self, table: Rc<Table>) -> V<'p> {
+        let is_guess = table.columns.is_empty();
+        self.library.asked.note(is_guess);
+        expr(Expr::Table(super::query::Source { table, alias: None }))
+    }
+
+    pub fn new_query(&mut self, query: Query) -> V<'p> {
+        self.library.queries.push(query);
+        Value::Part(Part::Query(self.library.queries.len() - 1))
+    }
+
+    /// The query as it is right now.
+    pub fn query(&self, id: usize) -> Rc<Query> {
+        Rc::new(self.library.queries[id].clone())
+    }
+
+    /// A query as a table without a name. jOOQ makes one from a hash of its text, and here
+    /// they are counted.
+    pub fn derived(&self, id: usize) -> Expr {
+        let mut nameless = self.library.nameless.borrow_mut();
+        let at = nameless.iter().position(|known| *known == id);
+        let at = at.unwrap_or_else(|| {
+            nameless.push(id);
+            nameless.len() - 1
+        });
+        let name = Ident::new(format!("alias_{}", at + 1));
+        Expr::Renamed(Rc::new(Expr::Derived(self.query(id))), name, vec![])
+    }
+
+    /// Something that stands for a part of a query that nobody understands.
+    pub fn open(&self, why: impl Into<String>) -> V<'p> {
+        expr(hole(why))
+    }
+}
+
+pub fn rope_text(rope: &Rope) -> String {
+    let pieces = rope.iter().map(|(_, piece)| match piece {
+        TextPiece::Text(text) => text.clone(),
+        TextPiece::Open(what) => format!("{{{what}}}"),
+    });
+    pieces.collect()
+}

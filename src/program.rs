@@ -64,6 +64,34 @@ pub struct Settings {
     pub hibernate: Vec<(String, u32)>,
     /// Packages that use Drizzle, with its version.
     pub drizzles: Vec<(String, Version)>,
+    /// What the files with SQL create, if somebody uses jOOQ.
+    pub tables: Vec<SqlTable>,
+}
+
+/// A table as `create table` and all changes after it leave it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SqlTable {
+    /// The folder of the file that creates it.
+    pub folder: String,
+    pub schema: Option<String>,
+    pub name: String,
+    pub columns: Vec<SqlColumn>,
+    /// The primary key and then all others, by the names of their columns. If there is no
+    /// primary one, the first is empty.
+    pub keys: Vec<Vec<String>>,
+    /// It has columns that nobody lists, as in `create table x as select ...`.
+    pub is_open: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SqlColumn {
+    pub name: String,
+    /// As written: `varchar(20)`
+    pub ty: String,
+    pub is_nullable: bool,
+    /// The database counts it.
+    pub is_identity: bool,
+    pub has_default: bool,
 }
 
 #[derive(Debug, Default)]

@@ -7,6 +7,7 @@ mod gorm;
 mod guard;
 mod hibernate;
 mod javascript;
+mod jooq;
 mod jvm;
 mod names;
 mod oir;
@@ -15,6 +16,7 @@ mod program;
 mod project;
 mod python;
 mod report;
+mod schema;
 mod sqlalchemy;
 mod steps;
 
@@ -294,6 +296,9 @@ fn read(paths: &[String]) -> Result<Program, String> {
     let modules = project::modules(&program.files);
     program.settings.hibernate = hibernate::versions(&program.files, &modules);
     program.settings.drizzles = project::drizzles(&program.files);
+    if jooq::is_used(&program) {
+        program.settings.tables = project::tables(paths);
+    }
     Ok(program)
 }
 

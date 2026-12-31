@@ -6,5 +6,5 @@ dependencies {
     runtimeOnly("org.slf4j:slf4j-nop:2.0.16")
 }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-tasks.withType<JavaCompile> { options.compilerArgs.add("-parameters") }
+tasks.withType<JavaCompile> { options.compilerArgs.addAll(listOf("-parameters", "-nowarn", "-Xlint:-removal")) }
 application { mainClass.set("shop.Main") }

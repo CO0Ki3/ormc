@@ -74,11 +74,14 @@ pub fn find_all(program: &Program) -> Found {
     sent.extend(crate::sqlalchemy::find(program));
     sent.extend(crate::gorm::find(program));
     sent.extend(crate::drizzle::find(program));
+    let (own, about_jooq) = crate::jooq::find(program);
+    sent.extend(own);
     let mut about = match sent.is_empty() {
         true => vec![],
         false => {
             let mut about = crate::hibernate::other_versions(&program.settings.hibernate);
             about.extend(crate::drizzle::other_versions(program));
+            about.extend(about_jooq);
             about
         }
     };

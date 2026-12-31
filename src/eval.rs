@@ -702,6 +702,15 @@ pub trait Library<'p>: Sized {
         unknown(format!("{name} has its value from elsewhere"))
     }
 
+    /// A member of `this` gets a value, if that is a part, as in `apply { status = "new" }`.
+    fn assign_own(
+        _me: &mut Interpreter<'p, Self>,
+        _part: &Self::Part,
+        _name: &str,
+        _value: &Val<'p, Self>,
+    ) {
+    }
+
     /// Whether the library has done an assignment to something else than a name itself.
     fn assign(
         _me: &mut Interpreter<'p, Self>,
@@ -2947,9 +2956,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     }
                     return;
                 }
-                if let Some(Value::Object(object)) = self.this(scope) {
-                    L::assigned(self, &object, name, &value);
-                    self.set_field(&object, name, value);
+                match self.this(scope) {
+                    Some(Value::Object(object)) => {
+                        L::assigned(self, &object, name, &value);
+                        self.set_field(&object, name, value);
+                    }
+                    Some(Value::Part(part)) => L::assign_own(self, &part, name, &value),
+                    _ => {}
                 }
             }
             _ if L::assign(self, target, &value, scope) => {}

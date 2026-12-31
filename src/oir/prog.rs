@@ -83,6 +83,7 @@ fn project(settings: &Settings) -> Op {
         kotlin_opens_entities,
         hibernate,
         drizzles,
+        tables,
     } = settings;
     let new = |name| Op::new(name, Span::NOWHERE);
     let facts = [
@@ -107,7 +108,44 @@ fn project(settings: &Settings) -> Op {
         let version = text(&format!("{major}.{minor}"));
         new("drizzle").arg(A::from(text(package)).gets(Some(version)))
     }));
+    body.extend(tables.iter().map(table));
     new("prog.project").body(body)
+}
+
+/// A table that a file with SQL creates.
+fn table(table: &SqlTable) -> Op {
+    let new = |name| Op::new(name, Span::NOWHERE);
+    let text = |text: &String| Term::text(text, Span::NOWHERE);
+    let word = |word: &str| Term::new(K::Name(word.into()), Span::NOWHERE);
+    let SqlTable {
+        folder,
+        schema,
+        name,
+        columns,
+        keys,
+        is_open,
+    } = table;
+    let mut body: Vec<Op> = columns
+        .iter()
+        .map(|column| {
+            let facts = [
+                (!column.is_nullable, "not_null"),
+                (column.is_identity, "identity"),
+                (column.has_default, "has_default"),
+            ];
+            let op = new("column").arg(text(&column.name)).arg(text(&column.ty));
+            let facts = facts.iter().filter(|(is, _)| *is);
+            facts.fold(op, |op, (_, name)| op.arg(word(name)))
+        })
+        .collect();
+    for (i, key) in keys.iter().enumerate() {
+        let op = new(if i == 0 { "primary_key" } else { "unique" });
+        body.push(key.iter().fold(op, |op, name| op.arg(text(name))));
+    }
+    body.extend(is_open.then(|| new("more_columns")));
+    let op = new("table").arg(text(name)).arg(text(folder));
+    let schema = schema.iter().map(text);
+    schema.fold(op, |op, schema| op.arg(schema)).body(body)
 }
 
 fn file(file: &File, id: FileId) -> Op {
@@ -515,6 +553,10 @@ pub fn read_project(op: &Op, settings: &mut Settings) -> Result<()> {
     op.has_no(false, true)?;
     op.args::<0>("{ .. }")?;
     for op in op.inner() {
+        if op.name == "table" {
+            settings.tables.push(read_table(op)?);
+            continue;
+        }
         op.has_no(true, true)?;
         if op.name == "kotlin_opens_entities" {
             let K::Bool(is) = only(op)?.kind else {
@@ -563,6 +605,54 @@ pub fn read_project(op: &Op, settings: &mut Settings) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn read_table(op: &Op) -> Result<SqlTable> {
+    op.has_no(false, true)?;
+    let texts = |args: &[A]| -> Result<Vec<String>> {
+        let texts = args.iter().map(|arg| arg.value(op.place)?.as_text());
+        texts.map(|text| text.map(String::from)).collect()
+    };
+    let mut names = texts(&op.args)?.into_iter();
+    let (Some(name), Some(folder)) = (names.next(), names.next()) else {
+        return op.wrong("expected `table \"NAME\", \"FOLDER\"`");
+    };
+    let mut table = SqlTable {
+        folder,
+        schema: names.next(),
+        name,
+        ..SqlTable::default()
+    };
+    for op in op.inner() {
+        op.has_no(true, true)?;
+        match &*op.name {
+            "column" => {
+                let (names, facts) = op.args.split_at(op.args.len().min(2));
+                let [name, ty] = &texts(names)?[..] else {
+                    return op.wrong("expected `column \"NAME\", \"TYPE\"`");
+                };
+                let mut column = SqlColumn {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    is_nullable: true,
+                    ..SqlColumn::default()
+                };
+                for fact in facts {
+                    match &fact.value(op.place)?.kind {
+                        K::Name(name) if name == "not_null" => column.is_nullable = false,
+                        K::Name(name) if name == "identity" => column.is_identity = true,
+                        K::Name(name) if name == "has_default" => column.has_default = true,
+                        _ => return op.wrong("expected not_null, identity or has_default"),
+                    }
+                }
+                table.columns.push(column);
+            }
+            "primary_key" | "unique" => table.keys.push(texts(&op.args)?),
+            "more_columns" => table.is_open = true,
+            _ => return unknown(op, "nothing that a table has"),
+        }
+    }
+    Ok(table)
 }
 
 fn unknown<T>(op: &Op, what: &str) -> Result<T> {

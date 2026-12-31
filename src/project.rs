@@ -2,7 +2,8 @@
 //! configure it.
 
 use crate::find;
-use crate::program::{File, FileId, Module, Settings, Version};
+use crate::program::{File, FileId, Module, Settings, SqlTable, Version};
+use crate::schema;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -60,6 +61,7 @@ pub fn facts(builds: &[String]) -> Settings {
         kotlin_opens_entities: opened(builds),
         hibernate: vec![],
         drizzles: vec![],
+        tables: vec![],
     }
 }
 
@@ -141,6 +143,25 @@ pub fn settings(paths: &[String]) -> Settings {
         closes_sessions: texts.iter().any(|t| closes_sessions(t)),
         ..facts(&builds(paths))
     }
+}
+
+/// The tables that the files with SQL make. A tool for migrations runs them by their names.
+pub fn tables(paths: &[String]) -> Vec<SqlTable> {
+    let mut found = vec![];
+    paths.iter().for_each(|path| {
+        let _ = find(Path::new(path), &mut found);
+    });
+    let names = found.iter().map(|p| p.to_string_lossy().into_owned());
+    let mut names: Vec<String> = names.filter(|name| name.ends_with(".sql")).collect();
+    schema::in_order(&mut names);
+    names.dedup();
+    let mut schemas = schema::Schemas::default();
+    for name in names {
+        if let Some(text) = read(Path::new(&name)) {
+            schemas.read(&name, &text);
+        }
+    }
+    schemas.tables
 }
 
 /// Every folder with a build file and what belongs to it. Without any, all files are one.
