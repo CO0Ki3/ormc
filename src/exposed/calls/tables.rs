@@ -1,7 +1,8 @@
 //! What is done with tables: joins, other names, fields, and what starts a query.
 
 use super::super::query::{Expr, Joined, Query, Source, Verb, hole};
-use super::super::tables::imports_exposed;
+use super::super::tables::{Kind, imports_exposed};
+use super::kotlin::is_lambda;
 use super::{Args, Exposed, Part, V, expr};
 use crate::eval::{Interpreter, Object, Value, symbol, unknown};
 use crate::guard::Guard;
@@ -272,7 +273,11 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 let index = index.clone();
                 Some(self.each(object.clone(), &mut |me, object| {
                     let value = me.index_of(&object, &index, span);
-                    value.unwrap_or_else(|| unknown("an element"))
+                    match value {
+                        Some(value) => value,
+                        None if me.is_part(&object) => unknown("an element"),
+                        None => symbol(format!("{}[{}]", me.text(&object), me.text(&index))),
+                    }
                 }))
             }
             (Value::Part(Part::Expr(from)), Value::Part(Part::Expr(field))) if is_from(from) => {
@@ -417,14 +422,35 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         if let Expr::Choice(items) = &*from
             && (JOINS.iter().any(|(own, _)| *own == name) || matches!(name, "join" | "alias"))
         {
-            let items = items.iter().map(|(g, e)| (g.clone(), expr(e.clone())));
-            let whole = Value::Choice(items.collect());
-            return self.each(whole, &mut |me, one| {
-                me.call_member(one, name, args.clone(), span)
-            });
+            let (mut all, mut before) = (vec![], Guard::NEVER);
+            for (guard, one) in items {
+                let here = guard.clone().and(before.clone().negate());
+                before = before.or(guard.clone());
+                let one = Rc::new(one.clone());
+                let value = self.under(here, |me| me.call_on_table(one, name, args.clone(), span));
+                all.push((guard.clone(), value));
+            }
+            return Value::Choice(all);
         }
         if let Some((_, kind)) = JOINS.iter().find(|(own, _)| *own == name) {
             return self.join_with_functions(&from, kind, &args);
+        }
+        // A function that the table itself declares counts more than what Exposed adds.
+        if let Expr::Table(source) = &*from {
+            let ty = self.names.types[source.table.ty];
+            if let Some(callee) = self.own_method(ty, name, &args) {
+                // A public one is reported with its own name.
+                let is_own = !callee.function.is_private
+                    && source.alias.is_none()
+                    && ty.decl.kind == TypeKind::Object
+                    && !args
+                        .iter()
+                        .any(|(_, v)| self.is_part(v) || self.is_function(v));
+                self.muted += is_own as usize;
+                let value = self.call(callee, Some(same), args);
+                self.muted -= is_own as usize;
+                return value;
+            }
         }
         let first = args.first().map(|(_, v)| v.clone());
         match name {
@@ -480,19 +506,58 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             "toString" | "hashCode" | "equals" => symbol(format!("a table.{name}()")),
             _ if super::writes::is_write(name) => self.write_call(&from, name, args, span),
             _ => {
-                // A function that the table itself declares.
-                if let Expr::Table(source) = &*from {
-                    let ty = self.names.types[source.table.ty];
-                    if let Some(callee) = self.method_for(ty, name, &args) {
-                        return self.call(callee, Some(same), args);
-                    }
-                }
                 self.enter_loop();
                 self.opaque(name, None, args, span);
                 self.leave_loop();
                 unknown(format!("{name}() of a table"))
             }
         }
+    }
+
+    /// A function of a type that can get these arguments: `insert(order)` is not the
+    /// `insert { }` of Exposed.
+    pub fn own_method(
+        &self,
+        ty: crate::names::Type<'p>,
+        name: &str,
+        args: &Args<'p>,
+    ) -> Option<crate::names::Callee<'p>> {
+        let first = self.method_for(ty, name, args)?;
+        let all = self.names.methods(ty, name, args.len());
+        std::iter::once(first)
+            .chain(all)
+            .find(|callee| self.accepts(callee, args))
+    }
+
+    /// Whether functions stand where the parameters want some.
+    pub fn accepts(
+        &self,
+        callee: &crate::names::Callee<'p>,
+        args: &[(Option<String>, V<'p>)],
+    ) -> bool {
+        const PLAIN: [&str; 8] = [
+            "String", "Int", "Long", "Boolean", "UUID", "List", "Double", "Instant",
+        ];
+        let params = &callee.function.params;
+        let own = |i: usize, name: &Option<String>| match name {
+            Some(name) => params.iter().find(|p| p.name == *name),
+            // One behind the brackets is the last one.
+            None if i + 1 == args.len() => params.last().or(params.get(i)),
+            None => params.get(i),
+        };
+        args.iter().enumerate().all(|(i, (name, value))| {
+            if !is_lambda(value) {
+                return true;
+            }
+            let ty = own(i, name).and_then(|p| p.ty.as_ref());
+            ty.is_none_or(|ty| {
+                let own = self.names.type_within(callee.file, &ty.name);
+                // An interface can be a function.
+                let is_class = own.is_some_and(|t| t.decl.kind != TypeKind::Interface);
+                let is_plain = PLAIN.contains(&crate::names::last(&ty.name));
+                super::is_function_type(ty) || !is_class && !is_plain
+            })
+        })
     }
 
     /// What is selected, one by one. A list stands for its elements.
@@ -770,6 +835,11 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             "HashMap" | "LinkedHashMap" | "TreeMap" | "ConcurrentHashMap" if args.is_empty() => {
                 self.new_map(&vec![])
             }
+            "CurrentDateTime"
+            | "CurrentTimestamp"
+            | "CurrentTimestampWithTimeZone"
+            | "CurrentOffsetDateTime" => expr(Expr::Call("now", vec![], Kind::Time)),
+            "CurrentDate" => expr(Expr::Call("today", vec![], Kind::Time)),
             "Pair" | "Triple" | "SizedCollection" => self.kotlin_list(ty, args),
             _ => {
                 let text = format!("new {ty}{}", self.arguments(&args));
@@ -838,8 +908,31 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     }
 
     pub fn set_property(&mut self, object: &Object<'p, Part<'p>>, name: &str, value: &V<'p>) {
-        if self.library.entities.of_object(object.ty.id).is_some() {
-            self.set_entity(object, name, value);
+        let Some(entity) = self.library.entities.of_object(object.ty.id) else {
+            return;
+        };
+        if self.library.entities.all[entity]
+            .properties
+            .contains_key(name)
+        {
+            return self.set_entity(object, name, value);
+        }
+        // `set(value) { text = value.toString() }`
+        let Some((field, ty)) = self.names.field(object.ty, name) else {
+            return;
+        };
+        let Some(setter) = &field.setter else {
+            return;
+        };
+        let mut is_named = false;
+        crate::program::each_stmt(setter, &mut |node| {
+            is_named |= matches!(node, crate::program::Node::Expr(e)
+                if matches!(&e.kind, crate::program::ExprKind::Name(name) if name == "value"));
+        });
+        let this = Value::Object(object.clone());
+        match is_named {
+            true => self.run_setter(setter, ty, this, value.clone()),
+            false => self.changes_unseen(&this, &format!("the setter of {name}")),
         }
     }
 }

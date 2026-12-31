@@ -47,18 +47,26 @@ pub struct Exposed<'p> {
     queries: Vec<Query>,
     maps: Vec<Vec<(Guard, V<'p>, V<'p>)>>,
     texts: Vec<Rope>,
-    /// How many queries and maps there were before each loop.
-    loops: Vec<(usize, usize)>,
+    /// How many queries and maps there were before each loop, and the number of the loop.
+    loops: Vec<(usize, usize, usize)>,
+    /// How many loops there were so far.
+    count: usize,
+    /// The number of the loop that has added the last condition to a query.
+    rounds: HashMap<usize, usize>,
     /// What loops add to lists, by the numbers of those.
     filled: HashMap<usize, Vec<V<'p>>>,
     /// Values of which the code says that they can be null.
     nullable: RefCell<HashSet<String>>,
+    /// Values that are functions which come from the caller.
+    functions: RefCell<HashSet<String>>,
     /// The name of what the last statement at a place gives.
     results: HashMap<Span, String>,
     /// Functions in the fields of objects, with the condition for that and the field.
     kept: Vec<(Guard, String, V<'p>)>,
     /// Objects of the DAO that wait to be written.
     pending: objects::Pending<'p>,
+    /// The objects of the DAO that are `this` right now, in `new { }` for example.
+    making: Vec<V<'p>>,
     /// How many loops there were around the place where an object was made, by its fields.
     born: HashMap<usize, (usize, Fields<'p>)>,
     /// The names of functions in the program that extend something, by what they extend.
@@ -101,6 +109,11 @@ pub struct Each<'p> {
     pub text: String,
     /// Whether it has nothing in it.
     pub empty: Guard,
+}
+
+/// `Order.() -> Unit`, of which only a part is in the name if it has types in it.
+pub fn is_function_type(ty: &TypeRef) -> bool {
+    ty.name == "Function" || ty.name.contains("->") || ty.name.contains('(')
 }
 
 pub fn expr<'p>(e: Expr) -> V<'p> {
@@ -153,11 +166,15 @@ impl<'p> Exposed<'p> {
             maps: vec![],
             texts: vec![],
             loops: vec![],
+            count: 0,
+            rounds: HashMap::new(),
             filled: HashMap::new(),
             nullable: RefCell::default(),
+            functions: RefCell::default(),
             results: HashMap::new(),
             kept: vec![],
             pending: objects::Pending::default(),
+            making: vec![],
             born: HashMap::new(),
             extensions,
             repeat,
@@ -207,9 +224,32 @@ impl<'p> Library<'p> for Exposed<'p> {
     const VARIES_AGAIN: bool = true;
     const LOCALS_FIRST: bool = true;
     const INIT: bool = true;
+    const APART: bool = true;
+    const WHOLE_TRY: bool = true;
+    const PRIVATE: bool = true;
+    const FROM_ELSEWHERE: bool = true;
+    const BESIDE: usize = 500;
 
     fn is_plain(me: &Interpreter<'p, Self>, ty: Declared<'p>) -> bool {
         me.own_part(ty).is_none()
+    }
+
+    /// Only what is a part for sure. `UUID.fromString(text)` makes no part of a query, even if
+    /// nobody knows where the text comes from.
+    fn taints(_me: &Interpreter<'p, Self>, value: &V<'p>) -> bool {
+        match value {
+            Value::Part(part) => Self::is_part(part),
+            Value::Unknown(why) => **why == *kotlin::LOOPED,
+            _ => false,
+        }
+    }
+
+    fn accepts(
+        me: &Interpreter<'p, Self>,
+        callee: &Callee<'p>,
+        args: &[(Option<String>, V<'p>)],
+    ) -> bool {
+        me.accepts(callee, args)
     }
 
     fn reads(file: &File) -> bool {
@@ -236,8 +276,11 @@ impl<'p> Library<'p> for Exposed<'p> {
         self.maps.clear();
         self.texts.clear();
         self.loops.clear();
+        self.rounds.clear();
         self.filled.clear();
         self.nullable.borrow_mut().clear();
+        self.functions.borrow_mut().clear();
+        self.making.clear();
         self.results.clear();
         self.kept.clear();
         self.pending = objects::Pending::default();
@@ -245,7 +288,9 @@ impl<'p> Library<'p> for Exposed<'p> {
     }
 
     fn enter_loop(&mut self) {
-        self.loops.push((self.queries.len(), self.maps.len()));
+        self.count += 1;
+        let one = (self.queries.len(), self.maps.len(), self.count);
+        self.loops.push(one);
     }
 
     fn leave_loop(&mut self) {
@@ -258,6 +303,9 @@ impl<'p> Library<'p> for Exposed<'p> {
         if ty.nullable {
             let mut nullable = me.library.nullable.borrow_mut();
             nullable.insert(text.into());
+        }
+        if is_function_type(ty) {
+            me.library.functions.borrow_mut().insert(text.into());
         }
         let name = last(&ty.name);
         if matches!(name, "Transaction" | "JdbcTransaction" | "R2dbcTransaction")
@@ -296,11 +344,9 @@ impl<'p> Library<'p> for Exposed<'p> {
         if count < params.len()
             && let Some((name @ None, Value::Function(_))) = args.last_mut()
             && let Some(last) = params.last()
+            && (last.default.is_none() || last.ty.as_ref().is_some_and(is_function_type))
         {
-            let is_function = |ty: &TypeRef| ty.name.contains("->");
-            if last.default.is_none() || last.ty.as_ref().is_some_and(is_function) {
-                *name = Some(last.name.clone());
-            }
+            *name = Some(last.name.clone());
         }
         let args = args.into_iter().enumerate().map(|(i, (name, value))| {
             let param = match &name {
@@ -318,12 +364,23 @@ impl<'p> Library<'p> for Exposed<'p> {
     }
 
     fn can_send_value(_me: &Interpreter<'p, Self>, file: &File, field: &Field) -> bool {
+        // Functions or a call that sends something. `integer("amount")` in a table does not.
         let mut has_function = false;
+        let mut see = |node: Node| {
+            if let Node::Expr(e) = node {
+                let is_query = |name: &str| queries::SENDS.contains(&name) || name == "exec";
+                has_function |= match &e.kind {
+                    ExprKind::Lambda(_) => true,
+                    ExprKind::Call { name, .. } => field.getter.is_some() || is_query(name),
+                    _ => false,
+                };
+            }
+        };
         if let Some(init) = &field.init {
-            crate::program::each_expr(init, &mut |node| {
-                has_function |=
-                    matches!(node, Node::Expr(e) if matches!(e.kind, ExprKind::Lambda(_)));
-            });
+            crate::program::each_expr(init, &mut see);
+        }
+        if let Some(getter) = &field.getter {
+            crate::program::each_stmt(getter, &mut see);
         }
         has_function && imports_exposed(file)
     }
@@ -346,6 +403,10 @@ impl<'p> Library<'p> for Exposed<'p> {
             me.library.kept.push(one);
         }
         me.set_property(object, name, value);
+    }
+
+    fn runs_for(me: &mut Interpreter<'p, Self>, this: &V<'p>, function: &str) {
+        me.changes_unseen(this, function);
     }
 
     /// The end of a function is that of its transaction, if it has none of its own.
@@ -646,9 +707,16 @@ impl<'p> Library<'p> for Exposed<'p> {
         name: &str,
         args: Args<'p>,
         file: &'p File,
-        _ty: Option<Declared<'p>>,
+        ty: Option<Declared<'p>>,
         span: Span,
     ) -> V<'p> {
+        // `abstract val fill: Order.() -> Unit` runs for the object that is made.
+        let is_function = ty
+            .and_then(|ty| me.names.field(ty, name))
+            .is_some_and(|(field, _)| field.ty.as_ref().is_some_and(is_function_type));
+        if is_function && let Some(this) = me.library.making.last().cloned() {
+            me.changes_unseen(&this, name);
+        }
         me.function_call(name, args, file, span)
     }
 

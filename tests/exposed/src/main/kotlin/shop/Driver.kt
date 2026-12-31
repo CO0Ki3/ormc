@@ -9,6 +9,7 @@ import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.ResultSetMetaData
 import java.sql.SQLException
 import java.sql.Timestamp
 import java.time.LocalDateTime
@@ -107,6 +108,7 @@ class Driver(private val database: String) {
         return fake { method, args ->
             when (method.name) {
                 "next" -> ++row <= if (is_count) 1 else count
+                "getMetaData" -> fake<ResultSetMetaData> { own, _ -> if (own.name == "getColumnCount") 1 else "plan" }
                 "findColumn" -> KEYS.indexOf(args[0]).let { if (it < 0) throw SQLException("no ${args[0]}") else it + 1 }
                 "getObject", "getString", "getInt", "getLong", "getTimestamp", "getBytes" -> {
                     val name = when (val at = args[0]) {

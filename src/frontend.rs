@@ -39,7 +39,7 @@ pub fn parse(path: &str, text: &str, id: FileId) -> Option<File> {
         let tree = parser.parse(&*known, None).expect("no limit was set");
         match path.ends_with(".kt") && tree.root_node().has_error() {
             true => {
-                let text = kotlin::known(text);
+                let text = kotlin::known(&kotlin::with_get(text));
                 let tree = parser.parse(&text, None).expect("no limit was set");
                 (text, tree)
             }

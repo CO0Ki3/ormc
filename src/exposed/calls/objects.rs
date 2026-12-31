@@ -32,6 +32,7 @@ struct Change<'p> {
     is_new: Option<Guard>,
     span: Span,
     set: Vec<(Guard, usize, Expr)>,
+    holes: Vec<(Guard, String)>,
 }
 
 /// Everything that waits to be written.
@@ -194,7 +195,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let companion = self.library.entities.all[entity].companion;
         if let Some(companion) = companion {
             let ty = self.names.types[companion];
-            if let Some(callee) = self.method_for(ty, name, &args)
+            if let Some(callee) = self.own_method(ty, name, &args)
                 && !(is_method(name) && self.is_running(callee.function))
             {
                 return self.call(callee, Some(own), args);
@@ -354,7 +355,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             return object;
         };
         let mut set = vec![];
-        let id = args.first().map(|(_, v)| v).filter(|v| !is_lambda(v));
+        let id = args.first().map(|(_, v)| v);
+        let id = id.filter(|v| !self.is_function(v));
         let key = self.id_of(entity);
         if let Expr::Column(source, at) = &key {
             let is_client = source.table.columns[*at].default.is_client;
@@ -376,10 +378,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             is_new: Some(self.path.clone()),
             span,
             set,
+            holes: vec![],
         });
-        if let Some((_, function)) = args.last().filter(|(_, v)| matches!(v, Value::Function(_))) {
+        if let Some((_, function)) = args.last().filter(|(_, v)| self.is_function(v)) {
             let this = Value::Object(object.clone());
-            self.apply_with(function, Some(this.clone()), vec![this], Some("new"));
+            self.library.making.push(this.clone());
+            self.apply_with(function, Some(this), vec![], Some("new"));
+            self.library.making.pop();
         }
         Value::Object(object.clone())
     }
@@ -1002,6 +1007,37 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 is_new: None,
                 span,
                 set: vec![(guard, at, value)],
+                holes: vec![],
+            }),
+        }
+    }
+
+    /// Something without source runs for an object, a query or a statement.
+    pub fn changes_unseen(&mut self, this: &V<'p>, function: &str) {
+        let object = match this {
+            Value::Object(object) => object.clone(),
+            Value::Part(part) => {
+                let span = self.at;
+                return self.escapes(&part.clone(), function, span);
+            }
+            _ => return,
+        };
+        let Some(entity) = self.library.entities.of_object(object.ty.id) else {
+            return;
+        };
+        let hole = (self.path.clone(), format!("what {function}() changes"));
+        let span = self.place(Span::NOWHERE);
+        let changes = &mut self.library.pending.changes;
+        let is_it = |c: &&mut Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        match changes.iter_mut().find(is_it) {
+            Some(change) => change.holes.push(hole),
+            None => changes.push(Change {
+                object,
+                entity,
+                is_new: None,
+                span,
+                set: vec![],
+                holes: vec![hole],
             }),
         }
     }
@@ -1091,7 +1127,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     pub fn forget_changes(&mut self) {
         let gone = self.path.clone().negate();
         for change in &mut self.library.pending.changes {
-            for (guard, ..) in &mut change.set {
+            let guards = change.set.iter_mut().map(|(guard, ..)| guard);
+            for guard in guards.chain(change.holes.iter_mut().map(|(guard, _)| guard)) {
                 *guard = guard.clone().and(gone.clone());
             }
             change.is_new = change.is_new.take().map(|new| new.and(gone.clone()));
@@ -1131,6 +1168,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             query.is_batch = true;
             query.is_entity = true;
             query.set = set;
+            query.holes = std::mem::take(&mut change.holes);
             query.defaults = self.defaults_of(&query);
             self.path = path.clone().and(new);
             if self.path.possible() {
@@ -1139,11 +1177,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             self.path = path;
             return;
         }
-        if set.is_empty() {
+        let holes = std::mem::take(&mut change.holes);
+        if set.is_empty() && holes.is_empty() {
             return;
         }
-        let any = set.iter();
-        let any = any.fold(Guard::NEVER, |any, (guard, ..)| any.or(guard.clone()));
+        let any = set.iter().map(|(guard, ..)| guard);
+        let any = any.chain(holes.iter().map(|(guard, _)| guard));
+        let any = any.fold(Guard::NEVER, |any, guard| any.or(guard.clone()));
         // Exposed sorts them by their names.
         set.sort_by_key(|(_, column, _)| match column {
             Expr::Column(source, at) => source.table.columns[*at].name.clone().unwrap_or_default(),
@@ -1151,6 +1191,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         });
         let mut query = Query::of(Verb::Update, source, change.span);
         query.set = set;
+        query.holes = holes;
         let key = self.id_of(change.entity);
         let id = Expr::Param(self.id_text(&change.object), key.marker());
         query.filter = Expr::Call("bare=", vec![key, id], Kind::Bool);

@@ -47,6 +47,8 @@ pub fn is_method(name: &str) -> bool {
 /// The arguments of a call by their names, and the others in their order.
 struct Given<'a, 'p> {
     args: &'a Args<'p>,
+    /// Those that are functions.
+    functions: Vec<bool>,
 }
 
 impl<'a, 'p> Given<'a, 'p> {
@@ -56,21 +58,27 @@ impl<'a, 'p> Given<'a, 'p> {
         found.map(|(_, v)| v)
     }
 
+    /// What is no function and has no name.
     fn places(&self) -> impl Iterator<Item = &'a V<'p>> {
-        let all = self.args.iter().filter(|(name, _)| name.is_none());
-        all.map(|(_, v)| v)
+        let all = self.args.iter().zip(&self.functions);
+        let all = all.filter(|((name, _), is_function)| name.is_none() && !**is_function);
+        all.map(|((_, v), _)| v)
     }
 
     fn functions(&self) -> Vec<&'a V<'p>> {
-        self.places()
-            .filter(|v| matches!(v, Value::Function(_)))
-            .collect()
+        let all = self.args.iter().zip(&self.functions);
+        let all = all.filter(|((name, _), is_function)| name.is_none() && **is_function);
+        all.map(|((_, v), _)| v).collect()
     }
 }
 
 impl<'p> Interpreter<'p, Exposed<'p>> {
     pub fn write_call(&mut self, from: &Rc<Expr>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
-        let given = Given { args: &args };
+        let functions = args.iter().map(|(_, v)| self.is_function(v)).collect();
+        let given = Given {
+            args: &args,
+            functions,
+        };
         let table = Value::Part(Part::Expr(from.clone()));
         let verb = match name {
             "replace" | "batchReplace" => Verb::Replace,
@@ -375,7 +383,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             me.under(guard, |me| {
                 if is_many {
                     // Its columns are in one statement, whatever the rounds are.
-                    me.library.loops.push((id, me.library.maps.len()));
+                    let one = (id, me.library.maps.len(), 0);
+                    me.library.loops.push(one);
                 }
                 me.apply_with(&body, Some(this.clone()), vec![item], Some(name));
                 if is_many {

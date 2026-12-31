@@ -131,6 +131,33 @@ const MAPS: [&str; 6] = [
     "mapIndexedNotNull",
 ];
 
+/// Methods of texts, numbers and times, which give another one.
+const PLAIN: [&str; 23] = [
+    "toInt",
+    "toLong",
+    "toShort",
+    "toDouble",
+    "toFloat",
+    "toBoolean",
+    "toBigDecimal",
+    "toIntOrNull",
+    "toLongOrNull",
+    "toDoubleOrNull",
+    "toUUID",
+    "toJavaUUID",
+    "toString",
+    "trim",
+    "lowercase",
+    "uppercase",
+    "replace",
+    "substring",
+    "toInstant",
+    "toLocalDate",
+    "toLocalDateTime",
+    "toByteArray",
+    "encodeToString",
+];
+
 const RUNS: [&str; 4] = ["forEach", "onEach", "forEachIndexed", "forEachOrdered"];
 
 const FILTERS: [&str; 8] = [
@@ -165,7 +192,14 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             return true;
         }
         // Everything that Exposed has are extensions as well, and those of the program count more.
+        let file = self.near();
+        let is_exposed = file.imports.iter().any(|i| {
+            i.path.starts_with("org.jetbrains.exposed") && crate::names::last(&i.path) == name
+        });
         let has_own = |fits: &dyn Fn(&str) -> bool| {
+            if is_exposed || !self.sees_extension(file, name) {
+                return false;
+            }
             let own = self.library.extensions.get(name);
             own.is_some_and(|all| all.iter().any(|receiver| fits(receiver)))
         };
@@ -223,6 +257,36 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         }
     }
 
+    /// One of the program, or one that comes from the caller.
+    pub fn is_function(&self, value: &V<'p>) -> bool {
+        match value {
+            Value::Function(_) => true,
+            Value::Symbol(one) => self.library.functions.borrow().contains(&one.text),
+            _ => false,
+        }
+    }
+
+    /// Whether a function of the program that extends something can be called in a file. One that
+    /// is private is only there for its own file.
+    fn sees_extension(&self, file: &File, name: &str) -> bool {
+        let known = self.library.extensions.get(name);
+        known.is_some_and(|_| {
+            let mut found = (0..4).filter_map(|n| self.names.top_function(file, name, n, true));
+            let is_seen =
+                |c: crate::names::Callee| !c.function.is_private || c.file.path == file.path;
+            found.any(is_seen) || self.is_inner_extension(file, name)
+        })
+    }
+
+    /// One that a type declares, as in `object Search { fun Query.open() = ... }`.
+    fn is_inner_extension(&self, file: &File, name: &str) -> bool {
+        self.names.types.iter().any(|ty| {
+            let mut all = ty.decl.functions.iter();
+            let is_here = ty.file.path == file.path || !ty.decl.supers.is_empty();
+            is_here && all.any(|f| f.receiver.is_some() && f.name == name)
+        })
+    }
+
     // ---- which value a method belongs to
 
     pub fn call_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
@@ -248,9 +312,18 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
 
     fn follow_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
         if jvm::SCOPE.contains(&name)
-            && let Some((_, function @ Value::Function(_))) = args.last()
+            && let Some((_, function)) = args.last()
+            && self.is_function(function)
         {
-            return self.scope_function(object, name, function.clone());
+            let makes = matches!(name, "apply" | "run") && matches!(object, Value::Object(_));
+            if makes {
+                self.library.making.push(object.clone());
+            }
+            let value = self.scope_function(object, name, function.clone());
+            if makes {
+                self.library.making.pop();
+            }
+            return value;
         }
         if let Value::Literal(literal) = &object
             && args.is_empty()
@@ -259,6 +332,14 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             return Value::Literal(value);
         }
         match object {
+            // `order.fill()`, where `fill` is a function that comes from the caller.
+            Value::Object(ref one)
+                if self.library.functions.borrow().contains(name)
+                    && self.names.method(one.ty, name, args.len()).is_none() =>
+            {
+                self.changes_unseen(&object, name);
+                symbol(format!("{}.{name}()", one.text))
+            }
             Value::Choice(_) => self.each(object, &mut |me, object| {
                 me.call_member(object, name, args.clone(), span)
             }),
@@ -274,6 +355,10 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             Value::Function(_) if !matches!(name, "equals" | "hashCode" | "toString") => {
                 let args = args.into_iter().map(|(_, v)| v).collect();
                 self.apply(&object, args)
+            }
+            // No part of a query has any of these.
+            Value::Unknown(_) if PLAIN.contains(&name) => {
+                symbol(format!("{}.{name}()", self.text(&object)))
             }
             Value::Unknown(why) => {
                 let after = self.unknown_after(&why, name, &args);
@@ -292,6 +377,15 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                     self.leave_loop();
                 }
                 after
+            }
+            // `org.jetbrains.exposed.sql.AndOp(all)`
+            Value::Symbol(ref one) if one.text.starts_with("org.jetbrains.exposed") => {
+                let file = self.near();
+                let made = match name.starts_with(char::is_uppercase) {
+                    true => self.construct_part(name, &args, file),
+                    false => None,
+                };
+                made.unwrap_or_else(|| self.function_call(name, args, file, span))
             }
             Value::Symbol(ref one) => {
                 let text = one.text.clone();
@@ -844,6 +938,17 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             return changes();
         };
         let guard = self.path.clone().and(self.loop_runs());
+        // What one round adds stands together in each round.
+        let is_one = added.len() > 1 && added.iter().all(|(own, _)| *own == added[0].0);
+        let added = match is_one {
+            true => {
+                let own = added[0].0.clone();
+                let items = added.into_iter().map(|(_, one)| (Guard::ALWAYS, one));
+                let items = items.collect();
+                vec![(own, Rc::new(Expr::All { or, items }))]
+            }
+            false => added,
+        };
         let mut all: Expr = (**old).clone();
         for (own, one) in added {
             let one = when(&guard.clone().and(own), Expr::Each(one));
@@ -856,7 +961,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
 
     pub fn put(&mut self, id: usize, key: V<'p>, value: V<'p>) {
         let loops = self.library.loops.last();
-        let is_old = loops.is_some_and(|(_, maps)| id < *maps);
+        let is_old = loops.is_some_and(|(_, maps, _)| id < *maps);
         let mut guard = self.path.clone();
         let mut value = value;
         if is_old {

@@ -527,7 +527,13 @@ impl Expr {
             Expr::Choice(items) => {
                 let found = items.iter().find(|(guard, _)| guard.holds(yes));
                 // A case that was left out must not look like nothing.
-                found.map_or_else(|| hole("a case without a value"), |(_, e)| e.choose(yes))
+                let is_value = |(_, e): &(Guard, Expr)| matches!(e, Expr::Param(..));
+                match (found, items.last()) {
+                    (Some((_, e)), _) => e.choose(yes),
+                    // Each of them is a value, so it does not matter which one is meant.
+                    (None, Some((_, e))) if items.iter().all(is_value) => e.clone(),
+                    _ => hole("a case without a value"),
+                }
             }
             Expr::Call(name, args, kind) => {
                 let args = all(args);
@@ -768,17 +774,27 @@ impl Query {
     }
 }
 
+/// Whether a condition asks for something with this in it.
+fn asks(guard: &Guard, word: &str) -> bool {
+    let mut atoms = BTreeSet::new();
+    guard.atoms(&mut atoms);
+    atoms.iter().any(|atom| match &atom.test {
+        crate::guard::Test::Holds(text) => text.contains(word),
+        _ => atom.subject.contains(word),
+    })
+}
+
+/// Whether the rounds of a loop set different columns of one statement, which gets all of them.
+pub fn is_set_in_rounds(query: &Query) -> bool {
+    let mut guards = query.set.iter().map(|(guard, ..)| guard);
+    let is_it = |guard: &Guard| asks(guard, "the loop at ") && asks(guard, "each of ");
+    !query.is_batch && query.set.len() > 1 && guards.any(is_it)
+}
+
 /// Whether a loop adds one thing in some rounds and another one in others. The statements show
 /// each of them alone, and the database can get both.
 pub fn is_mixed(query: &Query) -> bool {
-    let about_round = |guard: &Guard| {
-        let mut atoms = BTreeSet::new();
-        guard.atoms(&mut atoms);
-        atoms.iter().any(|atom| match &atom.test {
-            crate::guard::Test::Holds(text) => text.contains("each of "),
-            _ => atom.subject.contains("each of "),
-        })
-    };
+    let about_round = |guard: &Guard| asks(guard, "each of ");
     let differ = |guards: &[&Guard]| {
         guards.iter().any(|g| about_round(g)) && guards.iter().any(|g| *g != guards[0])
     };

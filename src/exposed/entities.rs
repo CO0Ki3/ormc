@@ -218,8 +218,9 @@ impl Reader<'_, '_> {
     }
 
     fn property(&self, e: &Expr) -> Option<Property> {
-        if let Some((_, at)) = self.column(e) {
-            return Some(Property::Column(at));
+        if let Some((table, at)) = self.column(e) {
+            let is_own = self.table.as_ref().is_some_and(|own| own.id == table.id);
+            return is_own.then_some(Property::Column(at));
         }
         let ExprKind::Call {
             object: Some(object),

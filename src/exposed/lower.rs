@@ -62,6 +62,7 @@ fn is_complex(e: &Expr) -> bool {
         Expr::Call(name, ..) => matches!(
             *name,
             "=" | "<>"
+                | "compare"
                 | "<"
                 | "<="
                 | ">"
@@ -212,7 +213,13 @@ impl Lower {
     /// How many there are, if more than one is all that matters.
     fn count<'e>(&self, all: impl Iterator<Item = &'e Expr>) -> usize {
         let of = |e: &Expr| match e {
-            Expr::Each(_) => self.repeat.unwrap_or(2),
+            Expr::Each(one) => {
+                let own = match &**one {
+                    Expr::All { items, .. } => items.len(),
+                    _ => 1,
+                };
+                own.max(1) * self.repeat.unwrap_or(2)
+            }
             _ => 1,
         };
         all.map(of).sum()
@@ -234,7 +241,7 @@ impl Lower {
 
     fn conditions(&mut self, or: bool, items: &[Item]) {
         let word = if or { " OR " } else { " AND " };
-        if self.count(items.iter().map(|(_, e)| &**e)) == 1 {
+        if items.len() == 1 && self.count(items.iter().map(|(_, e)| &**e)) == 1 {
             return self.expr(match &*items[0].1 {
                 Expr::Each(one) => one,
                 one => one,
@@ -243,7 +250,16 @@ impl Lower {
         for (i, (_, e)) in items.iter().enumerate() {
             self.text(if i > 0 { word } else { "" });
             match &**e {
-                Expr::Each(one) => self.each(word, &mut |me| me.inner(one)),
+                // Several conditions of one round are one list with the rest.
+                Expr::Each(one) => self.each(word, &mut |me| match &**one {
+                    Expr::All { or: same, items } if *same == or => {
+                        for (i, (_, e)) in items.iter().enumerate() {
+                            me.text(if i > 0 { word } else { "" });
+                            me.inner(e);
+                        }
+                    }
+                    one => me.inner(one),
+                }),
                 e => self.inner(e),
             }
         }
@@ -482,6 +498,7 @@ impl Lower {
         let mysql = self.is_mysql();
         match (name, args) {
             ("=" | "<>" | "<" | "<=" | ">" | ">=", [_, _]) => self.compare(name, args),
+            ("compare", [_, _, Expr::Raw(sign)]) => self.compare(sign, args),
             // The key of what the DAO writes has no table in front.
             ("bare=", [column, value]) => {
                 self.bare_column(column);
@@ -1510,7 +1527,7 @@ impl Lower {
 /// empty text does nothing.
 pub fn is_sent(query: &Query) -> bool {
     let is_empty = |e: &Expr| match e {
-        Expr::Raw(text) => text.is_empty(),
+        Expr::Raw(text) => text.trim().is_empty(),
         e => matches!(e, Expr::Nothing),
     };
     match query.verb {

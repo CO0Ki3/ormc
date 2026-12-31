@@ -16,7 +16,7 @@ import org.jetbrains.exposed.v1.jdbc.Database
 fun main(args: Array<String>) {
     val driver = Driver(args[0])
     Database.connect(driver::connection)
-    for (target in listOf(Selects(), Joins(), Unions(), Conditions(), Search(), Fields(), Writes(), NamesOf(), Flows(), Entities())) {
+    for (target in listOf(Selects(), Joins(), Unions(), Conditions(), Search(), Fields(), Writes(), NamesOf(), Flows(), Shapes(), Entities())) {
         val methods = target.javaClass.declaredMethods.sortedBy { it.name }
         methods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name }.forEach { call(driver, target, it) }
     }
@@ -36,7 +36,7 @@ private fun call(driver: Driver, target: Any, method: Method) {
                 if (e.cause is UnsupportedByDialectException) return System.err.println("$name: ${e.cause!!.message}")
                 // `single()` wants one row, and an object has to be there if another one refers to it.
                 val why = e.cause!!.message.orEmpty()
-                val isCount = e.cause is NoSuchElementException || "more than one element" in why || why.startsWith("Cannot find")
+                val isCount = e.cause is NoSuchElementException || "more than one element" in why || why in ERRORS || why.startsWith("Cannot find")
                 val isGone = e.cause is EntityNotFoundException
                 if (!isCount && !isGone) throw IllegalStateException(name, e.cause)
             }
@@ -46,6 +46,13 @@ private fun call(driver: Driver, target: Any, method: Method) {
     println("-- $name")
     all.forEach(::println)
 }
+
+/** What the code or Exposed says if it sends nothing. */
+private val ERRORS = listOf(
+    "no name",
+    "Empty collection can't be reduced.",
+    "Can't prepare UPDATE statement without fields to update",
+)
 
 private fun combinations(method: Method): List<List<Any?>> {
     val nullable = method.kotlinFunction!!.parameters.drop(1).map { it.type.isMarkedNullable }

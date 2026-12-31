@@ -167,6 +167,19 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 | Part::Entity(_),
             ) => Expr::Param(self.text(value), marker()),
             Value::Choice(items) => {
+                let is_there = |(_, v): &&(Guard, V<'p>)| !matches!(v, Value::Unit);
+                if items.iter().any(|item| !is_there(&item)) && items.iter().any(|i| is_there(&i)) {
+                    // `name ?: error("no name")` does not get here without a value.
+                    let mut left: Vec<_> = items.iter().filter(is_there).cloned().collect();
+                    if let Some((guard, _)) = left.last_mut() {
+                        *guard = Guard::ALWAYS;
+                    }
+                    let left = match left.len() {
+                        1 => left.remove(0).1,
+                        _ => Value::Choice(left),
+                    };
+                    return self.operand(&left, other);
+                }
                 let is_plain = |v: &V<'p>| {
                     !matches!(
                         v,
@@ -937,6 +950,18 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 };
                 let all = vec![self.to_expr(a), self.to_expr(b)];
                 Expr::Operator(sign.into(), all, Kind::Number)
+            }
+            ("ComparisonOp", [a, b, sign]) => match self.known_text(sign) {
+                Some(sign) => {
+                    let all = vec![self.to_expr(a), self.to_expr(b), Expr::Raw(sign)];
+                    call("compare", all, Kind::Bool)
+                }
+                None => hole("an operator whose sign is not known"),
+            },
+            ("Concat", [separator, rest @ ..]) => {
+                let list = self.list(rest.to_vec());
+                let args = vec![(None, separator.clone()), (None, list)];
+                return self.expression_function("concat", &args, Span::NOWHERE);
             }
             ("QueryParameter", [value, ..]) => Expr::Param(self.text(value), Marker::Plain),
             ("LiteralOp", [_, value]) => self.in_text(value),

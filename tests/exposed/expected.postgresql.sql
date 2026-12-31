@@ -741,6 +741,98 @@ INSERT INTO customers ("name") VALUES (?)
 SELECT customers.id FROM customers WHERE customers."name" = ?
 -- Flows.wrapped
 SELECT orders.id FROM orders WHERE orders.id = ?
+-- Shapes.also
+SELECT COUNT(*) FROM orders WHERE orders.id = ?
+SELECT orders.note FROM orders WHERE orders.id = ?
+-- Shapes.applied
+SELECT orders.id FROM orders LIMIT 3
+SELECT orders.id FROM orders WHERE orders.id = ?
+-- Shapes.caught
+DELETE FROM orders WHERE orders.id = ?
+SELECT reviews.id FROM reviews
+-- Shapes.changedInRounds
+SELECT orders.id FROM orders ORDER BY orders.id ASC LIMIT 1
+SELECT orders.id FROM orders ORDER BY orders.id ASC LIMIT 1 OFFSET 1
+SELECT orders.id FROM orders ORDER BY orders.id ASC LIMIT 1 OFFSET 2
+-- Shapes.classes
+SELECT orders.id FROM orders WHERE (orders.id = ?) AND (orders.is_open = ?)
+-- Shapes.compoundEmpty
+SELECT customers.id FROM customers WHERE customers.city = ?
+-- Shapes.computeIfAbsent
+INSERT INTO customers ("name") VALUES (?)
+-- Shapes.conditionAsArgument
+SELECT orders.id FROM orders WHERE orders.id = ?
+-- Shapes.conditionFromLoop
+SELECT customers.id FROM customers WHERE (customers."name" = ?) OR (customers."name" = ?)
+SELECT customers.id FROM customers WHERE customers."name" = ?
+-- Shapes.differentRounds
+SELECT customers.id FROM customers
+SELECT customers.id FROM customers WHERE (customers."name" = ?) OR (customers.email = ?)
+SELECT customers.id FROM customers WHERE customers."name" = ?
+-- Shapes.early
+DELETE FROM customers WHERE customers."name" = ?
+DELETE FROM customers WHERE customers."name" IN (?, ?)
+-- Shapes.elvis
+INSERT INTO customers ("name") VALUES (?)
+SELECT customers.id FROM customers WHERE customers."name" = ?
+-- Shapes.entries
+UPDATE stock SET amount=? WHERE stock.sku = ?
+-- Shapes.exists
+SELECT orders.id FROM orders WHERE orders.id = ? LIMIT 1
+-- Shapes.explained
+EXPLAIN SELECT orders.id FROM orders WHERE orders.id = ?
+-- Shapes.fails
+INSERT INTO customers ("name") VALUES (?)
+-- Shapes.forEachOfMap
+DELETE FROM customers WHERE customers."name" = ?
+-- Shapes.functionFromOutside
+SELECT orders.id FROM orders WHERE orders.id = ?
+-- Shapes.getOrPut
+SELECT customers.id FROM customers WHERE customers."name" = ?
+-- Shapes.helperTwice
+DELETE FROM tags
+SELECT orders.id FROM orders WHERE (orders.id = ?) AND (orders.is_open = ?)
+-- Shapes.ifEmpty
+SELECT customers.id FROM customers
+SELECT customers.id FROM customers WHERE customers."name" = ?
+-- Shapes.listOfConditions
+SELECT customers.id FROM customers
+SELECT customers.id FROM customers WHERE (customers."name" <> ?) AND (customers."name" <> ?)
+SELECT customers.id FROM customers WHERE (customers.city = ?) AND (customers."name" <> ?)
+SELECT customers.id FROM customers WHERE (customers.city = ?) AND (customers."name" <> ?) AND (customers."name" <> ?)
+SELECT customers.id FROM customers WHERE customers."name" <> ?
+SELECT customers.id FROM customers WHERE customers.city = ?
+-- Shapes.nothingToSet
+UPDATE orders SET note=? WHERE orders.id = ?
+-- Shapes.operatorOfConditions
+SELECT orders.id FROM orders WHERE (orders.id = ?) ~ orders.note
+-- Shapes.ownFunction
+SELECT STARS(reviews.stars) FROM reviews
+-- Shapes.ownInsert
+INSERT INTO "User" ("name") VALUES (?)
+-- Shapes.ownNames
+SELECT "User".id, "User"."name" FROM "User" WHERE "User"."name" = ?
+-- Shapes.ownOperator
+SELECT orders.id FROM orders WHERE (orders.note ~ ?) AND (orders.is_open = ?)
+-- Shapes.ownUpdate
+UPDATE "User" SET "name"=? WHERE "User".id = ?
+-- Shapes.plainKeys
+SELECT visits.id FROM visits INNER JOIN "User" ON "User".id = visits.user_id
+-- Shapes.plainKeysBack
+SELECT "User".id FROM "User" LEFT JOIN visits ON "User".id = visits.user_id
+-- Shapes.queryFromLoop
+SELECT customers.id FROM customers WHERE customers."name" = ?
+-- Shapes.runCatching
+DELETE FROM orders WHERE orders.id = ?
+-- Shapes.scoped
+DELETE FROM orders WHERE orders.id = ?
+DELETE FROM tags
+-- Shapes.twiceInRound
+SELECT customers.id FROM customers WHERE (customers.city = ?) OR (customers."name" = ?) OR (customers.email = ?)
+SELECT customers.id FROM customers WHERE (customers.city = ?) OR (customers."name" = ?) OR (customers.email = ?) OR (customers."name" = ?) OR (customers.email = ?)
+SELECT customers.id FROM customers WHERE customers.city = ?
+-- Shapes.wholeNames
+SELECT orders.id FROM orders WHERE (orders.id = ?) OR (orders.id = ?)
 -- Entities.all
 SELECT orders.id, orders.status, orders.note, orders.buyer_id, orders.total, orders.is_open, orders.placed_at FROM orders
 -- Entities.allCount

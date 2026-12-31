@@ -47,7 +47,7 @@ const CHANGES: [&str; 32] = [
 ];
 
 /// Methods that send a query and give its rows, or something of them.
-const SENDS: [&str; 34] = [
+pub const SENDS: [&str; 34] = [
     "toList",
     "toSet",
     "toMutableList",
@@ -175,7 +175,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     /// Whether a query is older than the loop that is followed.
     pub fn is_old(&self, id: usize) -> bool {
         let loops = self.library.loops.last();
-        loops.is_some_and(|(queries, _)| id < *queries)
+        loops.is_some_and(|(queries, ..)| id < *queries)
     }
 
     fn hole_in(&mut self, id: usize, why: impl Into<String>) {
@@ -184,7 +184,26 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     }
 
     /// The condition with one more. What a loop adds in every round is there once or more.
-    fn more(&self, id: usize, old: Expr, or: bool, e: Expr) -> Expr {
+    fn more(&mut self, id: usize, old: Expr, or: bool, e: Expr) -> Expr {
+        let round = self.library.loops.last().map(|(.., round)| *round);
+        if self.is_old(id) {
+            let before = self.library.rounds.insert(id, round.unwrap_or(0));
+            // Two conditions of one round stand together in each round.
+            if before == round
+                && let Expr::All { or: same, items } = &old
+                && *same == or
+                && let Some((guard, last)) = items.last()
+                && *guard == self.path.clone().and(self.loop_runs())
+                && let Expr::Each(one) = &**last
+            {
+                let mut items = items.clone();
+                let both = combine(or, one, Rc::new(e));
+                if let Some((_, last)) = items.last_mut() {
+                    *last = Rc::new(Expr::Each(Rc::new(both)));
+                }
+                return Expr::All { or, items };
+            }
+        }
         let (guard, e) = match self.is_old(id) {
             true => (
                 self.path.clone().and(self.loop_runs()),
@@ -497,8 +516,21 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         }
         self.flush_before(&query, span);
         self.count_result(span);
+        // Without any new value and without a text there is none, whatever the code does.
+        if !super::super::lower::is_sent(&query) {
+            return;
+        }
+        let guards = query.set.iter().map(|(guard, ..)| guard);
+        let guards = guards.chain(query.holes.iter().map(|(guard, _)| guard));
+        let any = match query.verb {
+            Verb::Update => guards.fold(Guard::NEVER, |any, guard| any.or(guard.clone())),
+            _ => Guard::ALWAYS,
+        };
         let statement = self.library.statement(query);
-        self.send(Box::new(statement), span);
+        self.under(any, |me| {
+            me.send(Box::new(statement), span);
+            Value::Unit
+        });
     }
 
     fn send_with(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> V<'p> {

@@ -375,8 +375,10 @@ impl<'p> Tables<'p> {
             .filter(|t| self.is_table(*t))?;
         let other = self.of(names, ty, &[])?;
         let at = match property {
-            Some("id") | None => *other.ids.first()?,
-            Some(property) => other.property(property)?,
+            None => *other.ids.first()?,
+            Some(property) => other
+                .property(property)
+                .or_else(|| other.ids.first().copied().filter(|_| property == "id"))?,
         };
         Some((other, at))
     }
@@ -695,7 +697,13 @@ impl<'n, 'p> Reader<'n, 'p> {
         };
         let first = named("name", 0)?;
         let text = self.text(&first.value, place, 0);
-        let is_function = name.starts_with(char::is_lowercase) && !OTHERS.contains(&name);
+        // `val unique = withUnique("key", owner)` is about a column that is there.
+        let is_about_other = args.iter().any(|arg| {
+            let fields = &place.ty.decl.fields;
+            matches!(&arg.value.kind, ExprKind::Name(name) if fields.iter().any(|f| f.name == *name))
+        });
+        let is_function =
+            name.starts_with(char::is_lowercase) && !OTHERS.contains(&name) && !is_about_other;
         if known.is_none() && !(is_function && text.is_some() && (has_type || args.len() < 6)) {
             return None;
         }

@@ -491,12 +491,41 @@ pub trait Library<'p>: Sized {
     /// in Kotlin.
     const LOCALS_FIRST: bool = false;
 
+    /// Whether what a property sends is reported with its own name, and not in every function
+    /// that reads it. A function that reads it has as many steps for that as for a call.
+    const APART: bool = false;
+
+    /// Whether a function of the program can get these arguments. If not, one of the library
+    /// with the same name is meant: `fun transaction(id: Int)` is not `transaction { }`.
+    fn accepts(
+        _me: &Interpreter<'p, Self>,
+        _callee: &Callee<'p>,
+        _args: &[(Option<String>, Val<'p, Self>)],
+    ) -> bool {
+        true
+    }
+
+    /// Whether a `try` that is a value runs all its handlers and `finally` as well.
+    const WHOLE_TRY: bool = false;
+
+    /// Whether a private function outside of types is only found in its own file.
+    const PRIVATE: bool = false;
+
+    /// Whether another file can give a variable a value that was null or that starts with
+    /// something else.
+    const FROM_ELSEWHERE: bool = false;
+
     /// Whether the code in `init { }` of a type is followed as a function of its own.
     const INIT: bool = false;
 
     /// Whether a type is one of the program, and nothing that the library knows itself.
     fn is_plain(_me: &Interpreter<'p, Self>, _ty: Type<'p>) -> bool {
         true
+    }
+
+    /// Whether code without source can give a part of a query back that it gets as `value`.
+    fn taints(me: &Interpreter<'p, Self>, value: &Val<'p, Self>) -> bool {
+        me.is_part(value)
     }
 
     /// Whether what a constructor sends is reported.
@@ -575,6 +604,9 @@ pub trait Library<'p>: Sized {
     ) -> Option<Val<'p, Self>> {
         None
     }
+
+    /// A function without source runs for `this`, and may change it.
+    fn runs_for(_me: &mut Interpreter<'p, Self>, _this: &Val<'p, Self>, _function: &str) {}
 
     /// The value of a parameter of a lambda that the call does not give.
     fn missing(_name: &str) -> Option<Val<'p, Self>> {
@@ -1263,6 +1295,10 @@ pub struct Interpreter<'p, L: Library<'p>> {
     catching: usize,
     /// The fields that each file changes, by its address.
     changed: HashMap<*const File, HashMap<&'p str, Change<'p>>>,
+    /// The names of what one file changes in another one, if that is of interest.
+    set_elsewhere: std::cell::OnceCell<HashSet<&'p str>>,
+    /// The property that is followed as a function of its own.
+    own_field: Option<&'p Field>,
     /// Failures after which nothing goes on, since the handler throws again.
     rethrown: Vec<Atom>,
     /// When the function that is followed has ended with an error, if loops are `CAREFUL`.
@@ -1314,6 +1350,8 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         catching: 0,
         thrown: Guard::NEVER,
         changed: HashMap::new(),
+        set_elsewhere: std::cell::OnceCell::new(),
+        own_field: None,
         rethrown: vec![],
         places: HashMap::new(),
         given_away: 0,
@@ -1664,7 +1702,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 let scope = self.top_scope(file, owner, this);
                 self.eval(init, &scope)
             }
-            _ => self.field_value(field, file, owner, &field.name),
+            _ => {
+                self.own_field = Some(field);
+                let value = self.field_value(field, file, owner, &field.name);
+                self.own_field = None;
+                value
+            }
         };
         L::finish(self, None, value);
         self.end(sent, field.span);
@@ -1837,6 +1880,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             ty,
             muted: self.muted,
         })
+    }
+
+    /// Runs the code of `set(value) { ... }` for an object.
+    pub fn run_setter(
+        &mut self,
+        setter: &'p [Stmt],
+        ty: Type<'p>,
+        this: Value<'p, L::Part>,
+        value: Value<'p, L::Part>,
+    ) {
+        if self.depth >= DEPTH {
+            return;
+        }
+        let scope = self.top_scope(ty.file, Some(ty), Some(this));
+        scope.vars.borrow_mut().insert("value".into(), value);
+        self.depth += 1;
+        self.stmts(setter, &scope);
+        self.depth -= 1;
     }
 
     /// What is there if nothing was given.
@@ -2288,6 +2349,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 if let Some(value) = L::call_value(self, &other, &args) {
                     return value;
                 }
+                if let Some(this) = &this {
+                    let text = self.text(&other);
+                    L::runs_for(self, this, &text);
+                }
                 self.opaque(&self.text(&other), None, args, Span::NOWHERE)
             }
         }
@@ -2414,6 +2479,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         let path = std::mem::replace(&mut self.path, alive);
         self.line = last.span;
+        let ends = matches!(&last.kind, StmtKind::Try { .. } if L::WHOLE_TRY);
+        let before = ends.then(|| self.left(scope));
         let value = match &last.kind {
             StmtKind::Expr(e) => self.eval(e, scope),
             StmtKind::If {
@@ -2454,7 +2521,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.stopped(&before, last.span, None);
                 let failed = self.under(fails.clone(), |me| {
                     let inner = me.nested(scope, Kind::Plain);
-                    me.block_value(&handlers[0], &inner)
+                    let value = me.block_value(&handlers[0], &inner);
+                    for handler in handlers[1..].iter().filter(|_| L::WHOLE_TRY) {
+                        let inner = me.nested(scope, Kind::Plain);
+                        me.stmts(handler, &inner);
+                    }
+                    value
                 });
                 choice(fails, failed, normal)
             }
@@ -2463,6 +2535,18 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 Value::Unit
             }
         };
+        if let (StmtKind::Try { finally, .. }, Some(before)) = (&last.kind, before)
+            && !finally.is_empty()
+        {
+            // It runs however the body ends.
+            let after = self.left(scope);
+            self.set_left(scope, before);
+            let inner = self.nested(scope, Kind::Plain);
+            self.stmts(finally, &inner);
+            let last = self.left(scope);
+            let all = after.into_iter().zip(last).map(|(a, b)| a.or(b));
+            self.set_left(scope, all.collect());
+        }
         self.path = path;
         value
     }
@@ -4014,6 +4098,15 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             true => self.changes(file).get(field.name.as_str()).cloned(),
             false => None,
         };
+        if L::FROM_ELSEWHERE && changed.is_none() && can_change && field.getter.is_none() {
+            let is_null = |e: &Expr| matches!(e.kind, ExprKind::Literal(Literal::Null));
+            let known = self
+                .set_elsewhere
+                .get_or_init(|| set_by_owner(self.program));
+            if field.init.as_ref().is_some_and(is_null) || known.contains(field.name.as_str()) {
+                return self.typed(file, field.ty.as_ref(), text);
+            }
+        }
         // `if _db is None: _db = connect()` makes it where it is first needed. What it is
         // then says more than that it is there.
         let makes_it = |me: &Self| {
@@ -4099,8 +4192,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         let scope = self.top_scope(file, ty, this);
         self.depth += 1;
+        let is_own = self.own_field.is_some_and(|own| std::ptr::eq(own, field));
+        let apart = L::APART && !is_own && L::can_send_value(self, file, field);
         // In a script it is followed on its own as well.
-        self.muted += L::SCRIPT as usize;
+        let muted = (L::SCRIPT || apart) as usize;
+        self.muted += muted;
+        let (limit, budget, before) = (self.limit, L::BESIDE.min(left()), left());
+        if apart {
+            self.limit = limit.min(self.steps + L::BESIDE);
+            allow(budget);
+        }
         let value = match (&field.init, &field.getter) {
             (_, Some(body)) => {
                 self.stmts(body, &scope);
@@ -4109,8 +4210,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             (Some(init), _) => self.eval(init, &scope),
             _ => unknown(format!("{} has no value", field.name)),
         };
-        self.muted -= L::SCRIPT as usize;
+        self.muted -= muted;
         self.depth -= 1;
+        if apart {
+            let gave_up = self.steps > self.limit || exhausted();
+            allow(before - (budget - left()));
+            self.limit = limit;
+            if gave_up {
+                return self.typed(file, field.ty.as_ref(), &field.name);
+            }
+        }
         value
     }
 
@@ -4279,7 +4388,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             };
             match self.settle(this.clone()) {
                 Value::Object(o) => {
-                    if let Some(callee) = self.method_for(o.ty, name, &args) {
+                    let own = self.method_for(o.ty, name, &args);
+                    if let Some(callee) = own.filter(|c| L::accepts(self, c, &args)) {
                         let this = Some(Value::Object(o));
                         // An extension that is a member of the class around it.
                         if callee.function.receiver.is_none() {
@@ -4317,14 +4427,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         }
         let mut around = scope.ty.filter(|_| !L::EXPLICIT);
         while let Some(ty) = around {
-            if let Some(callee) = self.names.method(ty, name, args.len()) {
+            let own = self.names.method(ty, name, args.len());
+            if let Some(callee) = own.filter(|c| L::accepts(self, c, &args)) {
                 let this = self.object(ty, "this".into(), false);
                 return self.call(callee, Some(this), args);
             }
             around = ty.outer.map(|id| self.names.types[id]);
         }
         let known = self.names.top_function(scope.file, name, args.len(), false);
-        if let Some(callee) = known {
+        let known = known.filter(|c| Self::is_visible(c, scope.file));
+        if let Some(callee) = known.filter(|c| L::accepts(self, c, &args)) {
             return self.call(callee, None, args);
         }
         if let Some(callee) = self.imported_function(name, args.len(), scope.file) {
@@ -4334,6 +4446,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return self.construct(name, args, scope.file, span);
         }
         L::call_function(self, name, args, scope.file, scope.ty, span)
+    }
+
+    fn is_visible(callee: &Callee, file: &File) -> bool {
+        !L::PRIVATE || !callee.function.is_private || callee.file.path == file.path
     }
 
     /// The method that a call means. Some only differ in the types of their parameters.
@@ -4428,7 +4544,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 .ty
                 .and_then(|t| self.names.method(t, name, args.len()));
             let inside = inside.filter(|c| c.function.receiver.is_some());
-            let top = || self.names.top_function(scope.file, name, args.len(), true);
+            let top = || {
+                let top = self.names.top_function(scope.file, name, args.len(), true);
+                top.filter(|c| Self::is_visible(c, scope.file))
+            };
             if let Some(callee) = inside.or_else(top) {
                 return self.call(callee, Some(object), args);
             }
@@ -4597,7 +4716,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     L::leaves(self, &object);
                 }
                 Value::Symbol(symbol) => L::passes(self, &symbol.text),
-                value if self.is_part(&value) => part = Some(format!("the result of {text}")),
+                value if L::taints(self, &value) => part = Some(format!("the result of {text}")),
                 _ => {}
             }
         }
@@ -4854,6 +4973,24 @@ enum Change<'e> {
     Filled,
     /// Gives it other values.
     Assigned(Vec<&'e Expr>),
+}
+
+/// The names in `Shop.owner = "a"`, in all files.
+fn set_by_owner(program: &Program) -> HashSet<&str> {
+    let mut names = HashSet::new();
+    for file in &program.files {
+        file.each(&mut |node| {
+            if let Node::Stmt(s) = node
+                && let StmtKind::Assign { target, .. } = &s.kind
+                && let ExprKind::Member { object, name, .. } = &target.kind
+                && let ExprKind::Name(owner) = &object.kind
+                && owner.starts_with(char::is_uppercase)
+            {
+                names.insert(name.as_str());
+            }
+        });
+    }
+    names
 }
 
 /// The names of fields that the code of a file changes.

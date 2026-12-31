@@ -221,6 +221,11 @@ impl Statements for Statement {
     fn notes(&self, yes: &BTreeSet<Atom>, _dialect: report::Dialect) -> Vec<String> {
         // Without a round there is nothing to mix.
         let has_round = |e: &Expr| matches!(e, Expr::Each(_));
+        if query::is_set_in_rounds(&self.query) {
+            let note = "each round of a loop can set another column, and one statement has all \
+                        of them";
+            return vec![note.into()];
+        }
         if !query::is_mixed(&self.query) {
             return vec![];
         }

@@ -34,6 +34,46 @@ pub fn known(text: &str) -> String {
     String::from_utf8(bytes).expect("only whole characters were moved")
 }
 
+/// What stands for `get` between two values, which the grammar takes for the getter of a
+/// property: `val id = Orders.insert { ... } get Orders.id`. Everybody who uses Exposed can
+/// write that, so only their files are changed.
+const GET: &str = "gEt";
+
+pub fn with_get(text: &str) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    if text.contains("org.jetbrains.exposed") {
+        for (at, _) in text.match_indices(" get ") {
+            let line = text[..at].rfind('\n').map_or(0, |end| end + 1);
+            let own = &text[line..at];
+            // The tree does not know what is a text, since it is wrong here.
+            let quotes = own.replace("\\\"", "").matches('"').count();
+            let is_text = quotes % 2 == 1 || text[..at].matches("\"\"\"").count() % 2 == 1;
+            let is_comment = own.contains("//") || own.trim_start().starts_with('*');
+            let before = own.trim_end().chars().last();
+            let after = text[at + 5..].trim_start_matches(' ').chars().next();
+            let is_name = |c: char| c.is_alphanumeric() || c == '_';
+            let is_between = before.is_some_and(|c| is_name(c) || matches!(c, '}' | ')' | ']'))
+                && after.is_some_and(|c| is_name(c) || c == '(');
+            if is_between && !is_text && !is_comment {
+                bytes[at + 1..at + 4].copy_from_slice(GET.as_bytes());
+            }
+        }
+        // `get("/orders") { ... }` on the line below a variable is no getter, which is
+        // always `get()`.
+        for (at, _) in text.match_indices("\n") {
+            let start = at + 1 + text[at + 1..].len() - text[at + 1..].trim_start().len();
+            let rest = text[start..].strip_prefix("get").unwrap_or("");
+            let is_call = rest
+                .strip_prefix('(')
+                .is_some_and(|args| !args.trim_start().starts_with(')'));
+            if is_call || rest.starts_with('.') || rest.starts_with('<') {
+                bytes[start..start + 3].copy_from_slice(GET.as_bytes());
+            }
+        }
+    }
+    String::from_utf8(bytes).expect("one word was changed")
+}
+
 pub fn file(s: &Source, root: Node) -> File {
     let mut file = File {
         path: s.path.into(),
@@ -68,6 +108,9 @@ pub fn file(s: &Source, root: Node) -> File {
 
 /// Without the backticks around a name such as `` `in` ``.
 fn name_text(text: &str) -> String {
+    if text == GET {
+        return "get".into();
+    }
     dotted(text).replace('`', "")
 }
 
