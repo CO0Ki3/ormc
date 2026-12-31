@@ -112,8 +112,10 @@ pub fn unread(program: &Program) -> Option<String> {
 
 /// More conditions than this give too many statements to list.
 const LIST: usize = 4;
+/// More statements than this are shown as one whose parts have conditions, if there is one.
+const FORMS: usize = 4;
 /// More than this are too many to try.
-const TRY: usize = 8;
+pub const TRY: usize = 8;
 /// Steps to put the conditions of two ways together.
 const WORK: usize = 100_000;
 
@@ -127,6 +129,8 @@ pub struct Variant {
     /// How often it is sent, in words, if that is not once.
     pub first: String,
     pub statement: Statement,
+    /// When the parts are there that have a number in it.
+    pub parts: Vec<String>,
     /// What follows it, in this order.
     pub then: Vec<Load>,
     pub notes: Vec<String>,
@@ -268,13 +272,10 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let variants = found
         .into_iter()
         .map(|(mut guard, statement, key, mut is_open)| {
-            if is_many && guard.cases(&order).is_none() && guard.steps(&order).is_none() {
-                // Nobody can use all of it, so it is one case of many.
-                let mut atoms = BTreeSet::new();
-                guard.atoms(&mut atoms);
-                let yes = extreme(&guard, &atoms, false);
-                guard = all_of(&atoms, &yes);
-                is_open = true;
+            if is_many {
+                let (own, is_part) = usable(&guard, &order);
+                guard = own;
+                is_open |= is_part;
             }
             let (when, guard) = match single || guard == Guard::ALWAYS {
                 true => (String::new(), Guard::ALWAYS),
@@ -288,6 +289,7 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
                 when,
                 guard,
                 is_open,
+                parts: vec![],
                 first: firsts.remove(&key).unwrap_or_default(),
                 then: then.remove(&key).unwrap_or_default(),
                 notes: notes.remove(&key).into_iter().flatten().collect(),
@@ -297,6 +299,67 @@ pub fn variants(sent: &[&Sent], dialect: Dialect) -> (Vec<Variant>, Asked) {
     let variants = variants.collect();
     let atoms = order;
     (variants, Asked { atoms, too_many })
+}
+
+/// A condition that nobody can use all of is one case of many. Then it is sent in other cases
+/// as well.
+pub fn usable(guard: &Guard, order: &[Atom]) -> (Guard, bool) {
+    if guard.cases(order).is_some() || guard.steps(order).is_some() {
+        return (guard.clone(), false);
+    }
+    let mut atoms = BTreeSet::new();
+    guard.atoms(&mut atoms);
+    let yes = extreme(guard, &atoms, false);
+    (all_of(&atoms, &yes), true)
+}
+
+/// The queries of a place that have many forms, each as one statement, and all others. If one
+/// of many forms cannot be such a statement, none is.
+pub fn split<'a>(all: &[&'a Sent], dialect: Dialect) -> (Vec<Sent>, Vec<&'a Sent>) {
+    let is_long = |sent: &[&Sent]| {
+        let (variants, asked) = variants(sent, dialect);
+        variants.len() > FORMS || asked.too_many.is_some()
+    };
+    let (mut forms, mut others): (Vec<Sent>, Vec<&Sent>) = (vec![], vec![]);
+    let is_from_file = all.iter().any(|one| one.query.text().is_some());
+    if !is_from_file && !is_long(all) {
+        return (forms, all.to_vec());
+    }
+    for one in all {
+        let is_form = match one.query.text() {
+            Some(text) => !text.is_whole() && one.guard.possible(),
+            None => is_long(&[one]),
+        };
+        if !is_form {
+            others.push(one);
+            continue;
+        }
+        let Some(form) = crate::oir::sql::form(one, all, dialect) else {
+            return (vec![], all.to_vec());
+        };
+        forms.push(form);
+    }
+    (forms, others)
+}
+
+/// A query that is one statement with all its forms.
+fn whole(form: &Sent) -> Option<Variant> {
+    let text = form.query.text()?;
+    let when = |guard: &Guard| match *guard == Guard::ALWAYS {
+        true => String::new(),
+        false => guard.brief(text.order()),
+    };
+    let (statement, then, parts) = text.show();
+    Some(Variant {
+        when: when(&form.guard),
+        guard: form.guard.clone(),
+        is_open: text.is_open(),
+        first: form.query.first(&BTreeSet::new(), Dialect::MySql),
+        statement,
+        parts: parts.iter().map(when).collect(),
+        then,
+        notes: text.all_notes(),
+    })
 }
 
 /// Exactly these answers to the questions.
@@ -311,7 +374,7 @@ fn all_of(atoms: &BTreeSet<Atom>, yes: &BTreeSet<Atom>) -> Guard {
 }
 
 /// The questions that can still change a statement when it is sent.
-fn shape(one: &Sent) -> BTreeSet<Atom> {
+pub fn shape(one: &Sent) -> BTreeSet<Atom> {
     let mut shape = BTreeSet::new();
     let mut seen = HashSet::new();
     one.query.guards(&mut |guard| {
@@ -324,12 +387,23 @@ fn shape(one: &Sent) -> BTreeSet<Atom> {
 
 /// Answers that do not contradict each other or the condition of the query. What is null
 /// is mostly not asked for, so `much` says no to that and yes to everything else.
-fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
+pub fn extreme(guard: &Guard, atoms: &BTreeSet<Atom>, much: bool) -> BTreeSet<Atom> {
+    closest(guard, atoms, |atom| {
+        matches!(atom.test, Test::Null | Test::Undefined) != much
+    })
+}
+
+/// The same with other wishes, of which as many come true as can, from the first on.
+pub fn closest(
+    guard: &Guard,
+    atoms: &BTreeSet<Atom>,
+    wish: impl Fn(&Atom) -> bool,
+) -> BTreeSet<Atom> {
     let mut rest = guard.clone();
     let mut given = vec![];
     let mut yes = BTreeSet::new();
     for atom in atoms {
-        let wanted = matches!(atom.test, Test::Null | Test::Undefined) != much;
+        let wanted = wish(atom);
         let is = Guard::from(atom.clone());
         let after = rest.after(&given, &is, wanted).filter(Guard::possible);
         let answer = after.is_some() == wanted;
@@ -505,23 +579,35 @@ fn calls_together(calls: &[Vec<&Sent>], program: &Program, dialect: Dialect) -> 
 /// at the place itself goes without it, if the report gives that elsewhere.
 fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>) -> (String, bool) {
     let mut out = String::new();
-    let (variants, asked) = variants(all, dialect);
-    let statements = variants.iter().flat_map(|v| {
+    if let Some(head) = all[0].query.head() {
+        let _ = writeln!(out, "  {head}");
+    }
+    let (forms, others) = split(all, dialect);
+    let mut found: Vec<Variant> = forms.iter().filter_map(whole).collect();
+    let (mut hidden, mut more) = (0..0, None);
+    if !others.is_empty() {
+        let (variants, asked) = variants(&others, dialect);
+        if variants.len() > 1 << LIST {
+            // Only the first and the last are shown.
+            hidden = found.len() + 1..found.len() + variants.len() - 1;
+            more = Some(format!("and {} more", hidden.len()));
+        }
+        if let Some(conditions) = asked.too_many {
+            more = Some(format!("and more, depending on {conditions} conditions"));
+        }
+        found.extend(variants);
+    }
+    let statements = found.iter().flat_map(|v| {
         let loads = v.then.iter().map(|load| &load.statement);
         std::iter::once(&v.statement).chain(loads)
     });
     let holes: Vec<_> = statements.flat_map(|s| &s.holes).collect();
     let is_partly = !holes.is_empty();
-    let shown = if variants.len() > 1 << LIST {
-        2
-    } else {
-        variants.len()
-    };
-    if let Some(head) = all[0].query.head() {
-        let _ = writeln!(out, "  {head}");
-    }
     let mut before: &[Load] = &[];
-    for variant in ends(&variants, shown) {
+    for (n, variant) in found.iter().enumerate() {
+        if hidden.contains(&n) {
+            continue;
+        }
         let open = if variant.is_open {
             ", or in other cases"
         } else {
@@ -534,6 +620,9 @@ fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>)
             let _ = writeln!(out, "  {}", variant.first);
         }
         let _ = writeln!(out, "  {}", variant.statement.sql);
+        for (n, when) in variant.parts.iter().enumerate() {
+            let _ = writeln!(out, "    [{}] if {when}", n + 1);
+        }
         if !variant.then.is_empty() && variant.then == before {
             let _ = writeln!(out, "  then the same as above");
             continue;
@@ -544,14 +633,12 @@ fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>)
         }
         before = &variant.then;
     }
-    let notes: BTreeSet<_> = variants.iter().flat_map(|v| &v.notes).collect();
+    let notes: BTreeSet<_> = found.iter().flat_map(|v| &v.notes).collect();
     for note in notes {
         let _ = writeln!(out, "  note: {note}");
     }
-    if let Some(conditions) = asked.too_many {
-        let _ = writeln!(out, "  and more, depending on {conditions} conditions");
-    } else if shown < variants.len() {
-        let _ = writeln!(out, "  and {} more", variants.len() - shown);
+    if let Some(more) = more {
+        let _ = writeln!(out, "  {more}");
     }
     let mut told = HashSet::new();
     for (why, span) in holes {
@@ -564,18 +651,6 @@ fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>)
         };
     }
     (out, is_partly)
-}
-
-/// All, or the first and the last.
-fn ends(variants: &[Variant], shown: usize) -> Vec<&Variant> {
-    if shown == variants.len() {
-        return variants.iter().collect();
-    }
-    variants
-        .first()
-        .into_iter()
-        .chain(variants.last())
-        .collect()
 }
 
 #[cfg(test)]

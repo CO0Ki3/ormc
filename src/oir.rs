@@ -8,6 +8,7 @@
 //! docs/oir.md describes the language.
 
 pub mod order;
+mod parts;
 pub mod prog;
 pub mod sql;
 mod text;

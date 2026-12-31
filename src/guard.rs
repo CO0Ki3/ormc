@@ -685,7 +685,7 @@ pub fn clash(a: &Atom, b: &Atom) -> bool {
 }
 
 /// Whether yes to the first question means yes to the second.
-fn implies(a: &Atom, b: &Atom) -> bool {
+pub fn implies(a: &Atom, b: &Atom) -> bool {
     a.subject == b.subject && Kind::of(a).implies(Kind::of(b))
 }
 

@@ -261,7 +261,7 @@ fn every_part_of_a_statement_has_a_form() {
 }
 
 #[test]
-fn a_file_by_hand_gives_every_statement() {
+fn a_file_by_hand_gives_one_statement_with_its_parts() {
     let text = r#"
 # Written by hand, as a tool for another ORM would do it.
 oir 1
@@ -279,14 +279,9 @@ file Orders = "Shop/OrderQueries.cs"
 }"#;
     let expected = "\
 Shop/OrderQueries.cs:42 OrderQueries.Search
-  if email != null && status != PAID && status != SENT
-  SELECT o.id FROM orders AS o JOIN customers AS c ON c.id = o.customer_id WHERE c.email = ? ORDER BY o.id DESC
-  if email == null && status != PAID && status != SENT
-  SELECT o.id FROM orders AS o ORDER BY o.id DESC
-  if email != null && status == PAID || email != null && status == SENT
-  SELECT o.id FROM orders AS o JOIN customers AS c ON c.id = o.customer_id WHERE c.email = ? AND o.status = ? ORDER BY o.id DESC
-  if email == null && status == PAID || email == null && status == SENT
-  SELECT o.id FROM orders AS o WHERE o.status = ? ORDER BY o.id DESC
+  SELECT o.id FROM orders AS o [1: JOIN customers AS c ON c.id = o.customer_id] WHERE [1: c.email = ?] AND [2: o.status = ?] ORDER BY o.id DESC
+    [1] if email != null
+    [2] if status == PAID || status == SENT
 
 1 queries, 0 of them with parts that are not understood
 ";
@@ -324,7 +319,12 @@ sql.statement find {
   text "b" when holds(email, `email.startsWith("a")`)
 }"#;
     let without = by_hand.replace("holds(email, ", "(");
-    let count = |text: &str| reported(text).matches("\n  if ").count();
+    // Nothing starts with something and is null.
+    let count = |text: &str| {
+        let input = input(text).unwrap();
+        let sent: Vec<&Sent> = input.found.sent.iter().collect();
+        crate::report::variants(&sent, Dialect::MySql).0.len()
+    };
     assert_eq!((count(&text), count(by_hand)), (3, 3));
     assert_eq!(count(&without), 4);
 }

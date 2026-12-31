@@ -1,11 +1,14 @@
 //! The dialect `sql`: statements as text in pieces, some of which depend on a condition.
 
+use super::parts::{Parts, parts};
 use super::{Arg, Given, Kind, Op, Result, SAFE, Term, wrong};
 use crate::eval::{Sent, Statements};
-use crate::guard::{Atom, Guard, InFile, Test, add_new};
+use crate::guard::{Atom, Guard, InFile, Test, add_new, in_order};
 use crate::hibernate::{FLUSH, NOTE};
 use crate::program::{Program, Span};
-use crate::report::{Asked, Dialect, Found, Load, Statement, is_alone, is_many, places, variants};
+use crate::report::{
+    Asked, Dialect, Found, Load, Statement, is_alone, is_many, places, split, usable, variants,
+};
 use std::collections::BTreeSet;
 
 /// A statement of a file, of which all is known but the answers to its questions.
@@ -35,8 +38,8 @@ pub struct Text {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Piece {
-    guard: Guard,
-    kind: PieceKind,
+    pub guard: Guard,
+    pub kind: PieceKind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +64,7 @@ struct Then {
     pieces: Vec<Piece>,
 }
 
-fn comment(why: &str) -> String {
+pub(super) fn comment(why: &str) -> String {
     format!("/* unknown: {} */", why.replace("*/", "* /"))
 }
 
@@ -110,9 +113,60 @@ pub(super) fn join(pieces: &[Piece], yes: &BTreeSet<Atom>) -> Statement {
     all
 }
 
+fn guards(pieces: &[Piece], see: &mut dyn FnMut(&Guard)) {
+    for piece in pieces {
+        see(&piece.guard);
+        if let PieceKind::List(_, _, inner) = &piece.kind {
+            guards(inner, see);
+        }
+    }
+}
+
+/// All forms at once. A part that is not always there stands in brackets, with the number of
+/// its condition. What is not understood goes to `holes`.
+fn show(pieces: &[Piece], known: &mut Vec<Guard>, holes: &mut Vec<(String, Span)>) -> String {
+    let mut out = String::new();
+    for Piece { guard, kind } in pieces {
+        let text = match kind {
+            PieceKind::Text(sql, _) => sql.clone(),
+            PieceKind::Hole { why, span, shown } => {
+                holes.push((why.clone(), *span));
+                shown.clone().unwrap_or_else(|| comment(why))
+            }
+            PieceKind::List(start, between, inner) => {
+                let inner = inner.iter().map(std::slice::from_ref);
+                let inner: Vec<_> = inner.map(|one| show(one, known, holes)).collect();
+                format!("{start}{}", inner.join(between))
+            }
+        };
+        if *guard == Guard::ALWAYS || text.is_empty() {
+            out += &text;
+            continue;
+        }
+        let at = known.iter().position(|one| one == guard);
+        let at = at.unwrap_or_else(|| {
+            known.push(guard.clone());
+            known.len() - 1
+        });
+        let bare = text.trim_start();
+        let space = &text[..text.len() - bare.len()];
+        out += &format!("{space}[{}: {bare}]", at + 1);
+    }
+    out
+}
+
 impl Statements for Text {
     fn atoms(&self, out: &mut BTreeSet<Atom>) {
         out.extend(self.order.iter().cloned());
+    }
+
+    fn guards(&self, see: &mut dyn FnMut(&Guard)) {
+        guards(&self.pieces, see);
+        for then in &self.then {
+            see(&then.guard);
+            guards(&then.pieces, see);
+        }
+        self.notes.iter().for_each(|(guard, _)| see(guard));
     }
 
     fn write(&self, yes: &BTreeSet<Atom>, _: Dialect) -> Statement {
@@ -178,6 +232,30 @@ impl Text {
     pub fn is_alone(&self) -> bool {
         self.is_alone
     }
+
+    /// The statement with all its parts and what follows it, and the conditions by their
+    /// number in them.
+    pub fn show(&self) -> (Statement, Vec<Load>, Vec<Guard>) {
+        let mut known = vec![];
+        let mut one = |pieces: &[Piece]| {
+            let mut holes = vec![];
+            let sql = show(pieces, &mut known, &mut holes);
+            let params = vec![];
+            Statement { sql, params, holes }
+        };
+        let statement = one(&self.pieces);
+        let then = self.then.iter().map(|then| Load {
+            when: then.when.clone(),
+            statement: one(&then.pieces),
+        });
+        let then = then.collect();
+        (statement, then, known)
+    }
+
+    /// Those of all forms.
+    pub fn all_notes(&self) -> Vec<String> {
+        self.notes.iter().map(|(_, note)| note.clone()).collect()
+    }
 }
 
 // ---- from queries to statements
@@ -206,10 +284,78 @@ pub fn lower(found: &Found, dialect: Dialect) -> Found {
     }
 }
 
+/// A query with many forms as one statement whose parts have conditions, if there is one. It
+/// is one of those of a place.
+pub fn form(one: &Sent, place: &[&Sent], dialect: Dialect) -> Option<Sent> {
+    let sent = |guard: Guard, text: Text| Sent {
+        function: one.function.clone(),
+        span: one.span,
+        guard,
+        query: Box::new(text),
+    };
+    if let Some(text) = one.query.text() {
+        return Some(sent(one.guard.clone(), text.clone()));
+    }
+    let call = one.query.call().map(String::from);
+    if call.as_deref() == Some(NOTE) {
+        return None;
+    }
+    let mut atoms = BTreeSet::new();
+    one.query.atoms(&mut atoms);
+    one.guard.atoms(&mut atoms);
+    let order = in_order(&atoms);
+    let Parts {
+        pieces,
+        first,
+        loads,
+        notes,
+    } = parts(one, dialect)?;
+    let (guard, is_open) = usable(&one.guard, &order);
+    let then = loads.into_iter().map(|load| Then {
+        guard: Guard::ALWAYS,
+        when: load.when,
+        pieces: self::pieces(load.statement),
+    });
+    let flush = one.query.head().map(String::from);
+    let text = Text {
+        dialect: Some(dialect),
+        order,
+        too_many: None,
+        is_open,
+        call: call.filter(|_| flush.is_none()),
+        is_alone: is_alone(place),
+        flush,
+        times: first,
+        pieces,
+        then: then.collect(),
+        notes: notes.into_iter().map(|n| (Guard::ALWAYS, n)).collect(),
+    };
+    Some(sent(guard, text))
+}
+
 pub(super) const TOO_LARGE: &str = "a condition that is too large to write";
 
 /// What one place in the code can send, as the next in the file.
 fn cases(all: &[&Sent], dialect: Dialect, file: &mut InFile) -> Vec<(Guard, Text)> {
+    let (forms, others) = split(all, dialect);
+    let mut out = vec![];
+    for form in &forms {
+        if let Some(text) = form.query.text() {
+            file.add(&text.order);
+            if form.guard.cases(&text.order).is_none() && !file.can_have(&form.guard, SAFE) {
+                return listed(all, dialect, file);
+            }
+            out.push((form.guard.clone(), text.clone()));
+        }
+    }
+    if !others.is_empty() {
+        out.extend(listed(&others, dialect, file));
+    }
+    out
+}
+
+/// Each case as its own statement.
+fn listed(all: &[&Sent], dialect: Dialect, file: &mut InFile) -> Vec<(Guard, Text)> {
     // Those that nobody could read, by their number.
     let mut large = BTreeSet::new();
     loop {
@@ -379,7 +525,7 @@ pub(super) fn pieces(statement: Statement) -> Vec<Piece> {
 
 /// Where a line starts in a long statement. Longer words stand before those that they start
 /// with.
-const CLAUSES: &str = "from|inner join|left join|left outer join|right join|full join|\
+pub(super) const CLAUSES: &str = "from|inner join|left join|left outer join|right join|full join|\
     full outer join|cross join|join|where|group by|having|order by|limit|offset|fetch first|\
     union|set|values|returning|on conflict|on duplicate key|for update|select";
 /// A statement up to this length needs no lines.
