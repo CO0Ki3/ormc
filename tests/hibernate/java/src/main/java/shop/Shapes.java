@@ -309,6 +309,32 @@ public class Shapes {
             .fetch();
     }
 
+    public void joinOnlyForAnotherOn() {
+        q.selectFrom(orderLine).join(orderLine.order, order).join(review).on(review.id.eq(order.id)).fetch();
+    }
+
+    public void leftJoinOnlyForAnotherOn() {
+        q.selectFrom(orderLine).leftJoin(orderLine.order, order).leftJoin(review).on(review.id.eq(order.id)).fetch();
+    }
+
+    public void joinOfEntityOnEntity() {
+        q.selectFrom(orderLine).join(orderLine.order, order).join(profile).on(profile.customer.eq(order.customer)).fetch();
+    }
+
+    public void joinOfEntityOnJoined() {
+        q.selectFrom(order).join(order.customer, customer).leftJoin(profile).on(profile.customer.eq(customer)).fetch();
+    }
+
+    public void joinOfEntityOnIdOfJoined() {
+        q.selectFrom(order).join(order.customer, customer).leftJoin(profile).on(profile.customer.id.eq(customer.id)).where(customer.name.eq("a")).fetch();
+    }
+
+    public void subqueryInOn() {
+        q.selectFrom(order).join(order.customer, customer)
+            .on(JPAExpressions.selectOne().from(profile).where(profile.id.eq(customer.id)).exists())
+            .fetch();
+    }
+
     public void notOfAnd() {
         q.selectFrom(order).where(order.id.eq(1L).and(order.id.eq(2L)).not().and(order.id.eq(3L).or(order.id.eq(4L)).not())).fetch();
     }

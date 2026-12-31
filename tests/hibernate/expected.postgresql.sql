@@ -193,6 +193,12 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.id>?
 -- Shapes.joinManyOnId
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join order_line l1_0 on o1_0.id=l1_0.order_id and l1_0.id>? and l1_0.order_id<?
+-- Shapes.joinOfEntityOnEntity
+select ol1_0.id,ol1_0.created_at,ol1_0.order_id,ol1_0.quantity,ol1_0.sku,ol1_0.unit_price from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id join profile p1_0 on p1_0.customer_id=o1_0.buyer_id
+-- Shapes.joinOfEntityOnIdOfJoined
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id left join profile p1_0 on p1_0.customer_id=o1_0.buyer_id where c1_0.full_name=?
+-- Shapes.joinOfEntityOnJoined
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id left join profile p1_0 on p1_0.customer_id=c1_0.id
 -- Shapes.joinOfJoin
 select ol1_0.id from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.joinOnAnds
@@ -205,6 +211,8 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and (o1_0.buyer_id<>o1_0.id or o1_0.buyer_id is null)
 -- Shapes.joinOnTheEntityItself
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.id=c1_0.id and c1_0.id is not null
+-- Shapes.joinOnlyForAnotherOn
+select ol1_0.id,ol1_0.created_at,ol1_0.order_id,ol1_0.quantity,ol1_0.sku,ol1_0.unit_price from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id join review r1_0 on (r1_0.deleted_at is null and r1_0.hidden = false) and r1_0.id=ol1_0.order_id
 -- Shapes.joinUnused
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.joinWithoutAlias
@@ -229,6 +237,8 @@ select p1_0.weight from parcel p1_0
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.full_name=?
 -- Shapes.leftJoinOnId
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id and o1_0.buyer_id>? where c1_0.id<?
+-- Shapes.leftJoinOnlyForAnotherOn
+select ol1_0.id,ol1_0.created_at,ol1_0.order_id,ol1_0.quantity,ol1_0.sku,ol1_0.unit_price from order_line ol1_0 left join review r1_0 on (r1_0.deleted_at is null and r1_0.hidden = false) and r1_0.id=ol1_0.order_id
 -- Shapes.leftJoinOnlyId
 select c1_0.id from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.leftJoinOnlyOn
@@ -405,6 +415,8 @@ select p1_0.id from payment p1_0 where p1_0.kind=?
 update payment cp1_0 set amount=? where cp1_0.id=? and cp1_0.kind='CARD'
 -- Shapes.startsWithPath
 select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip from customers c1_0 where c1_0.email like (c1_0.full_name||?) escape '!' and c1_0.email like ((?||c1_0.full_name)||?) escape '!'
+-- Shapes.subqueryInOn
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and exists(select 1 from profile p1_0 where p1_0.customer_id=c1_0.id)
 -- Shapes.template
 select date_format(o1_0.placed_at,?) from orders o1_0
 -- Shapes.templateCondition
