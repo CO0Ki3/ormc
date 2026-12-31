@@ -20,6 +20,11 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
                     }
                     self.path = path;
                 }
+                // What is left out cannot be when the query is sent, so it is no case of its
+                // own.
+                if let Some((guard, _)) = out.last_mut() {
+                    *guard = Guard::ALWAYS;
+                }
                 Sql::Choice(out)
             }
             Value::Unit if role == Role::Bound => Sql::Param("undefined".into()),

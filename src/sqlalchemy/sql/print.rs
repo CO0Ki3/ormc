@@ -416,7 +416,7 @@ impl Printer<'_> {
                 }
                 match name {
                     Name::Fixed(name) if name.is_empty() => {
-                        self.text("/* unknown: the name of the table */");
+                        self.hole("the name of the table", Span::NOWHERE);
                     }
                     name => self.name(name),
                 }
@@ -494,7 +494,9 @@ impl Printer<'_> {
         let dialect = self.dialect;
         match e {
             Expr::Column { of, name, .. } => {
-                if let Some((schema, table)) = of {
+                // A table without a name has a hole where it is taken from.
+                let is_known = |table: &Name| !matches!(table, Name::Fixed(n) if n.is_empty());
+                if let Some((schema, table)) = of.as_ref().filter(|(_, t)| is_known(t)) {
                     if let Some(schema) = schema {
                         self.out += &self.quoted(schema);
                         self.text(".");

@@ -1,5 +1,5 @@
 /** Queries that depend on what ran before them: rounds of a loop, failures, and what was added later. */
-import { and, desc, eq, gt, gte, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, between, desc, eq, gt, gte, inArray, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
 import { db, type Db } from '#db';
 import { customers, orders, reviews } from '#schema';
 import { failNext } from '../sent.ts';
@@ -135,4 +135,17 @@ export async function questionsAboutOneList(ids: number[]) {
   if (ids.some((id) => id > 5)) return;
   if (ids.some((id) => id > 1)) await db.delete(orders).where(eq(orders.id, 1));
   await db.select({ id: orders.id }).from(orders).orderBy(desc(orders.id));
+}
+
+// Other than in a text or for `like`, where Drizzle leaves out the parameter and no database takes the rest.
+export async function undefinedForAnOperator(name?: string) {
+  await db.select({ id: customers.id }).from(customers).where(eq(customers.name, name as string));
+  await db.select({ id: customers.id }).from(customers).where(and(ne(customers.name, name as string), eq(customers.id, 1)));
+  await db.select({ id: customers.id }).from(customers).where(between(customers.name, name as string, 'z'));
+  await db.select({ id: customers.id }).from(customers).where(inArray(customers.name, [name as string, 'b']));
+}
+
+export async function undefinedOfAMissingRow() {
+  const rows = await db.select({ id: orders.id }).from(orders);
+  await db.delete(reviews).where(eq(reviews.orderId, rows[0]?.id as number));
 }

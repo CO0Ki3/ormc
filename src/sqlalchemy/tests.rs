@@ -421,6 +421,31 @@ fn a_session_that_does_not_flush_writes_once() {
     assert_eq!(updates(maker, body), [both]);
 }
 
+/// It says that whoever takes it has a name, and is no table itself.
+#[test]
+fn a_mixin_without_a_name_is_no_table() {
+    let text = format!(
+        "{MODELS}
+class Named:
+    __tablename__ = None
+    id = Column(Integer, primary_key=True)
+class Tag(Base, Named):
+    __tablename__ = 'tags'
+    label = Column(String)
+def f(session):
+    session.query(Tag).all()
+def g(session):
+    session.execute(select(columns=[Tag.__table__.c.id], from_obj=Tag.__table__).distinct())
+"
+    );
+    let program = program(&[("shop.py".into(), text)]);
+    let ours = ours(&program, Dialect::MySql);
+    let one = |name: &str| ours[name].iter().next().unwrap().as_str();
+    let sql = "SELECT tags.label AS tags_label, tags.id AS tags_id FROM tags";
+    assert_eq!(one("shop.f"), sql);
+    assert_eq!(one("shop.g"), "SELECT DISTINCT tags.id FROM tags");
+}
+
 #[test]
 fn a_method_of_a_model_changes_its_own_row() {
     let text = format!(

@@ -257,4 +257,16 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @Query(value = "select * from orders where status = :status", nativeQuery = true)
     List<Order> nativeSql(@Param("status") String status);
+
+    @Query(value = "select * from orders where status like %:status%", nativeQuery = true)
+    List<Order> nativeLikeBoth(@Param("status") String status);
+
+    @Query(value = "select * from orders where status like :status% or status like %?#{'x'}", nativeQuery = true)
+    List<Order> nativeLikeStart(@Param("status") String status);
+
+    @Query(value = "select * from orders where status like %?1% and id > ?2 and status like '%a%'", nativeQuery = true)
+    List<Order> nativeLikeByNumber(String status, Long id);
+
+    @Query(value = "select * from orders where status like concat('%', :status, '%')", nativeQuery = true)
+    List<Order> nativeLikeConcat(@Param("status") String status);
 }

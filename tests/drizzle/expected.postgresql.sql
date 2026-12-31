@@ -359,6 +359,14 @@ delete from "orders" where "orders"."note" is null
 -- state.transactionInTransaction
 delete from "orders" where "orders"."id" = $1
 delete from "reviews" where "reviews"."order_id" = $1
+-- state.undefinedForAnOperator
+select "id" from "customers" where "customers"."full_name" = $1
+select "id" from "customers" where "customers"."full_name" between $1 and $2
+select "id" from "customers" where "customers"."full_name" in ($1, $2)
+select "id" from "customers" where ("customers"."full_name" <> $1 and "customers"."id" = $2)
+-- state.undefinedOfAMissingRow
+delete from "reviews" where "reviews"."order_id" = $1
+select "id" from "orders"
 -- OrderRepository.findOne
 select "id" from "orders" where "orders"."id" = $1 order by "orders"."id" desc limit $2
 -- OrderRepository.newestOf

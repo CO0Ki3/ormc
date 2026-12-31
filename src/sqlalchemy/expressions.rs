@@ -730,8 +730,15 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                         let items = self.lists[*id].clone().into_iter();
                         items.map(|(_, v)| (None, v)).collect()
                     }
-                    _ => args.clone(),
+                    _ => match named(&args, "columns") {
+                        Some(Value::List(id)) => {
+                            let items = self.lists[*id].clone().into_iter();
+                            items.map(|(_, v)| (None, v)).collect()
+                        }
+                        _ => args.clone(),
+                    },
                 };
+                let from = named(&args, "from_obj").cloned();
                 let columns = self.columns(&items, span);
                 let mut q = Query::default().with(always.clone(), start(Verb::Select), span);
                 q = q.with(always.clone(), Kind::Mark(self.library.number()), span);
@@ -740,7 +747,15 @@ impl<'p> Interpreter<'p, SqlAlchemy<'p>> {
                     let e = self.condition(whereclause, span);
                     q = q.with(Guard::ALWAYS, Kind::Where(e), span);
                 }
-                query(q)
+                let Some(from) = from else {
+                    return query(q);
+                };
+                let all = match from {
+                    Value::List(id) => self.lists[id].iter().map(|(_, v)| v.clone()).collect(),
+                    one => vec![one],
+                };
+                let all = all.into_iter().map(|v| (None, v)).collect();
+                self.query_call(q, "select_from", all, span)
             }
             "insert" | "update" | "delete" => {
                 let verb = match name {

@@ -1092,5 +1092,13 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 update orders o1_0 set status=?,placed_at=null where o1_0.id in (?,?)
 -- OrderRepository.jpqlWithoutSelect
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id order by case when (c1_0.full_name) is null then 1 else 0 end,c1_0.full_name,o1_0.id
+-- OrderRepository.nativeLikeBoth
+select * from orders where status like ?
+-- OrderRepository.nativeLikeByNumber
+select * from orders where status like ? and id > ? and status like '%a%'
+-- OrderRepository.nativeLikeConcat
+select * from orders where status like concat('%', ?, '%')
+-- OrderRepository.nativeLikeStart
+select * from orders where status like ? or status like ?
 -- OrderRepository.nativeSql
 select * from orders where status = ?

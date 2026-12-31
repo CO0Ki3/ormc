@@ -749,6 +749,15 @@ too many.
 - **An object that everybody uses starts as nobody left it.** `new App()` outside of functions
   has null in a field, but when a function runs, somebody has called `app.start()`.
 
+### A SQL parser as a reader
+
+Tests compare with what real ORMs send, and public repositories only show what changes. Neither
+sees a statement that was always wrong. So a SQL parser reads what `--format sql` gives for all
+repositories. Of 140,000 statements it could not read some 2,300, most of them for another
+database than the one it was told. The others showed mistakes that nothing had said:
+`like %?%` in native queries of Spring, a mixin of SQLAlchemy that was taken for a table, and
+statements of Drizzle for cases in which the code has failed before.
+
 ### Time and memory
 
 26 repositories took more than four minutes, and some of those several gigabytes. Counting

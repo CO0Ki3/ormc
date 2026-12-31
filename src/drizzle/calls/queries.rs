@@ -244,7 +244,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
                         Sql::Hole(format!("the table {}", self.text(&table)), span)
                     }
                     Value::Choice(_) | Value::Part(_) | Value::Unknown(_) => {
-                        self.sql_of(table, Role::Operand, span)
+                        self.operand(table, span)
                     }
                     table => Sql::Hole(format!("the table {}", self.text(table)), span),
                 };
@@ -376,7 +376,7 @@ impl<'p> Interpreter<'p, Drizzle<'p>> {
                 Sql::Hole("a query without a name as a table".into(), span)
             }
             Value::Symbol(s) => Sql::Hole(format!("the table {}", s.text), span),
-            value => self.sql_of(value, Role::Operand, span),
+            value => self.operand(value, span),
         }
     }
 

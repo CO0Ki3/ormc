@@ -205,7 +205,7 @@ ormc does not report, and gives no hole for:
   fetch the same association somewhere, all were right.
 - Only version 6.6.4 is recorded. If a project uses 5 or 7, ormc says at the top of the report
   that aliases, joins and loads can differ.
-- [tests/hibernate](../tests/hibernate) calls 436 queries with all combinations of
+- [tests/hibernate](../tests/hibernate) calls 440 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
 - 163 more queries run on tables with rows, since only then Hibernate loads what a query
@@ -334,6 +334,8 @@ If the `package.json` asks for a version before 0.33 or for 1.0, the report says
 
 ### Left out
 
+- A statement that no database takes. If a value in a text of `sql` or for `like` is `undefined`,
+  Drizzle leaves out the parameter and sends the rest.
 - `defineRelations` and the `where` as an object, which came with 1.0.
 - What `` sql`${f(x)}` `` puts into the text if `f` comes from a file that ormc does not see. It can
   be more SQL, so that is reported as unknown.

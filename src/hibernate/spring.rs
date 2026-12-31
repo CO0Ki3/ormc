@@ -869,9 +869,23 @@ impl Statements for Native {
                     false => after.find(|c| !part(c)).unwrap_or(after.len()),
                 };
                 if end > 0 || c == '?' {
-                    params.push(rest[..end + 1].to_string());
-                    sql.push('?');
+                    let mut param = rest[..end + 1].to_string();
                     rest = &rest[end + 1..];
+                    // Spring puts what stands around it in `like %:name%` into the value.
+                    let before = sql.strip_suffix('%').unwrap_or(&sql);
+                    let words = before.trim_end().to_ascii_lowercase();
+                    if before.ends_with(' ') && words.ends_with(" like") {
+                        if before.len() < sql.len() {
+                            sql.pop();
+                            param.insert(0, '%');
+                        }
+                        if let Some(after) = rest.strip_prefix('%') {
+                            rest = after;
+                            param.push('%');
+                        }
+                    }
+                    params.push(param);
+                    sql.push('?');
                     continue;
                 }
                 taken = 1;

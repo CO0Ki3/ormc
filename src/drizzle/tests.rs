@@ -652,6 +652,41 @@ fn a_list_that_others_fill_is_not_empty() {
     );
 }
 
+/// Reading `id` of nothing is an error, so no query is sent for it.
+#[test]
+fn what_cannot_be_is_no_case_of_a_query() {
+    let found = queries(
+        "const cache = new Map<string, any>();
+         async function current(req: Request): Promise<any> {
+           const token = req.headers.get('cookie')?.slice(3) ?? null;
+           if (!token) return null;
+           const kept = cache.get(token);
+           if (kept && kept.until > Date.now()) return kept.user;
+           const response = await fetch('x');
+           if (!response.ok) return null;
+           const data = await response.json();
+           if (!data?.id) return null;
+           return { id: data.id };
+         }
+         async function need(req: Request) {
+           const one = await current(req);
+           if (!one) throw new Error('nobody');
+           return one;
+         }
+         async function member(one: any) {
+           const [row] = await db.select({ id: orders.id }).from(orders).where(eq(orders.id, one.id));
+           return row?.id ?? null;
+         }
+         export default async function f(req: Request) {
+           try {
+             if (req.method === 'POST') { const one = await need(req); return await member(one); }
+           } catch (error) { if (error instanceof Error) return 1; throw error; }
+         }",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].ends_with("\"id\" = $1"), "{found:?}");
+}
+
 #[test]
 fn a_change_of_an_unknown_table_is_a_hole() {
     for table in [

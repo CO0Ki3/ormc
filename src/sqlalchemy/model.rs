@@ -437,6 +437,11 @@ impl Model {
             let Some(field) = part.decl.fields.iter().find(|f| f.name == "__tablename__") else {
                 continue;
             };
+            // Without a name it says that whoever inherits it has one.
+            let is_null = |e: &Expr| matches!(e.kind, ExprKind::Literal(Literal::Null));
+            if field.init.as_ref().is_some_and(is_null) {
+                continue;
+            }
             let value = field.init.as_ref().or_else(|| {
                 let StmtKind::Return { value, .. } = &field.getter.as_ref()?.last()?.kind else {
                     return None;

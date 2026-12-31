@@ -359,6 +359,14 @@ delete from `orders` where `orders`.`note` is null
 -- state.transactionInTransaction
 delete from `orders` where `orders`.`id` = ?
 delete from `reviews` where `reviews`.`order_id` = ?
+-- state.undefinedForAnOperator
+select `id` from `customers` where (`customers`.`full_name` <> ? and `customers`.`id` = ?)
+select `id` from `customers` where `customers`.`full_name` = ?
+select `id` from `customers` where `customers`.`full_name` between ? and ?
+select `id` from `customers` where `customers`.`full_name` in (?, ?)
+-- state.undefinedOfAMissingRow
+delete from `reviews` where `reviews`.`order_id` = ?
+select `id` from `orders`
 -- OrderRepository.findOne
 select `id` from `orders` where `orders`.`id` = ? order by `orders`.`id` desc limit ?
 -- OrderRepository.newestOf
