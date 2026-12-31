@@ -183,6 +183,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     /// Sends a query for something that an object refers to.
     fn send_load(&mut self, query: Query, span: Span, how_often: String) {
         let mut query = query;
+        // `buyer.name` can be the first thing that a function does.
+        let span = self.place(span);
         query.span = span;
         self.flush_before(&query, span);
         self.count_result(span);

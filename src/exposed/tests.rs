@@ -2,7 +2,7 @@ use super::Asked;
 use super::calls::Exposed;
 use crate::eval::interpret;
 use crate::frontend::parse;
-use crate::program::{FileId, Program};
+use crate::program::{FileId, Program, Span};
 use crate::report::{Dialect, variants};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -250,6 +250,8 @@ fn sent_by(files: &[&str]) -> Vec<String> {
     }
     let mut all = vec![];
     for sent in interpret(&program, Exposed::new(&program, Rc::default(), None)) {
+        // The report needs a line for each of them.
+        assert_ne!(sent.span, Span::NOWHERE, "{}", sent.function);
         for variant in variants(&[&sent], Dialect::PostgreSql).0 {
             let mut line = format!("{}: ", sent.function);
             let first = match &*variant.first {
@@ -1285,6 +1287,25 @@ class Edit(private val image: Image) {
         "Edit.change: ",
         "UPDATE images SET kind=?, owner_id=? WHERE order_id = ?",
     );
+}
+
+#[test]
+fn a_property_that_is_read_first_has_a_line() {
+    let all = sent(
+        r#"
+class Buyer(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Buyer>(Customers)
+    var name by Customers.name
+}
+class Order(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Order>(Orders)
+    var buyer by Buyer referencedOn Orders.buyer
+}
+fun Order.toModel() = Model(buyer.name)
+"#,
+    );
+    let load = "SELECT C FROM customers WHERE customers.id = ?";
+    assert_eq!(all, [format!("toModel: {load}")]);
 }
 
 #[test]
