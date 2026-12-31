@@ -459,7 +459,7 @@ Without a word:
 
 ### What it reports
 
-Everything that Exposed sends in Kotlin, for MySQL and PostgreSQL:
+What Exposed sends in Kotlin, for MySQL and PostgreSQL:
 
 - queries of tables, with joins, subqueries, functions, aggregates, unions and conditions that several
   lines put together, as in `andWhere`, `adjustWhere` and `compoundAnd`,
@@ -567,6 +567,7 @@ Without a word:
   SQLAlchemy and 281 with Drizzle nothing changed. 15 more with Drizzle take over a minute each and
   were not compared.
 - 1,377 of the 80,600 files in Kotlin could not be read in full, and about 200 of 10,100 that use
-  Exposed. The report names each of those that import Exposed, and the first five of all others.
+  Exposed. The report names each of those that import Exposed, and the first five of all others. One
+  such place can take all queries of its file with it.
 - The report is the same each time for all 378, and so it is after a way through both kinds of `.oir`.
 - All repositories together take 5 to 6 minutes of processor time, and the slowest one 70 seconds.
