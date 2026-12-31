@@ -554,8 +554,16 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where (o1_0.id=1 and (o1_0.id=2)) and not((o1_0.id=3))
 -- Entities.bracketsForNothing
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where (o1_0.id=1) or ((o1_0.id=2 and o1_0.id=3))
+-- Entities.bracketsInCase
+select case when (o1_0.id=1) then 1 when ((o1_0.id=2) or o1_0.id=3) then 2 else 3 end from orders o1_0
+-- Entities.bracketsInOrder
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by case when (o1_0.id=1) then 0 else 1 end,o1_0.id
+-- Entities.bracketsInSelect
+select (count(o1_0.id)>0) from orders o1_0 where (o1_0.id=1)
 -- Entities.change
 update orders o1_0 set status=? where o1_0.placed_at is null
+-- Entities.conditionInSelect
+select count(o1_0.id)>0 from orders o1_0
 -- Entities.criteria
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? order by o1_0.id desc
 -- Entities.criteriaAndInAnd

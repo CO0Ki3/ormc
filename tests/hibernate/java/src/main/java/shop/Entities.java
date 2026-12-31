@@ -355,4 +355,20 @@ public class Entities {
     public List<Order> joinOnBothWaysAsText() {
         return em.createQuery("select o from Order o join o.customer c on c.id = o.customer.id", Order.class).getResultList();
     }
+
+    public List<Boolean> bracketsInSelect() {
+        return em.createQuery("select (count(o) > 0) from Order o where (o.id = 1)", Boolean.class).getResultList();
+    }
+
+    public List<Boolean> conditionInSelect() {
+        return em.createQuery("select count(o) > 0 from Order o", Boolean.class).getResultList();
+    }
+
+    public List<Integer> bracketsInCase() {
+        return em.createQuery("select case when (o.id = 1) then 1 when ((o.id = 2) or o.id = 3) then 2 else 3 end from Order o", Integer.class).getResultList();
+    }
+
+    public List<Order> bracketsInOrder() {
+        return em.createQuery("select o from Order o order by case when (o.id = 1) then 0 else 1 end, (o.id)", Order.class).getResultList();
+    }
 }

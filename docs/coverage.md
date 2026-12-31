@@ -205,7 +205,7 @@ ormc does not report, and gives no hole for:
   fetch the same association somewhere, all were right.
 - Only version 6.6.4 is recorded. If a project uses 5 or 7, ormc says at the top of the report
   that aliases, joins and loads can differ.
-- [tests/hibernate](../tests/hibernate) calls 432 queries with all combinations of
+- [tests/hibernate](../tests/hibernate) calls 436 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
 - 163 more queries run on tables with rows, since only then Hibernate loads what a query

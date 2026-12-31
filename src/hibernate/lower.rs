@@ -2160,6 +2160,14 @@ impl<'m> Lowering<'m> {
             Expr::Inline(Literal::Number(n)) => Sql::word(n),
             Expr::Inline(Literal::Bool(b)) => Sql::Bool(*b),
             Expr::Call(op, items) => self.operation(*op, items, e),
+            Expr::Function(name, items) if name == BRACKETS => match items.first() {
+                Some(inner) => brackets(self.value(inner)),
+                None => self.hole("nothing in brackets"),
+            },
+            Expr::Function(name, _) if name.ends_with(" of these") => {
+                let condition = self.condition(e);
+                condition.unwrap_or_else(|| self.hole("no condition"))
+            }
             Expr::Function(name, items) => self.function(name, items),
             Expr::Case {
                 of_value,
