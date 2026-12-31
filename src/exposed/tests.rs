@@ -388,7 +388,7 @@ fun nothing(names: List<String>) = transaction {
             format!(
                 "columns: each of changes.component1() == \"name\" && the loop at line 22 runs: UPDATE customers SET \"name\"=? WHERE customers.id = ? {set}"
             ),
-            "nothing: /* unknown: query, which changes in a loop */".into(),
+            "nothing: query after some rounds != null: /* unknown: query, which changes in a loop */".into(),
         ]
     );
 }
@@ -1000,6 +1000,87 @@ fun third() = { Customers.deleteAll() }
     has("third: DELETE FROM customers");
     let second = |l: &String| l.starts_with("second: ") && l.ends_with("DELETE FROM orders");
     assert!(all.iter().any(second), "{all:#?}");
+}
+
+/// Such a file imports nothing of Exposed.
+#[test]
+fn a_file_that_only_names_a_table_is_read() {
+    let tables = format!(
+        "package shop\n{IMPORTS}{}",
+        "object Seats : IntIdTable(\"seats\") { val row = text(\"seat_row\") }
+class Seat(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Seat>(Seats)
+    var row by Seats.row
+}"
+    );
+    let short = "package shop\nfun find(id: Int) = Seat.findById(id)
+fun move(seat: Seat) { seat.row = \"A\" }";
+    let long = "package other\nfun drop(id: Int) = shop.Seats.deleteAll()";
+    let all = sent_by(&[&tables, short, long]);
+    let has = |start: &str, end: &str| {
+        let mut all = all.iter();
+        assert!(
+            all.any(|l| l.starts_with(start) && l.ends_with(end)),
+            "{start}"
+        );
+    };
+    has("find: ", "FROM seats WHERE seats.id = ?");
+    has("move: ", "UPDATE seats SET seat_row=? WHERE id = ?");
+    has("drop: ", "DELETE FROM seats");
+}
+
+#[test]
+fn a_function_that_stands_for_a_missing_one_is_read() {
+    let all = sent(
+        r#"
+fun run(block: () -> Unit = { Orders.deleteAll() }) = transaction { block() }
+class Pages(private val drop: (Int) -> Unit = { id -> Customers.deleteWhere { Customers.id eq id } }) {
+    fun first() = drop(5)
+}
+"#,
+    );
+    let has = |start: &str, end: &str| {
+        let mut all = all.iter();
+        assert!(
+            all.any(|l| l.starts_with(start) && l.ends_with(end)),
+            "{start} {end}"
+        );
+    };
+    has("run: ", "DELETE FROM orders");
+    has(
+        "Pages.init: ",
+        "DELETE FROM customers WHERE customers.id = ?",
+    );
+}
+
+#[test]
+fn what_is_not_understood_can_be_null() {
+    let all = sent(
+        r#"
+fun change(note: String) = transaction {
+    Orders.changeOne({ it.note.eq(note) }) { it.write() } ?: Customers.deleteAll()
+}
+"#,
+    );
+    assert!(
+        all.iter()
+            .any(|l| l.ends_with(" == null: DELETE FROM customers")),
+        "{all:#?}"
+    );
+}
+
+/// The report had no column here, as if the code did not set any.
+#[test]
+fn an_unknown_function_of_a_statement_can_set_columns() {
+    let all = sent(
+        r#"
+fun add(order: Order) = transaction { Orders.insert { it.fill(order) } }
+fun change(order: Order) = transaction { Orders.update({ Orders.id eq 1 }) { it.fill(order) } }
+"#,
+    );
+    let hole = "/* unknown: what fill() does with it */";
+    assert_eq!(all.len(), 2, "{all:#?}");
+    assert!(all.iter().all(|l| l.contains(hole)), "{all:#?}");
 }
 
 #[test]

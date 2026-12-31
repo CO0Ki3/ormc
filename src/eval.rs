@@ -1535,7 +1535,9 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
             }
             for ty in owner.iter().filter(|ty| {
                 let mut above = ty.decl.super_args.iter();
-                let has_code = above.any(|a| is_code(&a.value));
+                let made = ty.decl.constructors.iter().flat_map(|c| &c.params);
+                let mut given = made.filter_map(|p| p.default.as_ref());
+                let has_code = above.any(|a| is_code(&a.value)) || given.any(is_code);
                 L::INIT && (has_code || !ty.decl.init.is_empty())
             }) {
                 interpreter.entry_init(*ty);
@@ -1777,7 +1779,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             true => L::budget(self),
             false => self.most.1,
         });
-        let value = self.run(callee, owner, this, vars);
+        let value = self.run(callee, owner, this.clone(), vars);
+        if L::INIT {
+            let scope = self.top_scope(callee.file, owner, this);
+            self.run_defaults(function, &scope);
+        }
         L::finish(self, Some(callee), value);
         self.end(sent, function.span)
     }
@@ -1810,6 +1816,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.end(sent, field.span);
     }
 
+    /// `fun send(block: () -> Unit = { ... })`: the code that runs if nobody gives another one.
+    fn run_defaults(&mut self, function: &'p Function, scope: &Rc<Scope<'p, L::Part>>) {
+        for param in &function.params {
+            if let Some(default) = param.default.as_ref().filter(|e| is_code(e)) {
+                let code = self.eval(default, scope);
+                self.opaque(&param.name, None, vec![(None, code)], default.span);
+            }
+        }
+    }
+
     /// The code that runs when an object is made.
     fn entry_init(&mut self, ty: Type<'p>) {
         self.start(format!("{}.init", ty.decl.name));
@@ -1827,6 +1843,9 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             let function = self.eval(&arg.value, &scope);
             let base = ty.decl.supers.first().map_or("super", |s| last(&s.name));
             self.opaque(base, None, vec![(None, function)], arg.value.span);
+        }
+        for constructor in &ty.decl.constructors {
+            self.run_defaults(constructor, &scope);
         }
         L::finish(self, None, Value::Unit);
         self.end(sent, ty.decl.span);

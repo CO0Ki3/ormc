@@ -291,11 +291,12 @@ impl<'p> Library<'p> for Exposed<'p> {
     }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
-        let is_it = file.path.ends_with(".kt") && imports_exposed(file);
-        if is_it {
+        let is_kotlin = file.path.ends_with(".kt");
+        if is_kotlin && imports_exposed(file) {
             hide_own_types(&me.names, file);
+            return true;
         }
-        is_it
+        is_kotlin && me.has_a_table(file)
     }
 
     fn is_specific(me: &Interpreter<'p, Self>, value: &V<'p>) -> bool {
@@ -613,8 +614,16 @@ impl<'p> Library<'p> for Exposed<'p> {
         }
     }
 
-    fn null(_me: &Interpreter<'p, Self>, value: &V<'p>) -> Option<Guard> {
+    fn null(me: &Interpreter<'p, Self>, value: &V<'p>) -> Option<Guard> {
         match value {
+            // `find(id) ?: Orders.insert { ... }`, where nobody knows what `find` gives.
+            Value::Unknown(why) => {
+                let text = match why.strip_suffix(", which changes in a loop") {
+                    Some(name) => format!("{name} after some rounds"),
+                    None => me.text(value),
+                };
+                Some(Guard::atom(text, Test::Null))
+            }
             Value::Part(Part::Expr(e)) => match &**e {
                 Expr::Nothing => Some(Guard::ALWAYS),
                 Expr::Choice(_) | Expr::All { .. } => Some(kotlin::there(e).negate()),
@@ -927,9 +936,74 @@ impl<'p> Library<'p> for Exposed<'p> {
     }
 }
 
+/// `shop.tables.Orders` as a text.
+fn path_of(e: &Code) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(name) => Some(name.clone()),
+        ExprKind::Member { object, name, .. } => Some(format!("{}.{name}", path_of(object)?)),
+        _ => None,
+    }
+}
+
 impl<'p> Interpreter<'p, Exposed<'p>> {
     pub fn file(&self, span: Span) -> Option<&'p File> {
         self.program.files.get(span.file.0 as usize)
+    }
+
+    /// Whether a file names a table or an object of one. `Order.findById(id)` needs no import
+    /// of Exposed.
+    fn has_a_table(&self, file: &'p File) -> bool {
+        // No table is read here, since not all files have said yet whose `Table` they mean.
+        let is_one = |ty: Option<Declared<'p>>| {
+            ty.filter(|ty| {
+                self.library.tables.is_table(*ty)
+                    || self.library.entities.of_class(ty.id).is_some()
+                    || self.library.entities.of_companion(ty.id).is_some()
+            })
+        };
+        // A script for Gradle has a `Project` as well, and it is another one.
+        let sees = |ty: Option<Declared<'p>>| {
+            is_one(ty).is_some_and(|ty| {
+                let package = &ty.file.package;
+                let mut imports = file.imports.iter();
+                *package == file.package
+                    || imports.any(|i| match i.wildcard {
+                        true => i.path.starts_with(&**package),
+                        false => i.path.starts_with(&format!("{package}.")),
+                    })
+            })
+        };
+        let functions = file.all_functions();
+        let types = functions.iter().flat_map(|f| {
+            let given = f.params.iter().filter_map(|p| p.ty.as_ref());
+            given.chain(&f.receiver)
+        });
+        let mut types = types.flat_map(|ty| std::iter::once(ty).chain(&ty.args));
+        if types.any(|ty| sees(self.names.type_named(file, last(&ty.name)))) {
+            return true;
+        }
+        let mut found = false;
+        let mut seen = HashSet::new();
+        file.each(&mut |node| {
+            let Node::Expr(e) = node else {
+                return;
+            };
+            match &e.kind {
+                ExprKind::Name(name)
+                    if !found && name.starts_with(char::is_uppercase) && seen.insert(name) =>
+                {
+                    found = sees(self.names.type_named(file, name));
+                }
+                // `shop.tables.Orders`
+                ExprKind::Member { name, .. } if !found && name.starts_with(char::is_uppercase) => {
+                    let ty = is_one(self.names.first_named(name));
+                    let long = ty.map(|ty| format!("{}.{name}", ty.file.package));
+                    found = long.is_some() && long == path_of(e);
+                }
+                _ => {}
+            }
+        });
+        found
     }
 
     /// The file with the present statement, which is near to what its names mean.

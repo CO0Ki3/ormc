@@ -286,6 +286,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 self.result(span)
             }
             ("new", _) => self.new_entity(entity, &args, span),
+            // One of several queries.
+            ("wrapRows", Some(Value::Choice(rows))) => {
+                self.each(Value::Choice(rows), &mut |me, rows| {
+                    let args = vec![(None, rows)];
+                    me.companion_call(entity, name, args, span)
+                })
+            }
             ("wrapRows", Some(rows)) => match rows {
                 Value::Part(Part::Query(id)) => {
                     let query = (*self.query(id)).clone();

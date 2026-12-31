@@ -518,6 +518,21 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                     self.opaque(name, None, args.clone(), span);
                     self.leave_loop();
                 }
+                // `it.fill(order)` of code that is not here can set any column.
+                const READS: [&str; 9] = [
+                    "equals",
+                    "execute",
+                    "getOrDefault",
+                    "hasValues",
+                    "hashCode",
+                    "insertValue",
+                    "prepareSQL",
+                    "takeIf",
+                    "toString",
+                ];
+                if let (Value::Part(part), false) = (&object, READS.contains(&name)) {
+                    self.escapes(part, name, span);
+                }
                 symbol(format!("{}.{name}()", self.text(&object)))
             }
         }
