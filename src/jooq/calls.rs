@@ -129,7 +129,13 @@ pub fn expr<'p>(e: Expr) -> V<'p> {
 }
 
 /// Types whose values are parts of a query.
-const PARTS: [&str; 34] = [
+const PARTS: [&str; 40] = [
+    "Batch",
+    "BatchBindStep",
+    "CloseableQuery",
+    "Queries",
+    "TableRecord",
+    "UpdatableRecord",
     "Condition",
     "Field",
     "TableField",

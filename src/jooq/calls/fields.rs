@@ -939,7 +939,17 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     }
 
     pub fn expr_call(&mut self, e: Rc<Expr>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
-        if let Expr::Hole(..) = &*e {
+        if let Expr::Hole(why, _) = &*e {
+            // A query or a record from outside is sent here.
+            let is_change = ["store", "insert", "update", "delete", "merge", "refresh"];
+            if super::queries::is_sent_by(name)
+                || name.starts_with("execute")
+                || is_change.contains(&name) && args.is_empty()
+            {
+                self.count_result(span);
+                self.send_unknown(why, span);
+                return symbol(self.result_of(span));
+            }
             // What it holds can still send something.
             for (_, value) in &args {
                 if matches!(value, Value::Function(_)) {

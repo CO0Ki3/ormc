@@ -1093,6 +1093,10 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         if ty == "DSL" {
             return self.dsl_function(name, args, span);
         }
+        // `PostgresDSL.using(connection)`
+        if ty.ends_with("DSL") && name == "using" {
+            return Value::Part(Part::Context);
+        }
         if let Some(found) = self.type_near(ty, span) {
             if name == "new" {
                 return self.construct(ty, args, found.file, span);

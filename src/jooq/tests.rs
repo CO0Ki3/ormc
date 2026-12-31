@@ -524,3 +524,19 @@ fn a_query_for_unknown_code_is_reported() {
         ]
     );
 }
+
+/// Whoever calls these, they send something.
+#[test]
+fn what_comes_from_outside_is_sent_as_well() {
+    let code = "import org.jooq.*;
+        class Runner {
+            void one(Query query) { query.execute(); }
+            void many(Batch batch) { batch.execute(); }
+            void save(UpdatableRecord<?> row) { row.store(); }
+        }";
+    assert_eq!(
+        sent("Runner.java", code, Dialect::MySql),
+        ["query", "batch", "row"]
+            .map(|n| format!("/* unknown: {n}, which comes from the caller */"))
+    );
+}
