@@ -792,6 +792,31 @@ fun query(): Query = Orders.select(Orders.id).paged(1)
 }
 
 #[test]
+fn a_table_without_a_name_has_functions() {
+    let all = sent(
+        r#"
+class Shop {
+    private val seats = object : Table("seats") {
+        val seat = integer("seat")
+        fun all() = transaction { selectAll().toList() }
+        fun clear() = transaction { deleteAll() }
+    }
+    private val rooms = object : Table() {
+        val seat = integer("seat")
+        fun all() = transaction { selectAll().toList() }
+        fun clear() = transaction { deleteAll() }
+    }
+}
+"#,
+    );
+    let hole = "/* unknown: the name of a table without one */";
+    let clear = format!("object Table.clear: DELETE FROM {hole}");
+    assert_eq!(all[0], "object Table.all: SELECT seats.seat FROM seats");
+    assert_eq!(all[1], "object Table.clear: DELETE FROM seats");
+    assert_eq!(all[3], clear, "{all:#?}");
+}
+
+#[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(
         r#"

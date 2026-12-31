@@ -163,6 +163,7 @@ fn unnamed(s: &Source, node: Node, types: &mut Vec<TypeDecl>) {
         members(s, body, &mut decl);
         let specs = child(node, "delegation_specifiers").map(children);
         for spec in specs.into_iter().flatten().flat_map(children) {
+            decl.super_args.extend(Body { s }.args(spec));
             let own = is_type(spec).then(|| type_ref(s.text(spec)));
             decl.supers.extend(own.or_else(|| type_of(s, spec)));
         }

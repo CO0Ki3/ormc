@@ -611,15 +611,16 @@ impl<'n, 'p> Reader<'n, 'p> {
             own.or_else(|| args.get(at).filter(|a| a.name.is_none()))
         };
         let own = own_name(reading.declared.ty, self.names);
+        let own = own.ok_or_else(|| "the name of a table without one".to_string());
         let table = &mut reading.table;
         if let Some(arg) = named("name", 0) {
             match self.text(&arg.value, place, 0) {
-                Some(text) if text.is_empty() => table.name = Ok(own),
+                Some(text) if text.is_empty() => table.name = own,
                 Some(text) => table.name = Ok(text),
                 None => {}
             }
         } else {
-            table.name = Ok(own);
+            table.name = own;
         }
         let (kind, is_auto) = match kind {
             "IntIdTable" | "LongIdTable" | "UIntIdTable" | "ULongIdTable" | "IntegerIdTable" => {
@@ -1012,7 +1013,11 @@ fn returned(function: &Function) -> Option<&Expr> {
 
 /// The name of a class is that of its table if the code gives none: `Orders` for
 /// `object OrdersTable : Table()`. Java writes what is inside of another one behind a `$`.
-fn own_name(ty: Type, names: &Names) -> String {
+/// One that is only an `object : Table()` has a number for a name.
+fn own_name(ty: Type, names: &Names) -> Option<String> {
+    if ty.decl.name.starts_with("object ") {
+        return None;
+    }
     let mut path = vec![ty.decl.name.as_str()];
     let mut outer = ty.outer;
     while let Some(id) = outer {
@@ -1025,7 +1030,7 @@ fn own_name(ty: Type, names: &Names) -> String {
         _ => path[1..].join("$"),
     };
     let whole = whole.strip_suffix("Table").unwrap_or(&whole);
-    whole.to_string()
+    Some(whole.to_string())
 }
 
 /// `VarCharColumnType` has texts.
