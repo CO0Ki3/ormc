@@ -4638,6 +4638,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 {
                     return value;
                 }
+                // `fun Query.last() = page(1)`, where that is `fun Query.page(size: Int)`.
+                if let Some(this) = s.this.as_ref().filter(|v| !matches!(v, Value::Object(_))) {
+                    let own = self.names.top_function(scope.file, name, args.len(), true);
+                    let own = L::extension(self, this, name, args.len(), scope.file, own);
+                    if let Some(callee) = own.filter(|c| L::accepts(self, c, &args)) {
+                        return self.call(callee, Some(this.clone()), args);
+                    }
+                }
             }
         }
         L::call_function(self, name, args, scope.file, scope.ty, span)

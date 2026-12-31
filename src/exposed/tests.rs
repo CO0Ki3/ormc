@@ -1084,6 +1084,46 @@ fun change(order: Order) = transaction { Orders.update({ Orders.id eq 1 }) { it.
 }
 
 #[test]
+fn a_query_can_be_made_with_its_class() {
+    let all = sent(
+        r#"
+fun FieldSet.having(condition: Op<Boolean>): Query = Query(this, condition)
+fun one(id: Int) = Orders.select(Orders.id).having(Orders.id eq id).toList()
+fun some(id: Int) = Customers.having(Customers.id eq id).toList()
+fun every() = Query(Orders, null).toList()
+"#,
+    );
+    let last = "FROM customers WHERE customers.id = ?";
+    assert!(
+        all.iter()
+            .any(|l| l.starts_with("some: ") && l.ends_with(last)),
+        "{all:#?}"
+    );
+    assert!(
+        all.iter()
+            .any(|l| l.starts_with("every: ") && l.ends_with("FROM orders")),
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn an_extension_calls_another_one_without_this() {
+    let all = sent(
+        r#"
+fun FieldSet.where(condition: Op<Boolean>): Query = selectAll().where(condition)
+fun FieldSet.choose(condition: () -> Op<Boolean>): Query = where(condition())
+fun find(id: Int) = Customers.choose { Customers.id eq id }.toList()
+"#,
+    );
+    let last = "FROM customers WHERE customers.id = ?";
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert!(
+        all[0].starts_with("find: ") && all[0].ends_with(last),
+        "{all:#?}"
+    );
+}
+
+#[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(
         r#"

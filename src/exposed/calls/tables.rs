@@ -827,6 +827,14 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         if !imports_exposed(file) {
             return None;
         }
+        // `Query(Orders, Orders.id eq 1)` is what `selectAll().where(...)` makes.
+        if let ("Query", [(_, source @ Value::Part(_)), (_, condition)]) = (ty, &args[..]) {
+            let all = self.call_member(source.clone(), "selectAll", vec![], Span::NOWHERE);
+            return Some(match self.settle(condition.clone()) {
+                Value::Null => all,
+                condition => self.call_member(all, "where", vec![(None, condition)], Span::NOWHERE),
+            });
+        }
         self.expression_class(ty, args)
     }
 
