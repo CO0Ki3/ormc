@@ -776,7 +776,8 @@ pub(crate) mod tests {
     fn compare(dialect: Dialect, hibernate: &str, unsupported: &[&str]) {
         let program = read(&["model", "java", "kotlin"]);
         let mut ours: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for sent in find(&program) {
+        let is_loop = |sent: &Sent| sent.function.starts_with("Loops.");
+        for sent in find(&program).into_iter().filter(|sent| !is_loop(sent)) {
             for variant in variants(&[&sent], dialect).0 {
                 let sql = plain(&variant.statement.sql);
                 // The runner asks for no order.
@@ -827,6 +828,95 @@ pub(crate) mod tests {
             theirs.len()
         );
         assert!(ours.is_empty(), "never sent: {ours:?}");
+    }
+
+    /// A statement with what a loop adds written out for so many rounds, from one on.
+    fn unrolled(sql: &str, rounds: usize) -> String {
+        let Some((before, rest)) = sql.split_once(" /* ") else {
+            return sql.into();
+        };
+        let (comment, after) = rest.split_once(" */").unwrap();
+        let (word, what) = comment.split_once(" the same ").unwrap();
+        assert!(what.ends_with("for others of ids"), "{sql}");
+        let count = what.split(' ').next().unwrap().parse().unwrap_or(1);
+        // The operands in front of it, up to the bracket or the clause around them.
+        let (mut depth, mut start) = (0, before.len());
+        let mut operands = vec![];
+        for (i, c) in before.char_indices().rev() {
+            depth += i32::from(c == ')') - i32::from(c == '(');
+            let is_start = |word: &str| depth == 0 && before[i..].starts_with(word);
+            let word = format!(" {word} ");
+            let end = match () {
+                _ if depth < 0 => 1,
+                _ if is_start(" where ") => " where ".len(),
+                _ if is_start(&word) => word.len(),
+                _ => continue,
+            };
+            operands.push(&before[i + end..start]);
+            start = i;
+            if operands.len() == count {
+                break;
+            }
+        }
+        operands.reverse();
+        let again = format!(" {word} {}", operands.join(&format!(" {word} ")));
+        format!("{before}{}{after}", again.repeat(rounds - 1))
+    }
+
+    /// What loops add, for up to three rounds.
+    fn compare_loops(dialect: Dialect, hibernate: &str) {
+        let program = read(&["model", "java"]);
+        let mut ours: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for sent in find(&program) {
+            if let Some(name) = sent.function.strip_prefix("Loops.") {
+                let all = variants(&[&sent], dialect).0.into_iter();
+                let all = all.map(|v| plain(&v.statement.sql));
+                ours.entry(name.into()).or_default().extend(all);
+            }
+        }
+        let mut wrong = String::new();
+        let mut count = 0;
+        for part in hibernate.split("-- Loops.").skip(1) {
+            let (name, lines) = part.split_once('\n').unwrap();
+            let ours = ours.remove(name).unwrap_or_default();
+            let (looped, whole): (Vec<_>, Vec<_>) =
+                ours.iter().partition(|sql| sql.contains(" the same "));
+            for line in lines.lines() {
+                let (rounds, theirs) = line.split_once(' ').unwrap();
+                let rounds: usize = rounds.parse().unwrap();
+                let is_same = |own: &String| match rounds {
+                    // Brackets are there for the rounds that come later.
+                    1 => own.replace(['(', ')'], "") == theirs.replace(['(', ')'], ""),
+                    _ => own == theirs,
+                };
+                // Values are one question mark, however many there are.
+                let is_values = name.ends_with("Values");
+                let found = match rounds {
+                    _ if is_values && rounds > 1 => {
+                        whole.contains(&&theirs.replace(&",?".repeat(rounds - 1), ""))
+                    }
+                    1 if is_values => true,
+                    0 => whole.contains(&&theirs.to_string()),
+                    _ => looped.iter().any(|own| is_same(&unrolled(own, rounds))),
+                };
+                count += 1;
+                if !found {
+                    let _ = writeln!(wrong, "{name} {rounds}\n  hibernate {theirs}");
+                    ours.iter()
+                        .for_each(|own| wrong += &format!("  ormc      {own}\n"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+        assert_eq!((count, ours.len()), (17 * 4, 0));
+    }
+
+    #[test]
+    fn loops_as_in_hibernate() {
+        let sql = include_str!("../tests/hibernate/expected.loops.mysql.sql");
+        compare_loops(Dialect::MySql, sql);
+        let sql = include_str!("../tests/hibernate/expected.loops.postgresql.sql");
+        compare_loops(Dialect::PostgreSql, sql);
     }
 
     #[test]

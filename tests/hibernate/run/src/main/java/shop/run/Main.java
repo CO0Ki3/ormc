@@ -54,7 +54,28 @@ public class Main {
 
     public static void main(String[] args) throws Exception {
         LogManager.getLogManager().reset();
-        String database = args[0];
+        try (var factory = configuration(args[0], SENT).buildSessionFactory(); var manager = factory.createEntityManager()) {
+            CUSTOMER = manager.getReference(Customer.class, 1L);
+            ORDER = manager.getReference(Order.class, 1L);
+            TAG = manager.getReference(Tag.class, 1L);
+            var queries = new JPAQueryFactory(manager);
+            for (Object target : List.of(new Shapes(queries), new Search(queries), new KotlinSearch(queries))) {
+                calls(target, target.getClass(), manager);
+            }
+            var repositories = new JpaRepositoryFactory(manager);
+            var specified = new SpecifiedOrders(repositories.getRepository(OrderFinder.class));
+            var sorted = new SortedOrders(repositories.getRepository(SortedOrderRepository.class));
+            for (Object target : List.of(new Entities(manager), specified, sorted)) {
+                calls(target, target.getClass(), manager);
+            }
+            for (Class<?> type : List.of(CustomerRepository.class, OrderRepository.class)) {
+                calls(repositories.getRepository(type), type, manager);
+            }
+        }
+    }
+
+    /** Writes for this database, and adds what it sends to a list. */
+    public static Configuration configuration(String database, List<String> sent) {
         Configuration configuration = new Configuration()
             .addAnnotatedClass(AuditLog.class)
             .addAnnotatedClass(Customer.class)
@@ -75,27 +96,10 @@ public class Main {
             .setProperty("hibernate.connection.url", "jdbc:h2:mem:t;MODE=" + database)
             .setProperty("hibernate.hbm2ddl.auto", "create");
         configuration.setStatementInspector((StatementInspector) sql -> {
-            SENT.add(sql);
+            sent.add(sql);
             return sql;
         });
-        try (var factory = configuration.buildSessionFactory(); var manager = factory.createEntityManager()) {
-            CUSTOMER = manager.getReference(Customer.class, 1L);
-            ORDER = manager.getReference(Order.class, 1L);
-            TAG = manager.getReference(Tag.class, 1L);
-            var queries = new JPAQueryFactory(manager);
-            for (Object target : List.of(new Shapes(queries), new Search(queries), new KotlinSearch(queries))) {
-                calls(target, target.getClass(), manager);
-            }
-            var repositories = new JpaRepositoryFactory(manager);
-            var specified = new SpecifiedOrders(repositories.getRepository(OrderFinder.class));
-            var sorted = new SortedOrders(repositories.getRepository(SortedOrderRepository.class));
-            for (Object target : List.of(new Entities(manager), specified, sorted)) {
-                calls(target, target.getClass(), manager);
-            }
-            for (Class<?> type : List.of(CustomerRepository.class, OrderRepository.class)) {
-                calls(repositories.getRepository(type), type, manager);
-            }
-        }
+        return configuration;
     }
 
     private static void calls(Object target, Class<?> type, EntityManager manager) throws Exception {

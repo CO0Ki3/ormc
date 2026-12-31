@@ -1,7 +1,7 @@
 //! Reads JPQL, and what Hibernate adds to it, into the query IR.
 
 use super::mapping::{Model, Property, PropertyKind};
-use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
+use super::query::{BRACKETS, Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use crate::guard::Guard;
 use crate::program::{Literal, Span};
 
@@ -695,7 +695,11 @@ impl Parser<'_> {
                 };
                 let close = self.sign(")");
                 self.need(close)?;
-                Ok(inner)
+                // Hibernate keeps them, also where they change nothing.
+                Ok(match inner.is_condition() {
+                    true => Expr::Function(BRACKETS.into(), vec![inner]),
+                    false => inner,
+                })
             }
             Token::Word(word) => self.word_value(&word),
             Token::Sign(_) => Err(self.error()),

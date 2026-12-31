@@ -16,6 +16,8 @@ import static shop.QProfile.profile;
 import static shop.QReview.review;
 import static shop.QTag.tag;
 
+import com.querydsl.core.BooleanBuilder;
+import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.Projections;
 import com.querydsl.core.types.dsl.CaseBuilder;
 import com.querydsl.core.types.dsl.DateTimeExpression;
@@ -218,6 +220,93 @@ public class Shapes {
         q.selectFrom(order)
             .where(order.id.eq(1L).or(order.id.eq(2L)).and(order.status.isNull()))
             .fetch();
+    }
+
+    public void orInOr() {
+        BooleanExpression later = order.id.eq(2L).or(order.id.eq(3L));
+        q.selectFrom(order).where(order.id.eq(1L).or(later).or(order.id.eq(4L))).fetch();
+    }
+
+    public void andInAnd() {
+        BooleanExpression later = order.id.eq(2L).and(order.id.eq(3L));
+        q.selectFrom(order).where(order.id.eq(1L).and(later).and(order.id.eq(4L))).fetch();
+    }
+
+    public void orInOrOfBuilders() {
+        BooleanBuilder first = new BooleanBuilder(order.id.eq(1L)).or(order.id.eq(2L));
+        BooleanBuilder all = new BooleanBuilder(order.id.eq(3L)).or(first);
+        q.selectFrom(order).where(new BooleanBuilder(first).or(all)).fetch();
+    }
+
+    public void anyOfAny() {
+        q.selectFrom(order)
+            .where(Expressions.anyOf(order.id.eq(1L), Expressions.anyOf(order.id.eq(2L), order.id.eq(3L))))
+            .fetch();
+    }
+
+    public void secondArgumentIsAnd() {
+        q.selectFrom(order).where(order.id.eq(1L), order.id.eq(2L).and(order.id.eq(3L))).fetch();
+    }
+
+    public void firstArgumentIsAnd() {
+        q.selectFrom(order).where(order.id.eq(2L).and(order.id.eq(3L)), order.id.eq(1L)).fetch();
+    }
+
+    public void secondCallIsAnd() {
+        q.selectFrom(order).where(order.id.eq(1L)).where(order.id.eq(2L).and(order.id.eq(3L))).fetch();
+    }
+
+    public void builderOfAnds() {
+        BooleanBuilder all = new BooleanBuilder();
+        all.and(order.id.eq(1L).and(order.id.eq(2L)));
+        all.and(order.id.eq(3L).and(order.id.eq(4L)));
+        q.selectFrom(order).where(order.id.gt(0L), all).fetch();
+    }
+
+    public void allOfAll() {
+        q.selectFrom(order)
+            .where(Expressions.allOf(order.id.eq(1L), Expressions.allOf(order.id.eq(2L), order.id.eq(3L)), order.id.eq(4L)))
+            .fetch();
+    }
+
+    public void andAnyOfAny() {
+        q.selectFrom(order).where(order.id.eq(1L).andAnyOf(order.id.eq(2L), order.id.eq(3L).or(order.id.eq(4L)))).fetch();
+    }
+
+    public void joinOnAnds() {
+        q.selectFrom(order).join(order.customer, customer)
+            .on(customer.name.eq("a"), customer.id.eq(1L).and(customer.id.eq(2L)))
+            .fetch();
+    }
+
+    public void leftJoinOnId() {
+        q.selectFrom(order).leftJoin(order.customer, customer).on(customer.id.gt(1L)).where(customer.id.lt(9L)).fetch();
+    }
+
+    public void joinManyOnId() {
+        q.selectFrom(order).join(order.lines, orderLine).on(orderLine.id.gt(1L), orderLine.order.id.lt(9L)).fetch();
+    }
+
+    public void joinEntityOnId() {
+        q.selectFrom(order).join(customer).on(customer.id.eq(order.customer.id), customer.id.gt(1L)).fetch();
+    }
+
+    public void joinOnIdOfBoth() {
+        q.selectFrom(order).join(order.customer, customer).on(customer.id.ne(order.id).or(customer.id.isNull())).fetch();
+    }
+
+    public void notOfAnd() {
+        q.selectFrom(order).where(order.id.eq(1L).and(order.id.eq(2L)).not().and(order.id.eq(3L).or(order.id.eq(4L)).not())).fetch();
+    }
+
+    public void havingAnds() {
+        q.select(order.customer.id).from(order).groupBy(order.customer.id)
+            .having(order.count().gt(1L), order.count().lt(9L).and(order.count().ne(5L)))
+            .fetch();
+    }
+
+    public void caseOfAnds() {
+        q.select(new CaseBuilder().when(order.id.eq(1L).and(order.id.eq(2L).and(order.id.eq(3L)))).then(1).otherwise(2)).from(order).fetch();
     }
 
     public void andInOr() {

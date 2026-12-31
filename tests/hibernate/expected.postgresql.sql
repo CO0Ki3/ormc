@@ -1,17 +1,29 @@
 -- Shapes.aggregates
 select sum(ol1_0.quantity),avg(ol1_0.quantity),max(ol1_0.quantity),min(ol1_0.quantity) from order_line ol1_0
+-- Shapes.allOfAll
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and (o1_0.id=? and o1_0.id=?) and o1_0.id=?
+-- Shapes.andAnyOfAny
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and (o1_0.id=? or (o1_0.id=? or o1_0.id=?))
+-- Shapes.andInAnd
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and (o1_0.id=? and o1_0.id=?) and o1_0.id=?
 -- Shapes.andInOr
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and o1_0.id=? or o1_0.id=?
 -- Shapes.anyElement
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where exists(select 1 from order_line l1_0 where l1_0.sku=? and o1_0.id=l1_0.order_id)
+-- Shapes.anyOfAny
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? or (o1_0.id=? or o1_0.id=?)
 -- Shapes.arithmetic
 select sum((ol1_0.unit_price*ol1_0.quantity)),((ol1_0.unit_price+cast(? as bigint))*cast(? as bigint)),-(ol1_0.unit_price-cast(? as bigint)) from order_line ol1_0
 -- Shapes.between
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id between ? and ? and o1_0.id not between ? and ?
+-- Shapes.builderOfAnds
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id>? and (o1_0.id=? and o1_0.id=? and (o1_0.id=? and o1_0.id=?))
 -- Shapes.caseNull
 select case when (o1_0.id>?) then o1_0.id else null end from orders o1_0
 -- Shapes.caseNumbers
 select o1_0.id from orders o1_0 order by case when (o1_0.id>?) then ? when (o1_0.id>?) then ? else 3 end
+-- Shapes.caseOfAnds
+select case when (o1_0.id=? and (o1_0.id=? and o1_0.id=?)) then cast(? as integer) else 2 end from orders o1_0
 -- Shapes.caseOfPath
 select case when o1_0.status=? then cast(? as integer) when o1_0.status=? then cast(? as integer) else 0 end from orders o1_0
 -- Shapes.caseSum
@@ -141,6 +153,8 @@ select count(distinct o1_0.id) from orders o1_0 join order_line l1_0 on o1_0.id=
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 fetch first ? rows only
 -- Shapes.fetchWithoutAlias
 select o1_0.id,o1_0.created_at,c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id
+-- Shapes.firstArgumentIsAnd
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and o1_0.id=? and o1_0.id=?
 -- Shapes.flags
 select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip from customers c1_0 where c1_0.active=? and c1_0.active=?
 -- Shapes.groupByEntity
@@ -149,6 +163,8 @@ select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1
 select o1_0.buyer_id,count(o1_0.id) from orders o1_0 group by o1_0.buyer_id having count(o1_0.id)>?
 -- Shapes.groupByImplicit
 select c1_0.full_name,count(o1_0.id) from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id group by c1_0.full_name order by count(o1_0.id) desc
+-- Shapes.havingAnds
+select o1_0.buyer_id from orders o1_0 group by o1_0.buyer_id having count(o1_0.id)>? and (count(o1_0.id)<? and count(o1_0.id)<>?)
 -- Shapes.idOfIn
 select o1_0.id from orders o1_0 where o1_0.buyer_id in (select c2_0.id from customers c2_0 where c2_0.active=?)
 -- Shapes.implicitInOr
@@ -173,8 +189,16 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=?
 -- Shapes.inQuery
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id in (select ol1_0.order_id from order_line ol1_0)
+-- Shapes.joinEntityOnId
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.id>?
+-- Shapes.joinManyOnId
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join order_line l1_0 on o1_0.id=l1_0.order_id and l1_0.id>? and l1_0.order_id<?
 -- Shapes.joinOfJoin
 select ol1_0.id from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id join customers c1_0 on c1_0.id=o1_0.buyer_id
+-- Shapes.joinOnAnds
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.full_name=? and (o1_0.buyer_id=? and o1_0.buyer_id=?)
+-- Shapes.joinOnIdOfBoth
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and (o1_0.buyer_id<>o1_0.id or o1_0.buyer_id is null)
 -- Shapes.joinUnused
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.joinWithoutAlias
@@ -197,6 +221,8 @@ select cp1_1.weight,cp1_0.id from cold_parcel cp1_0 join parcel cp1_1 on cp1_0.i
 select p1_0.weight from parcel p1_0
 -- Shapes.leftJoinOn
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.full_name=?
+-- Shapes.leftJoinOnId
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id and o1_0.buyer_id>? where c1_0.id<?
 -- Shapes.leftJoinOnlyId
 select c1_0.id from orders o1_0 left join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.leftJoinOnlyOn
@@ -273,6 +299,8 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where not exists(select 1 from order_line ol1_0 where ol1_0.order_id=o1_0.id)
 -- Shapes.notLike
 select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip from customers c1_0 where c1_0.full_name not like ? escape '!' and c1_0.full_name not like ? escape '!'
+-- Shapes.notOfAnd
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where not((o1_0.id=? and o1_0.id=?)) and not((o1_0.id=? or o1_0.id=?))
 -- Shapes.notOr
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where not((o1_0.id=? or o1_0.id=?))
 -- Shapes.now
@@ -291,6 +319,10 @@ select o1_0.id from orders o1_0 join payment p1_0 on o1_0.id=p1_0.paid_order_id 
 select o1_0.id from orders o1_0 left join orders_parcel p1_0 on o1_0.id=p1_0.order_id left join parcel p1_1 on p1_1.id=p1_0.parcels_id where p1_1.weight>?
 -- Shapes.orInAnd
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where (o1_0.id=? or o1_0.id=?) and o1_0.status is null
+-- Shapes.orInOr
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? or (o1_0.id=? or o1_0.id=?) or o1_0.id=?
+-- Shapes.orInOrOfBuilders
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? or o1_0.id=? or (o1_0.id=? or (o1_0.id=? or o1_0.id=?))
 -- Shapes.overridden
 select c1_0.work_city from customers c1_0 where c1_0.work_zip=?
 -- Shapes.parentOfTables
@@ -329,6 +361,10 @@ delete from audit.audit_log al1_0 where al1_0.id=?
 select o1_0.id from orders o1_0 join audit.audit_log al1_0 on al1_0.logged_order=o1_0.id
 -- Shapes.schemaUpdate
 update audit.audit_log al1_0 set log_text=?
+-- Shapes.secondArgumentIsAnd
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and (o1_0.id=? and o1_0.id=?)
+-- Shapes.secondCallIsAnd
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and (o1_0.id=? and o1_0.id=?)
 -- Shapes.selectAssociation
 select c1_0.id,c1_0.active,c1_0.created_at,c1_0.email,c1_0.city,c1_0.zip_code,c1_0.full_name,c1_0.work_city,c1_0.work_zip from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.selectConstants
@@ -494,10 +530,18 @@ select ol1_0.sku,sum(ol1_0.quantity) from order_line ol1_0 group by ol1_0.sku ha
 -- KotlinSearch.subquery
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where exists(select 1 from order_line ol1_0 where ol1_0.order_id=o1_0.id and ol1_0.sku=?)
+-- Entities.andInAndAsText
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=1 and (o1_0.id=2 and o1_0.id=3)
+-- Entities.bracketsAroundAll
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where (o1_0.id=1 and (o1_0.id=2)) and not((o1_0.id=3))
+-- Entities.bracketsForNothing
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where (o1_0.id=1) or ((o1_0.id=2 and o1_0.id=3))
 -- Entities.change
 update orders o1_0 set status=? where o1_0.placed_at is null
 -- Entities.criteria
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status=? order by o1_0.id desc
+-- Entities.criteriaAndInAnd
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? and o1_0.id=? and o1_0.id=? and o1_0.id=?
 -- Entities.criteriaArray
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is not null
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is not null and o1_0.status<>?
@@ -527,8 +571,12 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id in ((select ol1_0.order_id from order_line ol1_0))
 -- Entities.criteriaInValues
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.status in (?,?) and o1_0.id not in (?,?)
+-- Entities.criteriaJoinOnId
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and o1_0.buyer_id>? and c1_0.full_name=? where c1_0.id<?
 -- Entities.criteriaJoins
 select distinct o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id left join order_line l1_0 on o1_0.id=l1_0.order_id where (c1_0.full_name=? or l1_0.quantity>?) and c1_0.active
+-- Entities.criteriaOrInOr
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=? or o1_0.id=? or o1_0.id=? or o1_0.id=?
 -- Entities.criteriaPredicates
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where lower(c1_0.full_name) like ? escape '' and o1_0.id>=? fetch first ? rows only
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id where lower(c1_0.full_name) like ? escape '' and o1_0.status=? and o1_0.id>=? fetch first ? rows only
@@ -546,6 +594,8 @@ update orders o1_0 set status=? where o1_0.id=?
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is null
 -- Entities.firstOnly
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 fetch first ? rows only
+-- Entities.joinOnIdAsText
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and o1_0.buyer_id>1 and c1_0.full_name='a' where c1_0.id<9
 -- Entities.locked
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 for no key update
 -- Entities.nativeFirst
@@ -557,6 +607,8 @@ select id from orders where status = 'PAID' for update
 select id from orders offset ? rows fetch next ? rows only;
 -- Entities.nativeRest
 select id from orders offset ? rows
+-- Entities.orInOrAsText
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.id=1 or (o1_0.id=2 or o1_0.id=3)
 -- Entities.page
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 order by o1_0.id desc offset ? rows fetch first ? rows only
 -- Entities.sql

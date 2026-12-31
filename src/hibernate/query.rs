@@ -108,8 +108,14 @@ pub enum Expr {
     Tuple(Vec<Expr>),
     /// Adds nothing, as `where(null)`.
     Nothing,
+    /// A loop adds the operands of `and` or `or` in front of it in every round, and this
+    /// stands for its other rounds. How many operands, and what the others are, in words.
+    Again(usize, String),
     Hole(String),
 }
+
+/// The function that stands for the brackets around a condition in JPQL.
+pub const BRACKETS: &str = "in brackets";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -274,6 +280,7 @@ impl Expr {
             | Expr::Inline(_)
             | Expr::Constant(_)
             | Expr::Nothing
+            | Expr::Again(..)
             | Expr::Hole(_) => vec![],
         }
     }
@@ -315,6 +322,36 @@ impl Expr {
                 }
             }
             other => other.clone(),
+        }
+    }
+
+    /// Whether it is true or not, as far as its form says so.
+    pub fn is_condition(&self) -> bool {
+        match self {
+            Expr::Call(op, _) => matches!(
+                op,
+                Op::And
+                    | Op::Or
+                    | Op::Not
+                    | Op::Eq
+                    | Op::Ne
+                    | Op::Lt
+                    | Op::Le
+                    | Op::Gt
+                    | Op::Ge
+                    | Op::In
+                    | Op::NotIn
+                    | Op::Between
+                    | Op::IsNull
+                    | Op::IsNotNull
+                    | Op::Like
+                    | Op::Contains
+                    | Op::StartsWith
+                    | Op::EndsWith
+                    | Op::Exists
+            ),
+            Expr::Function(name, _) => matches!(&**name, BRACKETS | "like" | "isEmpty"),
+            _ => false,
         }
     }
 

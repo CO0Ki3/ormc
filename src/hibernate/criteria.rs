@@ -716,9 +716,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         };
         let old = self.is_outside(values);
         for (guard, value) in more {
-            let guard = self.path.clone().and(guard);
+            let mut guard = self.path.clone().and(guard);
+            if old {
+                guard = guard.and(self.loops_run(values));
+            }
             let value = if old {
-                unknown("a loop adds to it")
+                unknown(super::querydsl::LOOPED)
             } else {
                 value
             };

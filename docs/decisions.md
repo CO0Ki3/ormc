@@ -238,6 +238,26 @@ outside.
   what needs three conditions at once hardly ever happens by chance.
 - **Up to four forms stay a list.** Whole statements are easier to read and to copy.
 
+## What a loop adds
+
+A loop that adds one condition for each word is known but for how often it does. That was the
+most common hole for Java and Kotlin.
+
+- **The statement is that of one round, with a comment for the others**:
+  `where i1_0.name like ? /* or the same for others of words */`. A database takes it as it
+  is. Brackets that only two rounds need are there already.
+- **Without a round there is nothing.** `the loop at line 12 runs` is a condition like any
+  other.
+- **It has to be the same.** If a round can add another condition than the one before, or
+  another loop is around it, or it has a query of its own, whose tables get new names in
+  every round, it stays a hole. Other values are no difference.
+- **What a loop puts into a list of values** is one more value, as in `in (?)`.
+
+Hibernate was asked for 17 shapes of such loops with none to three rounds, and
+`tests/hibernate/expected.loops.*.sql` has its answers. They showed something else as well:
+it keeps brackets that change nothing, such as those of `a and (b and c)` from QueryDSL, and
+all of JPQL. ormc left them out until then.
+
 ## The order that callers ask for
 
 A repository method with a `Pageable` had a hole for its order, and that was the most

@@ -254,6 +254,16 @@ impl Printer<'_> {
         }
     }
 
+    /// A comment, so that the statement is one that a database takes: that for one round.
+    fn again(&mut self, word: &str, count: usize, others: &str) {
+        let what = match count {
+            1 => "the same".to_string(),
+            count => format!("the same {count}"),
+        };
+        let others = others.replace("*/", "* /");
+        self.text(&format!(" /* {word} {what} {others} */"));
+    }
+
     pub fn expr(&mut self, e: &Expr) {
         let not = |not: bool| if not { "not " } else { "" };
         match e {
@@ -289,13 +299,29 @@ impl Printer<'_> {
             }
             Expr::And(items) => {
                 for (i, item) in items.iter().enumerate() {
+                    if let Expr::Again(count, others) = item {
+                        self.again("and", *count, others);
+                        continue;
+                    }
                     if i > 0 {
                         self.text(" and ");
                     }
                     self.operand(item);
                 }
             }
-            Expr::Or(items) => self.list(items, " or "),
+            Expr::Or(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    if let Expr::Again(count, others) = item {
+                        self.again("or", *count, others);
+                        continue;
+                    }
+                    if i > 0 {
+                        self.text(" or ");
+                    }
+                    self.expr(item);
+                }
+            }
+            Expr::Again(count, others) => self.again("and", *count, others),
             Expr::Not(inner) => {
                 self.text("not(");
                 match &**inner {

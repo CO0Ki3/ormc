@@ -1070,6 +1070,15 @@ struct Loop {
     line: u32,
 }
 
+impl Loop {
+    /// That it has a round, which nobody knows.
+    fn runs(&self) -> Guard {
+        let name = format!("the loop at line {}", self.line);
+        let runs = Test::Holds(format!("{name} runs"));
+        Guard::atom(name, runs)
+    }
+}
+
 /// The arguments of a call by the parameters, and its object.
 type Given<'p, P> = (HashMap<String, Value<'p, P>>, Option<Value<'p, P>>);
 
@@ -2715,12 +2724,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// Whether the loops that are younger than a list have a round, which nobody knows.
     pub fn loops_run(&self, list: usize) -> Guard {
         let younger = self.loops.iter().filter(|l| list < l.lists);
-        let runs = younger.map(|l| {
-            let name = format!("the loop at line {}", l.line);
-            let runs = Test::Holds(format!("{name} runs"));
-            Guard::atom(name, runs)
-        });
-        runs.fold(Guard::ALWAYS, Guard::and)
+        younger.map(Loop::runs).fold(Guard::ALWAYS, Guard::and)
+    }
+
+    /// Whether the loop that is being followed has a round.
+    pub fn loop_runs(&self) -> Guard {
+        self.loops.last().map_or(Guard::ALWAYS, Loop::runs)
     }
 
     fn target(&self, from: &Exit, scope: &Rc<Scope<'p, L::Part>>) -> Rc<Scope<'p, L::Part>> {

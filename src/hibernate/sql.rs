@@ -171,6 +171,9 @@ pub enum Expr {
     },
     And(Vec<Expr>),
     Or(Vec<Expr>),
+    /// As many operands of `and` or `or` in front of it are there again, as often as the
+    /// words say.
+    Again(usize, String),
     Not(Box<Expr>),
     IsNull {
         value: Box<Expr>,
@@ -320,6 +323,7 @@ fn of_expr(e: &Expr, out: &mut BTreeSet<String>) {
         | Expr::Word(_)
         | Expr::Text(_)
         | Expr::Bool(_)
+        | Expr::Again(..)
         | Expr::Param(_)
         | Expr::Hole(..)
         | Expr::Now(_) => {}

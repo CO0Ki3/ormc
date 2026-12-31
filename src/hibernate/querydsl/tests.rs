@@ -165,17 +165,81 @@ fn an_order_with_an_unknown_direction() {
     );
 }
 
+/// What a loop with this body gives, where it has a round.
+fn looped(body: &str) -> String {
+    let found = java(&format!(
+        "void f(List<String> names, List<Long> ids, String kind) {{
+             BooleanBuilder b = new BooleanBuilder();
+             JPAQuery<Item> q = query.selectFrom(item);
+             List<Long> next = new ArrayList<>(); List<Object> any = new ArrayList<>();
+             {body}
+             q.where(b).fetch(); }}"
+    ));
+    let runs = |one: &&String| !one.contains("!(the loop at line");
+    let mut found = found.iter().filter(runs);
+    let one = found.next_back().expect("one with a round");
+    one[one.find("ITEM").expect("a statement")..].into()
+}
+
+#[test]
+fn a_loop_adds_the_same_again() {
+    for (body, sql) in [
+        (
+            "for (String name : names) { b.or(item.name.eq(name)); }",
+            "ITEM where (i1_0.name=? /* or the same for others of names */)",
+        ),
+        (
+            "names.forEach(name -> b.and(item.name.ne(name)));",
+            "ITEM where i1_0.name<>? /* and the same for others of names */",
+        ),
+        (
+            "for (String name : names) { if (name == null) continue; b.and(item.name.ne(name)); }",
+            "ITEM where i1_0.name<>? /* and the same for others of names */",
+        ),
+        (
+            "for (int i = 0; i < 9; i++) { b.and(item.price.ne(i)); }",
+            "ITEM where i1_0.price<>? /* and the same in other rounds of the loop */",
+        ),
+        (
+            "for (String name : names) { b.or(item.name.eq(name.isEmpty() ? \"none\" : name)); }",
+            "ITEM where (i1_0.name=? /* or the same for others of names */)",
+        ),
+        (
+            "for (Long id : ids) { next.add(id); } b.and(item.id.in(next));",
+            "ITEM where i1_0.id in (?)",
+        ),
+    ] {
+        let sql = sql.replace("where (", "where ").replace("*/)", "*/");
+        assert_eq!(looped(body), sql, "{body}");
+    }
+}
+
+/// Where the rounds differ in more than their values, nobody knows the statement.
 #[test]
 fn loops_leave_a_hole() {
-    let found = java(
-        "void f(List<String> names) { BooleanBuilder b = new BooleanBuilder(item.id.gt(1L));
-             for (String name : names) { b.or(item.name.eq(name)); }
-             query.selectFrom(item).where(b).fetch(); }",
-    );
-    assert_eq!(
-        found,
-        ["ITEM where i1_0.id>? or /* unknown: a loop adds to it */"]
-    );
+    for body in [
+        // Another condition for some of them.
+        "for (String name : names) {
+             if (name.isEmpty()) { b.or(item.name.isNull()); } else { b.or(item.name.eq(name)); } }",
+        "for (String name : names) {
+             switch (name) { case \"a\": b.or(item.id.eq(1L)); break; case \"b\": b.or(item.price.eq(1)); } }",
+        // `a or b and c or d and e`, whose brackets change with the rounds.
+        "for (String name : names) { b.or(item.name.eq(name)); b.and(item.price.gt(1)); }",
+        // Nobody can count the rounds of both.
+        "for (String name : names) { for (Long id : ids) { b.or(item.id.eq(id)); } }",
+        // The names of the tables change.
+        "for (Long id : ids) {
+             b.and(item.id.in(JPAExpressions.select(shop.id).from(shop).where(shop.id.eq(id)))); }",
+        // Two calls on the query take turns.
+        "for (Long id : ids) { q.where(item.id.ne(id)); q.where(item.price.gt(1)); }",
+        // Not values, but columns.
+        "for (Long id : ids) { any.add(item.price); } b.and(item.price.in(any));",
+        "for (Long id : ids) { b.and(unknown(id)); }",
+    ] {
+        let sql = looped(body);
+        assert!(sql.contains("/* unknown: "), "{body}\n{sql}");
+        assert!(!sql.contains("the same"), "{body}\n{sql}");
+    }
 }
 
 #[test]

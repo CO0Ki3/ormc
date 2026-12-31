@@ -9,6 +9,8 @@ other() {
 for database in MySQL PostgreSQL; do
     end=$(echo $database | tr '[:upper:]' '[:lower:]').sql
     run/build/install/run/bin/run $database > "expected.$end"
+    # Conditions that a loop adds, by how many rounds it has.
+    other shop.loops.Main $database > "expected.loops.$end"
     # What follows a query, one at a time and with batches turned on.
     other shop.loads.Main $database > "expected.loads.$end"
     other shop.loads.Main $database 10 > "expected.batches.$end"

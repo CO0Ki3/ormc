@@ -209,6 +209,7 @@ impl Display for Expr {
             }
             Expr::Tuple(items) => write!(f, "({})", list(items)),
             Expr::Nothing => write!(f, "nothing"),
+            Expr::Again(_, others) => write!(f, "the same {others}"),
             Expr::Hole(why) => write!(f, "<unknown: {why}>"),
         }
     }

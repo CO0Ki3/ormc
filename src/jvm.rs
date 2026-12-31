@@ -298,6 +298,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
             let list = self.list(vec![unknown("a loop adds to it")]);
             if let Value::List(id) = list {
+                L::round(self, &text);
                 L::filled(self, id, &new);
             }
             return list;

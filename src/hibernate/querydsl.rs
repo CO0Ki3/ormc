@@ -67,6 +67,8 @@ pub struct QueryDsl<'p> {
     pub mapped: HashMap<String, V<'p>>,
     /// What loops add to lists, by the numbers of those.
     pub filled: HashMap<usize, Vec<V<'p>>>,
+    /// The other rounds of the loop that fills a list, in words.
+    others: HashMap<usize, Option<String>>,
     /// The classes of the entities, by their numbers in `Names`.
     pub classes: HashMap<String, usize>,
     /// Tests, if there is something else.
@@ -87,8 +89,69 @@ pub struct QueryDsl<'p> {
     pub entities: Option<(FileId, Entities)>,
     /// `BooleanBuilder`s
     builders: Vec<Expr>,
-    /// How many queries, builders and texts there were before each loop.
-    loops: Vec<(usize, usize, usize)>,
+    loops: Vec<Round>,
+    /// How many loops there were.
+    rounds: usize,
+    /// What the present loop has added to each builder.
+    added: HashMap<usize, Added>,
+    /// The loop that last added a condition to each query, and which clause that is.
+    wheres: HashMap<usize, (usize, usize)>,
+}
+
+/// Why something is not understood that a loop adds.
+pub const LOOPED: &str = "a loop adds to it";
+
+/// A loop that is being followed.
+struct Round {
+    /// How many queries, builders and texts there were before it.
+    queries: usize,
+    builders: usize,
+    texts: usize,
+    number: usize,
+    /// Its other rounds, in words.
+    others: Option<String>,
+}
+
+/// What a loop has added to a builder in one round.
+struct Added {
+    by: usize,
+    op: Op,
+    guard: Guard,
+    /// The builder before that.
+    old: Expr,
+    /// Nothing if the rounds are not all the same.
+    items: Option<Vec<Expr>>,
+}
+
+/// The other rounds of a loop, for the words with which it is announced.
+fn others(round: &str) -> Option<String> {
+    const LONG: usize = 60;
+    match round.strip_prefix("for each of ") {
+        Some(of) if of.len() <= LONG => Some(format!("for others of {of}")),
+        None if round != "in each round of a loop" => None,
+        _ => Some("in other rounds of the loop".into()),
+    }
+}
+
+/// What a loop adds in every round, if that is always the same with other values.
+fn same_again(e: Expr) -> Option<Expr> {
+    fn is_value(e: &Expr) -> bool {
+        matches!(e, Expr::Param(_) | Expr::Literal(_) | Expr::Constant(_))
+    }
+    // One of several values is a value.
+    let is_one = |e: &Expr| match e {
+        Expr::Choice(items) => items.iter().all(|(_, e)| is_value(e)),
+        _ => false,
+    };
+    let e = e.replace(&is_one, &Expr::Param("one of several values".into()));
+    let differs = |e: &Expr| {
+        matches!(
+            e,
+            Expr::Choice(_) | Expr::Hole(_) | Expr::Query(_) | Expr::Nothing | Expr::Again(..)
+        )
+    };
+    let is_same = matches!(e, Expr::Call(..) | Expr::Function(..)) && e.find(&differs).is_none();
+    is_same.then_some(e)
 }
 
 #[derive(Clone)]
@@ -531,7 +594,7 @@ impl<'p> QueryDsl<'p> {
 
     /// Whether a text is older than a loop that is being followed.
     pub fn is_old_text(&self, id: usize) -> bool {
-        self.loops.last().is_some_and(|(.., texts)| id < *texts)
+        self.loops.last().is_some_and(|l| id < l.texts)
     }
 
     pub fn new(model: Rc<Model>, program: &Program) -> QueryDsl<'p> {
@@ -621,7 +684,11 @@ impl<'p> QueryDsl<'p> {
             entities: None,
             queries: vec![],
             builders: vec![],
+            others: HashMap::new(),
             loops: vec![],
+            rounds: 0,
+            added: HashMap::new(),
+            wheres: HashMap::new(),
         }
     }
 }
@@ -793,12 +860,21 @@ impl<'p> Library<'p> for QueryDsl<'p> {
         self.embedded.clear();
         self.mapped.clear();
         self.filled.clear();
+        self.others.clear();
         self.loops.clear();
+        self.added.clear();
+        self.wheres.clear();
     }
 
     fn enter_loop(&mut self) {
-        let sizes = (self.queries.len(), self.builders.len(), self.texts.len());
-        self.loops.push(sizes);
+        self.rounds += 1;
+        self.loops.push(Round {
+            queries: self.queries.len(),
+            builders: self.builders.len(),
+            texts: self.texts.len(),
+            number: self.rounds,
+            others: others(&self.sessions.next_loop.0),
+        });
         let guard = self.sessions.next_loop.1.clone();
         let order = self.order.as_mut();
         let level = order.map_or(0, |order| {
@@ -1263,6 +1339,13 @@ impl<'p> Library<'p> for QueryDsl<'p> {
     }
 
     fn filled(me: &mut Interpreter<'p, Self>, list: usize, value: &V<'p>) {
+        let round = me.library.loops.last();
+        let others = match round.filter(|_| me.is_outside(list)) {
+            // There is no telling how often if there is another loop around.
+            Some(round) => round.others.clone().filter(|_| me.is_near(list)),
+            None => others(&me.library.sessions.next_loop.0),
+        };
+        me.library.others.insert(list, others);
         let all = me.library.filled.entry(list).or_default();
         all.push(value.clone());
     }
@@ -1371,18 +1454,18 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 Expr::Query(Box::new(self.library.queries[*id].clone()))
             }
             Value::Part(Part::Builder(id)) => self.library.builders[*id].clone(),
-            Value::List(id) => {
-                let items = self.lists[*id].iter();
-                let items = items.map(|(guard, v)| when(guard, self.to_expr(v)));
-                Expr::Tuple(items.collect())
-            }
+            Value::List(id) => Expr::Tuple(self.list_exprs(*id)),
             Value::Choice(items) => {
                 let items = items.iter().map(|(g, v)| (g.clone(), self.to_expr(v)));
                 Expr::Choice(items.collect())
             }
             Value::Part(Part::Text(_) | Part::Building(_)) => Expr::Param(self.text(value)),
             Value::Part(Part::In(path, values)) => {
-                let values = self.to_expr(&Value::List(*values));
+                let values = self.list_exprs(*values);
+                let values = match &values[..] {
+                    [one] if is_looped(one) => looped_values(one),
+                    _ => Expr::Tuple(values.iter().map(looped_value).collect()),
+                };
                 Expr::Call(Op::In, vec![(**path).clone(), values])
             }
             Value::Part(_) | Value::Type(_) | Value::Function(_) => {
@@ -1394,13 +1477,39 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
 
     pub fn exprs(&self, args: &Args<'p>) -> Vec<Expr> {
         let flat = args.iter().flat_map(|(_, v)| match v {
-            Value::List(id) => {
-                let items = self.lists[*id].iter();
-                items.map(|(g, v)| when(g, self.to_expr(v))).collect()
-            }
+            Value::List(id) => self.list_exprs(*id),
             value => vec![self.to_expr(value)],
         });
         flat.collect()
+    }
+
+    fn list_exprs(&self, id: usize) -> Vec<Expr> {
+        let is_open = |v: &V<'p>| matches!(v, Value::Unknown(why) if **why == *LOOPED);
+        let open = self.lists[id].iter().filter(|(_, v)| is_open(v)).count();
+        // What one round adds, if that is one condition.
+        let own = match self.library.filled.get(&id).map(|all| &all[..]) {
+            Some([one]) if open == 1 => same_again(self.to_expr(one)),
+            _ => None,
+        };
+        let others = self.library.others.get(&id).cloned().flatten();
+        // A column in a list of values is no value.
+        let is_value = |v: &V<'p>| !matches!(v, Value::Part(Part::Expr(_)));
+        let filled = self.library.filled.get(&id);
+        let is_values = filled.is_none_or(|all| all.iter().all(is_value));
+        let mut out = vec![];
+        for (guard, value) in &self.lists[id] {
+            match (&own, &others) {
+                (Some(own), Some(others)) if is_open(value) => {
+                    out.push(when(guard, own.clone()));
+                    out.push(when(guard, Expr::Again(1, others.clone())));
+                }
+                _ if is_open(value) && !is_values => {
+                    out.push(when(guard, Expr::Hole("what a loop adds".into())));
+                }
+                _ => out.push(when(guard, self.to_expr(value))),
+            }
+        }
+        out
     }
 
     pub fn call_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
@@ -1669,12 +1778,12 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             "from" => exprs.into_iter().map(ClauseKind::From).collect(),
             "fetchJoin" => vec![ClauseKind::Fetch],
             "on" => exprs.into_iter().map(known).map(ClauseKind::On).collect(),
-            "where" => exprs
+            "where" => with_others(exprs)
                 .into_iter()
                 .map(known)
                 .map(ClauseKind::Where)
                 .collect(),
-            "having" => exprs
+            "having" => with_others(exprs)
                 .into_iter()
                 .map(known)
                 .map(ClauseKind::Having)
@@ -1759,19 +1868,34 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
     /// Adds to a query, under the current condition.
     pub fn change(&mut self, id: usize, kind: ClauseKind, span: Span) {
         let mut kind = kind;
-        if self
-            .library
-            .loops
-            .last()
-            .is_some_and(|(queries, ..)| id < *queries)
+        let mut guard = self.path.clone();
+        let younger = self.library.loops.iter().filter(|l| id < l.queries);
+        let younger: Vec<_> = younger.map(|l| (l.number, l.others.clone())).collect();
+        let place = self.library.queries[id].clauses.len();
+        let mut is_known = false;
+        if let (Some((number, _)), ClauseKind::Where(_)) = (younger.last(), &kind)
+            && let Some((by, first)) = self.library.wheres.insert(id, (*number, place))
+            && by == *number
         {
-            kind = ClauseKind::Hole("a loop adds to it".into());
+            // Two in one round take turns.
+            is_known = true;
+            self.library.queries[id].clauses[first].kind = ClauseKind::Hole(LOOPED.into());
         }
-        self.library.queries[id].clauses.push(Clause {
-            guard: self.path.clone(),
-            kind,
-            span,
-        });
+        kind = match (kind, &younger[..]) {
+            (kind, []) => kind,
+            (ClauseKind::Where(e), [(_, Some(others))]) if !is_known => match same_again(e) {
+                Some(e) => {
+                    guard = guard.and(self.loop_runs());
+                    let again = Expr::Again(1, others.clone());
+                    ClauseKind::Where(call(Op::And, vec![e, again]))
+                }
+                None => ClauseKind::Hole(LOOPED.into()),
+            },
+            _ => ClauseKind::Hole(LOOPED.into()),
+        };
+        self.library.queries[id]
+            .clauses
+            .push(Clause { guard, kind, span });
     }
 
     /// The entity whose objects a query gives, if it gives nothing else.
@@ -1885,17 +2009,49 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
                 return self.expr_call(old, name, &args);
             }
         };
-        let mut new = when(&self.path, new.unwrap_or(Expr::Nothing));
-        if self
-            .library
-            .loops
-            .last()
-            .is_some_and(|(_, builders, _)| id < *builders)
-        {
-            new = Expr::Hole("a loop adds to it".into());
-        }
-        self.library.builders[id] = call(op, vec![old, new]);
+        let new = new.unwrap_or(Expr::Nothing);
+        self.library.builders[id] = match self.library.loops.last() {
+            Some(round) if id < round.builders => self.added_by_loop(id, op, old, new),
+            _ => call(op, vec![old, when(&self.path, new)]),
+        };
         Value::Part(Part::Builder(id))
+    }
+
+    /// A builder with what the present loop adds to it.
+    fn added_by_loop(&mut self, id: usize, op: Op, old: Expr, new: Expr) -> Expr {
+        let mut younger = self.library.loops.iter().filter(|l| id < l.builders);
+        let (first, more) = (younger.next(), younger.next());
+        let number = self.library.loops.last().map_or(0, |l| l.number);
+        let others = first
+            .filter(|_| more.is_none())
+            .and_then(|l| l.others.clone());
+        let guard = self.path.clone().and(self.loop_runs());
+        let known = self.library.added.remove(&id);
+        let mut added = known.filter(|a| a.by == number).unwrap_or(Added {
+            by: number,
+            op,
+            guard: guard.clone(),
+            old,
+            items: Some(vec![]),
+        });
+        // Each round has to add the same, and all of it in one go.
+        let is_same = added.op == op && added.guard == guard && others.is_some();
+        let new = same_again(new).filter(|_| is_same);
+        added.items = added.items.zip(new).map(|(mut items, new)| {
+            items.push(new);
+            items
+        });
+        let mut all = vec![added.old.clone()];
+        match (&added.items, others) {
+            (Some(items), Some(others)) => {
+                all.extend(items.iter().map(|e| when(&guard, e.clone())));
+                all.push(when(&guard, Expr::Again(items.len(), others)));
+            }
+            _ => all.push(Expr::Hole(LOOPED.into())),
+        }
+        let whole = call(added.op, all);
+        self.library.added.insert(id, added);
+        whole
     }
 
     // ---- expressions
@@ -1936,8 +2092,8 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let values = |op: Op| {
             let items = match &args[..] {
                 [Expr::Query(q)] => Expr::Query(q.clone()),
-                [one @ (Expr::Param(_) | Expr::Hole(_) | Expr::Choice(_))] => one.clone(),
-                _ => Expr::Tuple(args.clone()),
+                [one @ (Expr::Param(_) | Expr::Hole(_) | Expr::Choice(_))] => looped_values(one),
+                _ => Expr::Tuple(args.iter().map(looped_value).collect()),
             };
             call(op, vec![e.clone(), items])
         };
@@ -2394,6 +2550,61 @@ fn when(guard: &Guard, e: Expr) -> Expr {
         return e;
     }
     Expr::Choice(vec![(guard.clone(), e), (Guard::ALWAYS, Expr::Nothing)])
+}
+
+/// Whether nothing is known of it but that a loop adds it, whatever that depends on.
+fn is_looped(e: &Expr) -> bool {
+    match e {
+        Expr::Hole(why) => why == LOOPED,
+        Expr::Choice(items) => match &items[..] {
+            [(_, e)] | [(_, e), (_, Expr::Nothing)] => is_looped(e),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Conditions, of which those that a loop adds are one with what stands for its other rounds.
+fn with_others(exprs: Vec<Expr>) -> Vec<Expr> {
+    let mut out: Vec<Expr> = vec![];
+    for e in exprs {
+        let is_again = |e: &Expr| matches!(e, Expr::Again(..));
+        match (&e, out.last_mut()) {
+            (Expr::Choice(items), Some(last)) if is_again(&items[0].1) => {
+                *last = call(Op::And, vec![last.clone(), e]);
+            }
+            (Expr::Again(..), Some(last)) => *last = call(Op::And, vec![last.clone(), e]),
+            _ => out.push(e),
+        }
+    }
+    out
+}
+
+/// A whole list of values that a loop fills, or anything else as it is.
+fn looped_values(e: &Expr) -> Expr {
+    match (e, looped_value(e)) {
+        (Expr::Choice(_), Expr::Choice(mut items)) if is_looped(e) => {
+            // Without a round there is nothing in it.
+            if let Some((_, last @ Expr::Nothing)) = items.last_mut() {
+                *last = Expr::Tuple(vec![]);
+            }
+            Expr::Choice(items)
+        }
+        (_, value) => value,
+    }
+}
+
+/// What a loop puts into a list of values are values.
+fn looped_value(e: &Expr) -> Expr {
+    match e {
+        e if !is_looped(e) => e.clone(),
+        Expr::Choice(items) => {
+            let items = items.iter();
+            let items = items.map(|(guard, e)| (guard.clone(), looped_value(e)));
+            Expr::Choice(items.collect())
+        }
+        _ => Expr::Param("what a loop adds".into()),
+    }
 }
 
 /// A condition or an order is never a plain value, so one that looks like it was not

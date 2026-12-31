@@ -303,4 +303,52 @@ public class Entities {
         }
         return query.getResultList();
     }
+
+    public List<Order> orInOrAsText() {
+        return em.createQuery("select o from Order o where o.id = 1 or (o.id = 2 or o.id = 3)", Order.class).getResultList();
+    }
+
+    public List<Order> andInAndAsText() {
+        return em.createQuery("select o from Order o where o.id = 1 and (o.id = 2 and o.id = 3)", Order.class).getResultList();
+    }
+
+    public List<Order> bracketsForNothing() {
+        return em.createQuery("select o from Order o where (o.id = 1) or ((o.id = 2 and o.id = 3))", Order.class).getResultList();
+    }
+
+    public List<Order> criteriaAndInAnd() {
+        var builder = em.getCriteriaBuilder();
+        var found = builder.createQuery(Order.class);
+        var root = found.from(Order.class);
+        var later = builder.and(builder.equal(root.get("id"), 2L), builder.equal(root.get("id"), 3L));
+        found.where(builder.equal(root.get("id"), 1L), builder.and(builder.equal(root.get("id"), 4L), later));
+        return em.createQuery(found).getResultList();
+    }
+
+    public List<Order> criteriaOrInOr() {
+        var builder = em.getCriteriaBuilder();
+        var found = builder.createQuery(Order.class);
+        var root = found.from(Order.class);
+        var later = builder.or(builder.equal(root.get("id"), 2L), builder.equal(root.get("id"), 3L));
+        found.where(builder.or(builder.equal(root.get("id"), 1L), later, builder.equal(root.get("id"), 4L)));
+        return em.createQuery(found).getResultList();
+    }
+
+    public List<Order> bracketsAroundAll() {
+        return em.createQuery("select o from Order o where (o.id = 1 and (o.id = 2)) and not (o.id = 3)", Order.class).getResultList();
+    }
+
+    public List<Order> joinOnIdAsText() {
+        return em.createQuery("select o from Order o join o.customer c on c.id > 1 and c.name = 'a' where c.id < 9", Order.class).getResultList();
+    }
+
+    public List<Order> criteriaJoinOnId() {
+        var builder = em.getCriteriaBuilder();
+        var found = builder.createQuery(Order.class);
+        var root = found.from(Order.class);
+        var customer = root.<Order, Customer>join("customer");
+        customer.on(builder.gt(customer.<Long>get("id"), 1L), builder.equal(customer.get("name"), "a"));
+        found.where(builder.lt(customer.<Long>get("id"), 9L));
+        return em.createQuery(found).getResultList();
+    }
 }

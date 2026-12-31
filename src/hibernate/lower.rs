@@ -8,7 +8,7 @@ pub use loads::{Load, after_query, after_rows, comes_along, later};
 pub use writes::{Change, Held, Known, Phase, Step, What, common, steps};
 
 use super::mapping::{Entity, Model, Property, PropertyKind};
-use super::query::{Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
+use super::query::{BRACKETS, Clause, ClauseKind, Expr, JoinKind, Op, Query, Var, Verb};
 use super::sql::{self, Clock, Escape, Expr as Sql, Lock, Part, Select, Table, TableName, Type};
 use crate::program::{Literal, Span};
 use std::cell::RefCell;
@@ -163,6 +163,10 @@ struct Lowering<'m> {
     depth: Option<usize>,
     /// The query comes from the criteria API, as those that Spring makes from names.
     is_criteria: bool,
+    /// The join whose own conditions are being written, by its place in the last level.
+    in_on: Option<(usize, usize)>,
+    /// Whether `a and (b and c)` keeps its brackets, as QueryDSL writes them.
+    is_nested: bool,
 }
 
 fn upper_letters(name: &str) -> String {
@@ -188,6 +192,8 @@ impl<'m> Lowering<'m> {
             selected: vec![],
             depth,
             is_criteria: false,
+            is_nested: false,
+            in_on: None,
         }
     }
 
@@ -214,11 +220,11 @@ impl<'m> Lowering<'m> {
 
     /// A query inside of another one.
     fn query(&mut self, query: &Query) -> Box<Select> {
-        let before = (self.span, self.is_criteria);
+        let before = (self.span, self.is_criteria, self.is_nested);
         self.levels.push(vec![]);
         let select = self.select(query);
         self.levels.pop();
-        (self.span, self.is_criteria) = before;
+        (self.span, self.is_criteria, self.is_nested) = before;
         Box::new(select)
     }
 
@@ -226,6 +232,7 @@ impl<'m> Lowering<'m> {
         let rewritten = (!query.jpql).then(|| self.with_joins_for_orders(query));
         let query = rewritten.as_ref().unwrap_or(query);
         self.is_criteria = query.is_criteria();
+        self.is_nested = !query.jpql;
         let mut select = Select {
             holes: self.join_all(query),
             ..Select::default()
@@ -624,6 +631,7 @@ impl<'m> Lowering<'m> {
     }
 
     fn change(&mut self, query: &Query, verb: Verb) -> sql::Query {
+        self.is_nested = !query.jpql;
         let mut holes = self.join_all(query);
         if self.sources().is_empty() {
             holes.push(self.hole("no entity to change"));
@@ -680,8 +688,10 @@ impl<'m> Lowering<'m> {
     /// Takes the entities and the joins of a query, and returns what is not understood.
     fn join_all(&mut self, query: &Query) -> Vec<Sql> {
         let mut extra = vec![];
+        let mut has_on = false;
         for clause in &query.clauses {
             self.span = clause.span;
+            has_on &= matches!(clause.kind, ClauseKind::On(_));
             match &clause.kind {
                 ClauseKind::From(e) => self.root(e, &mut extra),
                 ClauseKind::Join {
@@ -691,7 +701,11 @@ impl<'m> Lowering<'m> {
                 } => self.join(*kind, target, alias.as_ref(), &mut extra),
                 ClauseKind::On(e) => {
                     let count = self.sources().len();
+                    self.in_on = Some((self.levels.len() - 1, count.wrapping_sub(1)));
                     let on = self.condition(e);
+                    self.in_on = None;
+                    let on = on.map(|on| self.nested(on, !has_on));
+                    has_on = true;
                     if self.sources().len() > count {
                         extra.push(self.hole("a path in on() that needs a join"));
                     }
@@ -717,12 +731,19 @@ impl<'m> Lowering<'m> {
         query: &Query,
         pick: impl Fn(&ClauseKind) -> Option<&Expr>,
     ) -> Option<Sql> {
-        let mut all = vec![];
+        let mut all: Vec<(Span, &Expr)> = vec![];
         for Clause { kind, span, .. } in &query.clauses {
-            self.span = *span;
-            all.extend(pick(kind).and_then(|e| self.condition(e)));
+            match pick(kind) {
+                // What a loop adds in each round, next to all others.
+                Some(Expr::Call(Op::And, items))
+                    if matches!(items.last(), Some(Expr::Again(..))) =>
+                {
+                    all.extend(items.iter().map(|e| (*span, e)));
+                }
+                one => all.extend(one.map(|e| (*span, e))),
+            }
         }
-        flat(all)
+        Sql::all(self.operands_at(Op::And, &all))
     }
 
     /// The conditions of a query, with those that its entities always have.
@@ -1659,17 +1680,9 @@ impl<'m> Lowering<'m> {
     fn condition(&mut self, e: &Expr) -> Option<Sql> {
         match e {
             Expr::Nothing => None,
-            Expr::Call(Op::And, items) => {
-                flat(items.iter().filter_map(|e| self.condition(e)).collect())
-            }
+            Expr::Call(Op::And, items) => Sql::all(self.operands(Op::And, items)),
             Expr::Call(Op::Or, items) => {
-                let mut all = vec![];
-                for item in items.iter().filter_map(|e| self.condition(e)) {
-                    match item {
-                        Sql::Or(more) => all.extend(more),
-                        item => all.push(item),
-                    }
-                }
+                let mut all = self.operands(Op::Or, items);
                 match all.len() {
                     0 | 1 => all.pop(),
                     _ => Some(Sql::Or(all)),
@@ -1686,8 +1699,8 @@ impl<'m> Lowering<'m> {
             Expr::Function(name, items) if name == "like" => Some(self.like(items, false)),
             // Of the criteria API, which writes something even for no condition.
             Expr::Function(name, items) if name == "all of these" => {
-                let all = items.iter().filter_map(|e| self.condition(e)).collect();
-                Some(flat(all).unwrap_or_else(|| Sql::word("1=1")))
+                let all = Sql::all(self.operands(Op::And, items));
+                Some(all.unwrap_or_else(|| Sql::word("1=1")))
             }
             Expr::Function(name, items) if name == "any of these" => {
                 let any = self.condition(&Expr::Call(Op::Or, items.clone()));
@@ -1695,11 +1708,52 @@ impl<'m> Lowering<'m> {
                     None => Sql::word("1<>1"),
                     Some(any @ Sql::Or(_)) => any,
                     // Hibernate keeps the parentheses around a single one.
-                    Some(one) => Sql::Pieces(vec![Sql::word("("), one, Sql::word(")")]),
+                    Some(one) => brackets(one),
                 })
+            }
+            Expr::Function(name, items) if name == BRACKETS => {
+                Some(brackets(self.condition(items.first()?)?))
             }
             e => Some(self.value(e)),
         }
+    }
+
+    /// An operand of its own kind of operator, which QueryDSL puts in brackets unless it is
+    /// the first one.
+    fn nested(&self, e: Sql, is_first: bool) -> Sql {
+        match e {
+            Sql::And(_) | Sql::Or(_) if self.is_nested && !is_first => brackets(e),
+            e => e,
+        }
+    }
+
+    /// What `and` or `or` joins, without what adds nothing, and as one row.
+    fn operands(&mut self, op: Op, items: &[Expr]) -> Vec<Sql> {
+        let items: Vec<_> = items.iter().map(|e| (self.span, e)).collect();
+        self.operands_at(op, &items)
+    }
+
+    fn operands_at(&mut self, op: Op, items: &[(Span, &Expr)]) -> Vec<Sql> {
+        let mut all: Vec<Vec<Sql>> = vec![];
+        for (span, item) in items {
+            self.span = *span;
+            if let Expr::Again(count, others) = item {
+                let own = all.iter().rev().take(*count).map(Vec::len).sum();
+                all.push(vec![Sql::Again(own, others.clone())]);
+                continue;
+            }
+            let is_first = all.iter().all(Vec::is_empty);
+            let item = self.condition(item);
+            let item = item.map(|one| match (op, &one) {
+                (Op::And, Sql::And(_)) | (Op::Or, Sql::Or(_)) => self.nested(one, is_first),
+                _ => one,
+            });
+            all.push(match (op, item) {
+                (Op::And, Some(Sql::And(more))) | (Op::Or, Some(Sql::Or(more))) => more,
+                (_, one) => one.into_iter().collect(),
+            });
+        }
+        all.concat()
     }
 
     /// Operators with a `not` of their own take it, and comparisons turn around.
@@ -2062,6 +2116,7 @@ impl<'m> Lowering<'m> {
             }
         };
         match values.len() {
+            0 if self.is_criteria && !not => Sql::word("1=0"),
             0 => Sql::word(if not { "1=1" } else { "1=2" }),
             1 if !matches!(values[0], Sql::Query(_)) => {
                 Sql::compare(value, if not { "<>" } else { "=" }, values.remove(0))
@@ -2133,6 +2188,7 @@ impl<'m> Lowering<'m> {
             Expr::Order { value, .. } => self.value(value),
             Expr::Nothing => self.hole("a value that is null"),
             Expr::Choice(_) => self.hole("a value that depends on a condition"),
+            Expr::Again(..) => self.hole("a loop adds to it"),
             Expr::Hole(why) => self.hole(why),
         }
     }
@@ -2358,6 +2414,23 @@ impl<'m> Lowering<'m> {
         let Some(property) = self.property(e) else {
             return self.hole(format!("the property {name}"));
         };
+        // In its own `on`, a join does not have its table yet, only the key that leads to it.
+        if let Some((level, index)) = self.in_on
+            && matches!(object, Expr::Var(_))
+            && self.source(object) == Some((level, index))
+            && let Some(id) = self.entity_of(object).and_then(Entity::id)
+            && id.name == property.name
+        {
+            let source = &self.levels[level][index];
+            let own = self.column(&source.alias, id);
+            if source.from.is_some()
+                && let Some(Sql::Compare { left, right, .. }) = source.on.first()
+                && **left == own
+                && matches!(**right, Sql::Column { .. })
+            {
+                return (**right).clone();
+            }
+        }
         let leads_to = |p: &Property| p.loading.as_ref().is_some_and(|l| l.is_one);
         // Without a key here, the id is in the other table.
         if leads_to(property) && !has_key(property) {
@@ -2448,6 +2521,10 @@ fn is_any(e: &Expr) -> bool {
 }
 
 /// Joined with `and`, without one inside of the other.
+fn brackets(e: Sql) -> Sql {
+    Sql::Pieces(vec![Sql::word("("), e, Sql::word(")")])
+}
+
 fn flat(items: Vec<Sql>) -> Option<Sql> {
     let mut all = vec![];
     for item in items {
