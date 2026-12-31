@@ -683,6 +683,49 @@ fun mine() = transaction {{ Orders.deleteWhere {{ Orders.buyer eq State.buyer!! 
 }
 
 #[test]
+fn what_others_put_into_a_map_can_be_there() {
+    let all = sent(
+        r#"
+class Carts {
+    private val known = HashMap<String, Int>()
+    fun add(key: String, id: Int) {
+        known[key] = id
+    }
+    fun close(key: String) = transaction {
+        val id = known[key]
+        if (id != null) Orders.deleteWhere { Orders.id eq id }
+    }
+}
+class Spec : StringSpec({
+    "a cart" {
+        transaction { Orders.deleteAll() }
+    }
+})
+"#,
+    );
+    let deletes: Vec<_> = all
+        .iter()
+        .map(|l| l.split(':').next().unwrap_or(""))
+        .collect();
+    assert_eq!(deletes, ["Carts.close", "Spec.init"], "{all:#?}");
+}
+
+#[test]
+fn a_function_for_a_list_is_meant_for_a_query() {
+    let all = sent(
+        r#"
+fun ResultRow.toName() = this[Customers.name]
+fun Iterable<ResultRow>.toName() = this.firstOrNull()?.toName()
+fun find(id: Int) = transaction { Customers.selectAll().where { Customers.id eq id }.toName() }
+"#,
+    );
+    assert_eq!(
+        all,
+        ["find: SELECT C FROM customers WHERE customers.id = ?"]
+    );
+}
+
+#[test]
 fn a_type_with_a_delegate_has_its_body() {
     let all = sent(
         r#"

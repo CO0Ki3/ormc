@@ -532,6 +532,23 @@ pub trait Library<'p>: Sized {
         false
     }
 
+    /// Whether a value has something in it that other functions can have put there.
+    fn is_filled(value: &Val<'p, Self>) -> bool {
+        matches!(value, Value::List(_))
+    }
+
+    /// The function with this name that extends `object`, if there are several.
+    fn extension(
+        _me: &Interpreter<'p, Self>,
+        _object: &Val<'p, Self>,
+        _name: &str,
+        _args: usize,
+        _file: &'p File,
+        found: Option<Callee<'p>>,
+    ) -> Option<Callee<'p>> {
+        found
+    }
+
     /// Whether `load(id)` can call a function in the property `load` of `this`.
     const CALLS_FIELDS: bool = false;
 
@@ -1493,10 +1510,11 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
                     interpreter.entry(callee, owner);
                 }
             }
-            for ty in owner
-                .iter()
-                .filter(|ty| L::INIT && !ty.decl.init.is_empty())
-            {
+            for ty in owner.iter().filter(|ty| {
+                let mut above = ty.decl.super_args.iter();
+                let has_code = above.any(|a| is_code(&a.value));
+                L::INIT && (has_code || !ty.decl.init.is_empty())
+            }) {
                 interpreter.entry_init(*ty);
             }
             if let Some(ty) = owner {
@@ -1781,6 +1799,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         };
         let scope = self.top_scope(ty.file, Some(ty), Some(this));
         self.stmts(&ty.decl.init, &scope);
+        // `class OrderSpec : StringSpec({ ... })`
+        for arg in ty.decl.super_args.iter().filter(|a| is_code(&a.value)) {
+            let function = self.eval(&arg.value, &scope);
+            let base = ty.decl.supers.first().map_or("super", |s| last(&s.name));
+            self.opaque(base, None, vec![(None, function)], arg.value.span);
+        }
         L::finish(self, None, Value::Unit);
         self.end(sent, ty.decl.span);
     }
@@ -4198,7 +4222,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
             // What is no list can have code in it that sends something.
             Some(Change::Filled) => match self.field_value(field, file, ty, text) {
-                Value::List(_) => None,
+                value if L::is_filled(&value) => None,
                 value => Some(value),
             },
             _ => Some(self.field_value(field, file, ty, text)),
@@ -4667,7 +4691,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             let inside = inside.filter(|c| c.function.receiver.is_some());
             let top = || {
                 let top = self.names.top_function(scope.file, name, args.len(), true);
-                top.filter(|c| Self::is_visible(c, scope.file))
+                let top = top.filter(|c| Self::is_visible(c, scope.file));
+                L::extension(self, &object, name, args.len(), scope.file, top)
             };
             let own = inside.or_else(top);
             if let Some(callee) = own.filter(|c| L::accepts(self, c, &args)) {
@@ -5241,6 +5266,10 @@ pub fn fails(at: Span) -> Guard {
 }
 
 /// Whether nothing goes on after the handler.
+fn is_code(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Lambda(_))
+}
+
 fn only_throws(handler: &[Stmt]) -> bool {
     matches!(handler.last().map(|s| &s.kind), Some(StmtKind::Throw(_)))
 }

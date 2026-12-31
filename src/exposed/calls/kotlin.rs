@@ -297,6 +297,68 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         }
     }
 
+    /// `Iterable<ResultRow>.toOrder()` for a query, where there is a `ResultRow.toOrder()` too.
+    pub fn extension_of(
+        &self,
+        object: &V<'p>,
+        name: &str,
+        args: usize,
+        file: &'p File,
+        found: Option<crate::names::Callee<'p>>,
+    ) -> Option<crate::names::Callee<'p>> {
+        const LISTS: [&str; 12] = [
+            "Iterable",
+            "Collection",
+            "List",
+            "Set",
+            "Sequence",
+            "Query",
+            "AbstractQuery",
+            "SizedIterable",
+            "MutableList",
+            "Flow",
+            "ArrayList",
+            "LazySizedIterable",
+        ];
+        let receiver = |c: &crate::names::Callee<'p>| {
+            let ty = c.function.receiver.as_ref()?;
+            Some(last(&ty.name).to_string())
+        };
+        let is_list = match object {
+            Value::Part(Part::Query(_) | Part::Objects(_) | Part::Each(_)) | Value::List(_) => true,
+            Value::Symbol(_) | Value::Object(_) => false,
+            _ => return found,
+        };
+        let fits = |c: &crate::names::Callee<'p>| {
+            let own = receiver(c).unwrap_or_default();
+            LISTS.contains(&own.as_str()) == is_list || own.len() == 1 || own == "Any"
+        };
+        let known = found.as_ref()?;
+        if fits(known) {
+            return found;
+        }
+        let mut all = self.names.top_functions();
+        let is_near = |c: &crate::names::Callee<'p>| {
+            let package = &c.file.package;
+            let mut imports = file.imports.iter();
+            c.file.path == file.path
+                || *package == file.package
+                || imports.any(|i| match i.wildcard {
+                    true => i.path == *package,
+                    false => i.path == format!("{package}.{name}"),
+                })
+        };
+        let other = all.find(|c| {
+            c.function.name == name
+                && c.function.params.len() == args
+                && receiver(c).is_some()
+                && fits(c)
+                && is_near(c)
+        });
+        // A list of a type of its own can still be a list.
+        other.copied().or(found.filter(|_| !is_list))
+    }
+
     /// A function outside of types in this package.
     fn function_of(
         &self,

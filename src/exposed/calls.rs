@@ -460,6 +460,24 @@ impl<'p> Library<'p> for Exposed<'p> {
         })
     }
 
+    fn is_filled(value: &V<'p>) -> bool {
+        matches!(
+            value,
+            Value::List(_) | Value::Part(Part::Map(_) | Part::Building(_))
+        )
+    }
+
+    fn extension(
+        me: &Interpreter<'p, Self>,
+        object: &V<'p>,
+        name: &str,
+        args: usize,
+        file: &'p File,
+        found: Option<Callee<'p>>,
+    ) -> Option<Callee<'p>> {
+        me.extension_of(object, name, args, file, found)
+    }
+
     fn gives_back(me: &mut Interpreter<'p, Self>, result: &V<'p>, name: &str, span: Span) {
         me.query_leaves(result, name, span);
     }
