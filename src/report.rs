@@ -1,9 +1,10 @@
 //! Prints the statements of every query, with the conditions that lead to them.
 
 use crate::eval::Sent;
+use crate::exposed::imports_exposed;
 use crate::guard::{Atom, Guard, Test, add_new, allow, answers, describe, exhausted, in_order};
 use crate::hibernate::{FLUSH, NOTE};
-use crate::program::{Program, Span};
+use crate::program::{File, Program, Span};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
@@ -105,15 +106,20 @@ const UNREAD: usize = 5;
 /// and nothing else would say so.
 pub fn unread(program: &Program) -> Option<String> {
     let files = program.files.iter();
-    let first: Vec<Span> = files.filter_map(|f| f.errors.first().copied()).collect();
-    let places = first.iter().take(UNREAD).map(|span| place(program, *span));
-    let places = places.collect::<Vec<_>>().join(", ");
+    let first: Vec<(&File, Span)> = files
+        .filter_map(|f| Some((f, *f.errors.first()?)))
+        .collect();
+    // The statements of Exposed are nowhere but in such code, so all of its files are named.
+    let named = first.iter().enumerate();
+    let named = named.filter(|(i, (file, _))| *i < UNREAD || imports_exposed(file));
+    let named: Vec<_> = named.map(|(_, (_, span))| place(program, *span)).collect();
+    let places = named.join(", ");
     let count = match first.len() {
         0 => return None,
         1 => "1 file".to_string(),
         n => format!("{n} files"),
     };
-    let more = match first.len().saturating_sub(UNREAD) {
+    let more = match first.len() - named.len() {
         0 => String::new(),
         n => format!(" and {n} more"),
     };
@@ -697,7 +703,7 @@ fn body(all: &[&Sent], program: &Program, dialect: Dialect, known: Option<Span>)
 pub(crate) mod tests {
     use super::*;
     use crate::frontend::parse;
-    use crate::program::FileId;
+    use crate::program::{FileId, Import};
     use std::collections::BTreeMap;
 
     /// What is known of the first result says nothing about the second one. With one name for
@@ -1211,6 +1217,13 @@ pub(crate) mod tests {
         assert_eq!(unread(&program).as_deref(), Some(said));
         // The files are not there any more in a file with statements.
         assert_eq!(find_all(&program).about, [said]);
+        program.files[6].imports.push(Import {
+            path: "org.jetbrains.exposed.sql.Table".into(),
+            alias: None,
+            wildcard: false,
+        });
+        let said = unread(&program).unwrap();
+        assert!(said.ends_with("E.java:2, G.java:2 and 1 more"), "{said}");
         program.files.truncate(1);
         let said = unread(&program).unwrap();
         assert!(said.starts_with("Some code in 1 file could") && said.ends_with(": A.java:2"));

@@ -131,7 +131,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
 
     /// What another list has. If that is not known, it is one thing for all of them, unless
     /// the list is empty.
-    fn all_in(&mut self, list: Value<'p, L::Part>) -> Vec<(Guard, Value<'p, L::Part>)> {
+    pub fn all_in(&mut self, list: Value<'p, L::Part>) -> Vec<(Guard, Value<'p, L::Part>)> {
         let all = match self.settle(list) {
             Value::Choice(all) => all,
             one => vec![(Guard::ALWAYS, one)],

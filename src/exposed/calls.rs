@@ -56,6 +56,8 @@ pub struct Exposed<'p> {
     loose: RefCell<Vec<(usize, Guard, Span)>>,
     /// The number of the loop that has added the last condition to a query.
     rounds: HashMap<usize, usize>,
+    /// Lists that nobody can change, such as `listOf(1)`. `all += 2` makes another one.
+    fixed: HashSet<usize>,
     /// What loops add to lists, by the numbers of those.
     filled: HashMap<usize, Vec<V<'p>>>,
     /// Values of which the code says that they can be null.
@@ -179,6 +181,7 @@ impl<'p> Exposed<'p> {
             count: 0,
             rounds: HashMap::new(),
             loose: RefCell::default(),
+            fixed: HashSet::new(),
             filled: HashMap::new(),
             nullable: RefCell::default(),
             functions: RefCell::default(),
@@ -239,6 +242,18 @@ impl<'p> Library<'p> for Exposed<'p> {
     const APART: bool = true;
     const RUNS_LEFT: bool = true;
     const CALLS_FIELDS: bool = true;
+    const SUPER_IS_OWN: bool = true;
+    const OUTLIVES: bool = true;
+    const GROWS: bool = true;
+
+    fn grown(
+        me: &mut Interpreter<'p, Self>,
+        list: &V<'p>,
+        added: &V<'p>,
+        span: Span,
+    ) -> Option<V<'p>> {
+        me.grow(list, added, span)
+    }
     const TELLS_LAMBDAS: bool = true;
     const WHOLE_TRY: bool = true;
     const PRIVATE: bool = true;
@@ -302,6 +317,7 @@ impl<'p> Library<'p> for Exposed<'p> {
         self.loops.clear();
         self.rounds.clear();
         self.loose.borrow_mut().clear();
+        self.fixed.clear();
         self.filled.clear();
         self.nullable.borrow_mut().clear();
         self.functions.borrow_mut().clear();
@@ -496,7 +512,7 @@ impl<'p> Library<'p> for Exposed<'p> {
 
     /// The end of a function is that of its transaction, if it has none of its own.
     fn finish(me: &mut Interpreter<'p, Self>, callee: Option<Callee<'p>>, value: V<'p>) {
-        if callee.is_none() && kotlin::is_lambda(&value) {
+        if kotlin::is_lambda(&value) {
             let one = (Guard::ALWAYS, "a function".into(), value.clone());
             me.library.kept.push(one);
         }
@@ -504,12 +520,17 @@ impl<'p> Library<'p> for Exposed<'p> {
             if me.has_sent_in(&function) {
                 continue;
             }
+            // Who has run it has its query as well, and so has who calls a function for it.
+            let has_run = me.has_run(&function, 0);
+            let is_result = callee.is_some() && name == "a function";
             let given = symbol(format!("a value of {name}"));
             me.enter_loop();
             let place = me.lambda_place(&function);
             me.under(guard, |me| {
                 let result = me.apply(&function, vec![given.clone(), given]);
-                me.query_leaves(&result, &name, place);
+                if !has_run && !is_result {
+                    me.query_leaves(&result, &name, place);
+                }
                 Value::Unit
             });
             me.leave_loop();
@@ -688,10 +709,12 @@ impl<'p> Library<'p> for Exposed<'p> {
     }
 
     /// A condition grows in every round. What it was before is still in it.
-    fn varies(_me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
+    fn varies(me: &mut Interpreter<'p, Self>, name: &str, old: &V<'p>, _span: Span) -> V<'p> {
         let changes = || unknown(format!("{name}, which changes in a loop"));
         match old {
             Value::Part(Part::Expr(e)) => expr(Expr::Before(e.clone())),
+            // The rounds add to a list of their own, and who has the old one keeps it.
+            Value::List(id) if me.library.fixed.contains(id) => me.copy_of(*id),
             Value::Part(Part::Query(_) | Part::Statement(_) | Part::Building(_) | Part::Map(_))
             | Value::List(_) => old.clone(),
             Value::Part(_) | Value::Unknown(_) | Value::Function(_) => changes(),

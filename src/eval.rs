@@ -549,6 +549,26 @@ pub trait Library<'p>: Sized {
         found
     }
 
+    /// `all += one`, where `all` has this value: what it is after that. Without an answer it
+    /// is `all = all + one`, which leaves the list as it was.
+    fn grown(
+        _me: &mut Interpreter<'p, Self>,
+        _list: &Val<'p, Self>,
+        _added: &Val<'p, Self>,
+        _span: Span,
+    ) -> Option<Val<'p, Self>> {
+        None
+    }
+
+    /// Whether a function that another one gives back can run after the end of that one.
+    const OUTLIVES: bool = false;
+
+    /// Whether `super.all()` is what the library does for `this`.
+    const SUPER_IS_OWN: bool = false;
+
+    /// Whether the library is asked for `grown`.
+    const GROWS: bool = false;
+
     /// Whether `load(id)` can call a function in the property `load` of `this`.
     const CALLS_FIELDS: bool = false;
 
@@ -1172,6 +1192,8 @@ pub struct Frame<'p, P> {
     returns: RefCell<Vec<(Guard, Value<'p, P>)>>,
     /// `Never` in the beginning.
     left: RefCell<Option<Guard>>,
+    /// Nobody is in it any more. Functions that it has given away can still run.
+    ended: Cell<bool>,
 }
 
 impl<P> Default for Frame<'_, P> {
@@ -1179,6 +1201,7 @@ impl<P> Default for Frame<'_, P> {
         Frame {
             returns: RefCell::default(),
             left: RefCell::default(),
+            ended: Cell::new(false),
         }
     }
 }
@@ -2067,6 +2090,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         self.depth += 1;
         self.running.push(callee.function);
         self.stmts(body, &scope);
+        scope.frame.ended.set(true);
         self.running.pop();
         if L::LEFTOVERS
             && L::needs_caller(callee.function)
@@ -2409,6 +2433,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.depth -= 1;
                 self.muted = muted;
                 if lambda.is_function {
+                    scope.frame.ended.set(true);
                     returned(&scope.frame)
                 } else {
                     let mut returns = scope.frame.returns.take();
@@ -2537,6 +2562,23 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     /// What has to hold for the next statement to run.
     fn alive(&self, scope: &Rc<Scope<'p, L::Part>>) -> Guard {
         let mut guard = self.path.clone();
+        if L::OUTLIVES {
+            // What stands in a lambda, or in the function around all of them.
+            let mut own = Guard::ALWAYS;
+            for scope in scope.chain() {
+                own = own.and(scope.frame.left().negate());
+                if scope.kind == Kind::Function && scope.frame.ended.get() {
+                    return guard;
+                }
+                if matches!(scope.kind, Kind::Function | Kind::Lambda) {
+                    guard = guard.and(std::mem::replace(&mut own, Guard::ALWAYS));
+                }
+                if scope.kind == Kind::Function {
+                    break;
+                }
+            }
+            return guard.and(own);
+        }
         for scope in scope.chain() {
             guard = guard.and(scope.frame.left().negate());
             if scope.kind == Kind::Function {
@@ -2802,6 +2844,24 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 target,
                 value: from,
             } => {
+                // Both have the same place if the code has them only once.
+                if L::GROWS
+                    && let ExprKind::Binary { op, left, right } = &from.kind
+                    && *op == BinaryOp::Add
+                    && left.span == target.span
+                    && matches!(left.kind, ExprKind::Name(_) | ExprKind::Member { .. })
+                    && let old = self.eval(left, scope)
+                    && let Value::List(_) | Value::Part(_) = &old
+                {
+                    let added = self.eval(right, scope);
+                    let added = self.settle(added);
+                    if let Some(new) = L::grown(self, &old, &added, target.span) {
+                        if !L::is_same(&old, &new) {
+                            self.assign(target, new, scope);
+                        }
+                        return;
+                    }
+                }
                 let value = self.eval(from, scope);
                 let name = match &target.kind {
                     ExprKind::Name(name) => name,
@@ -4660,7 +4720,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             }
         }
         // `override fun all() = transaction { super.all() }`
-        for s in scope.chain().filter(|_| L::CALLS_FIELDS) {
+        for s in scope.chain().take_while(|_| L::SUPER_IS_OWN) {
             match &s.this {
                 Some(this @ Value::Part(_)) if L::has_library_member(self, this, name) => {
                     return L::call(self, this.clone(), name, args, span);

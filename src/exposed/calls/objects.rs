@@ -378,13 +378,21 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 Some(id) => set.push((Guard::ALWAYS, *at, self.operand(id, &key))),
             }
         }
+        // Which of its columns the id brings is not in the value, and a column can count itself.
+        let several = self.table_of(entity).filter(|table| table.is_composite());
+        let why = |_| {
+            (
+                Guard::ALWAYS,
+                "an id with several columns in it".to_string(),
+            )
+        };
         self.library.pending.changes.push(Change {
             object: object.clone(),
             entity,
             is_new: Some(self.path.clone()),
             span,
             set,
-            holes: vec![],
+            holes: several.iter().map(why).collect(),
             is_muted: self.is_muted(),
             is_making: true,
         });
@@ -1126,7 +1134,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         if self.library.pending.changes.is_empty() || self.library.pending.is_flushing {
             return;
         }
-        let head = format!("before the statement in line {}", span.line);
+        let line = self.place(span).line;
+        let head = format!("before the statement in line {line}");
         self.library.pending.cause = Some(span);
         match query.verb {
             Verb::Text | Verb::Unknown => self.library.pending.cause = None,

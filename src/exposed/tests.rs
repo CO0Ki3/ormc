@@ -816,6 +816,192 @@ class Shop {
     assert_eq!(all[3], clear, "{all:#?}");
 }
 
+/// `all += one` was `all = all + one`, which the code after the loop did not see.
+#[test]
+fn a_loop_adds_with_an_operator() {
+    let all = sent(
+        r#"
+fun find(notes: List<String>) = transaction {
+    val all = mutableListOf<Op<Boolean>>()
+    for (note in notes) {
+        all += Orders.note eq note
+    }
+    Orders.select(Orders.id).where { all.compoundAnd() }.toList()
+}
+fun nested(pages: List<List<Int>>) {
+    val ids = mutableListOf<Int>()
+    for (page in pages) {
+        for (id in page) {
+            ids += id
+        }
+    }
+    if (ids.isEmpty()) return
+    transaction { Orders.deleteAll() }
+}
+fun fill(all: MutableList<Int>, id: Int) {
+    all += id
+}
+fun given(id: Int) {
+    val ids = mutableListOf<Int>()
+    fill(ids, id)
+    if (ids.isEmpty()) return
+    transaction { Customers.deleteAll() }
+}
+"#,
+    );
+    let has = |start: &str, end: &str| {
+        let mut all = all.iter();
+        assert!(
+            all.any(|l| l.starts_with(start) && l.ends_with(end)),
+            "{start}"
+        );
+    };
+    has(
+        "find: the loop at",
+        "SELECT orders.id FROM orders WHERE (orders.note = ?) AND ...",
+    );
+    has("nested: ", " runs: DELETE FROM orders");
+    has("given: ", ": DELETE FROM customers");
+}
+
+#[test]
+fn a_list_that_is_emptied_can_be_filled_again() {
+    let all = sent(
+        r#"
+fun drop(pages: Pages) {
+    val ids = mutableListOf<Int>()
+    for (id in pages) {
+        ids.add(id)
+        if (ids.size > 500) {
+            transaction { Customers.deleteWhere { Customers.id inList ids } }
+            ids.clear()
+        }
+    }
+    if (ids.isNotEmpty()) {
+        transaction { Orders.deleteWhere { Orders.id inList ids } }
+    }
+}
+fun empty(id: Int) {
+    val ids = mutableListOf(id)
+    ids.clear()
+    if (ids.isEmpty()) transaction { Orders.deleteAll() }
+}
+"#,
+    );
+    let last = "DELETE FROM orders WHERE orders.id IN (?, ...)";
+    assert!(all.iter().any(|l| l.ends_with(last)), "{all:#?}");
+    assert!(
+        all.iter().any(|l| l == "empty: DELETE FROM orders"),
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn a_list_that_nobody_can_change_is_copied() {
+    let all = sent(
+        r#"
+fun old(id: Int) {
+    var ids = listOf<Int>()
+    val old = ids
+    ids += id
+    if (old.isEmpty()) transaction { Orders.deleteAll() }
+}
+fun copy(id: Int) {
+    val ids = mutableListOf<Int>()
+    val copy = ids.toMutableList()
+    copy += id
+    if (ids.isEmpty()) transaction { Customers.deleteAll() }
+}
+"#,
+    );
+    assert_eq!(
+        all,
+        ["old: DELETE FROM orders", "copy: DELETE FROM customers"]
+    );
+}
+
+/// What the code after a loop has is not what was there before it.
+#[test]
+fn another_list_or_query_in_a_loop_is_a_hole() {
+    let all = sent(
+        r#"
+fun list(notes: List<String>) = transaction {
+    var all = listOf<Op<Boolean>>()
+    for (note in notes) {
+        all = all.filter { it != note }
+    }
+    Orders.select(Orders.id).where { all.compoundAnd() }.toList()
+}
+fun query(notes: List<String>) = transaction {
+    var query = Orders.select(Orders.id)
+    for (note in notes) {
+        query = Orders.select(Orders.id).where { Orders.note eq note }
+    }
+    query.toList()
+}
+"#,
+    );
+    assert_eq!(all.len(), 2, "{all:#?}");
+    assert!(
+        all.iter().all(|l| l.contains("which changes in a loop")),
+        "{all:#?}"
+    );
+}
+
+/// The insert needs the columns of the id as well.
+#[test]
+fn a_new_object_with_several_columns_in_its_id_is_a_hole() {
+    let all = sent(
+        r#"
+object Lines : CompositeIdTable("lines") {
+    val order = integer("order_id").entityId()
+    val number = integer("number").entityId()
+    val amount = integer("amount")
+    override val primaryKey = PrimaryKey(order, number)
+}
+class Line(id: EntityID<CompositeID>) : CompositeEntity(id) {
+    companion object : CompositeEntityClass<Line>(Lines)
+    var amount by Lines.amount
+}
+fun add(order: Int) = transaction {
+    Line.new(CompositeID { it[Lines.order] = order }) { amount = 1 }
+}
+"#,
+    );
+    let hole = "/* unknown: an id with several columns in it */";
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert!(
+        all[0].contains("INSERT INTO lines") && all[0].contains(hole),
+        "{all:#?}"
+    );
+}
+
+/// The `return` of the first function ended everything that stands in it.
+#[test]
+fn a_function_that_is_given_back_can_run() {
+    let all = sent(
+        r#"
+private fun first(open: Boolean): (Int) -> Unit {
+    if (open) return { id: Int -> Orders.deleteWhere { Orders.id eq id } }
+    return { id: Int -> Customers.deleteWhere { Customers.id eq id } }
+}
+private fun second(): (Int) -> Unit = { id: Int ->
+    if (id < 5) return@second
+    Orders.deleteAll()
+}
+private val all = mapOf("second" to second())
+fun one(open: Boolean, id: Int) = first(open)(id)
+fun third() = { Customers.deleteAll() }
+"#,
+    );
+    let has = |line: &str| assert!(all.iter().any(|l| l == line), "{line} {all:#?}");
+    has("one: open: DELETE FROM orders WHERE orders.id = ?");
+    has("one: !open: DELETE FROM customers WHERE customers.id = ?");
+    has("third: DELETE FROM customers");
+    let second = |l: &String| l.starts_with("second: ") && l.ends_with("DELETE FROM orders");
+    assert!(all.iter().any(second), "{all:#?}");
+}
+
 #[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(

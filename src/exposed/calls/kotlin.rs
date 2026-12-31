@@ -975,6 +975,35 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 }
                 self.guarded_list(all)
             }
+            // `val copy = all.toMutableList()`, and only one of them changes later.
+            "toList" | "toMutableList" | "toSet" | "toMutableSet" => {
+                let new = self.copy_of(id);
+                if let (Value::List(new), true) = (&new, name.contains("Mutable")) {
+                    self.library.fixed.remove(new);
+                }
+                new
+            }
+            "clear" => {
+                self.lose(id, "clears the list", span);
+                Value::Unit
+            }
+            "remove" | "removeAll" | "removeAt" | "removeIf" | "removeFirst" | "removeLast"
+            | "removeFirstOrNull" | "removeLastOrNull" | "retainAll" => {
+                let text = format!(
+                    "{}.{name}{}",
+                    self.text(&Value::List(id)),
+                    self.arguments(&args)
+                );
+                let is_code = args.iter().any(|(_, v)| matches!(v, Value::Function(_)));
+                if is_code {
+                    self.opaque(name, None, args, span);
+                }
+                self.lose(id, &format!("takes it out with {name}()"), span);
+                match self.has_part_in(id) {
+                    true => unknown(text),
+                    false => symbol(text),
+                }
+            }
             _ if SAME.contains(&name) => Value::List(id),
             // Nobody has called the constructor of Java's lists.
             "minus" if args.len() == 1 => self.list_minus(id, &args[0].1),
@@ -992,6 +1021,85 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             }
             _ => self.jvm_call(Value::List(id), name, args, span),
         }
+    }
+
+    /// Whether an element is a part of a query.
+    fn has_part_in(&self, id: usize) -> bool {
+        self.lists[id].iter().any(|(_, v)| self.is_part(v))
+    }
+
+    /// Elements are in a list no more, or it is not known which of them.
+    fn lose(&mut self, id: usize, what: &str, span: Span) {
+        let is_sure = what.starts_with("clears") && !self.is_outside(id);
+        let gone = match is_sure {
+            true => self.path.clone(),
+            // The next round can fill it again.
+            false => {
+                let text = self.name_at(&format!("the code that {what} at"), span.line);
+                let test = Test::Holds(format!("{text} is the last to change it"));
+                self.path.clone().and(Guard::atom(text, test))
+            }
+        };
+        for (guard, _) in &mut self.lists[id] {
+            *guard = guard.clone().and(gone.clone().negate());
+        }
+    }
+
+    /// Another list with the same elements.
+    pub fn copy_of(&mut self, id: usize) -> V<'p> {
+        let items = self.lists[id].clone();
+        let new = self.guarded_list(items);
+        if let Value::List(new) = new {
+            if let Some(filled) = self.library.filled.get(&id).cloned() {
+                self.library.filled.insert(new, filled);
+            }
+            if self.library.fixed.contains(&id) {
+                self.library.fixed.insert(new);
+            }
+        }
+        new
+    }
+
+    /// `all += one`. A list that can change is still the same one after it.
+    pub fn grow(&mut self, old: &V<'p>, added: &V<'p>, span: Span) -> Option<V<'p>> {
+        let id = match old {
+            Value::List(id) => *id,
+            // `map += key to value`
+            Value::Part(Part::Map(map)) => {
+                match added {
+                    Value::List(pair) if self.lists[*pair].len() == 2 => {
+                        let (key, value) = (&self.lists[*pair][0].1, &self.lists[*pair][1].1);
+                        let (key, value) = (key.clone(), value.clone());
+                        self.put(*map, key, value);
+                    }
+                    added => {
+                        let args = vec![(None, added.clone())];
+                        self.map_call(*map, "putAll", args, span);
+                    }
+                }
+                return Some(old.clone());
+            }
+            _ => return None,
+        };
+        // A loop has made its own copy already.
+        let is_fixed = self.library.fixed.contains(&id) && !self.is_outside(id);
+        let list = match is_fixed {
+            true => self.copy_of(id),
+            false => old.clone(),
+        };
+        let Value::List(id) = list else {
+            return None;
+        };
+        // One more element, or all of another list. Only the types would say it.
+        let items = match added {
+            Value::List(_) | Value::Choice(_) | Value::Symbol(_) => self.all_in(added.clone()),
+            one => vec![(Guard::ALWAYS, one.clone())],
+        };
+        for (guard, one) in items {
+            let one = vec![(None, one)];
+            self.under(guard, |me| me.list_method(id, "plusAssign", one, span));
+        }
+        Some(list)
     }
 
     /// `Orders.columns - Orders.note`
@@ -1067,6 +1175,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     /// What a variable is after a loop that changes it in every round.
     pub fn after_rounds(&mut self, name: &str, before: &V<'p>, new: &V<'p>) -> Option<V<'p>> {
         let changes = || Some(unknown(format!("{name}, which changes in a loop")));
+        // `all = all.filter { ... }` or another query. The old one is not what the code after
+        // the loop has.
+        if matches!(before, Value::List(_))
+            || matches!(before, Value::Part(part) if !matches!(part, Part::Expr(_)))
+        {
+            return changes();
+        }
         // `var query: Query? = null`, and a loop makes it. That it can still be null is a
         // question.
         if let Value::Symbol(_) = before
@@ -1521,7 +1636,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             "mapOf" | "mutableMapOf" | "linkedMapOf" | "hashMapOf" | "emptyMap" => {
                 self.new_map(&args)
             }
-            "emptySet" | "linkedSetOf" | "hashSetOf" | "flowOf" => {
+            "linkedSetOf" | "hashSetOf" | "flowOf" => {
                 self.list(args.into_iter().map(|(_, v)| v).collect())
             }
             "Pair" if args.len() == 2 => self.list(args.into_iter().map(|(_, v)| v).collect()),
@@ -1558,6 +1673,18 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 let index = self.computed("an index".into());
                 self.run_often(&function, None, vec![index], "repeat");
                 Value::Unit
+            }
+            "listOf" | "emptyList" | "setOf" | "emptySet" | "listOfNotNull" | "setOfNotNull" => {
+                let name = if name == "emptySet" {
+                    "emptyList"
+                } else {
+                    name
+                };
+                let list = self.builtin(name, args, span);
+                if let Value::List(id) = list {
+                    self.library.fixed.insert(id);
+                }
+                list
             }
             _ => self.builtin(name, args, span),
         }

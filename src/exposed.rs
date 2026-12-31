@@ -24,7 +24,7 @@ use query::{Expr, Query};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
-pub use tables::is_used;
+pub use tables::{imports_exposed, is_used};
 
 /// The version whose statements were recorded. Without any in the build files it is this one.
 pub const NEWEST: Version = (1, 6);
