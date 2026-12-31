@@ -1321,6 +1321,29 @@ fun Page.write() = frame(1, 2) { transaction { Orders.deleteAll() } }
     assert_eq!(all, ["write: DELETE FROM orders"]);
 }
 
+/// Both had the same text, so `open && !closed` could not be.
+#[test]
+fn two_new_objects_are_not_the_same_one() {
+    let all = sent(
+        r#"
+class Shop {
+    private val open = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
+    fun sell() { if (open.get() && !closed.get()) transaction { Orders.deleteAll() } }
+}
+fun local() {
+    val one = AtomicBoolean(false)
+    val two = AtomicBoolean(false)
+    if (one.get() && !two.get()) transaction { Customers.deleteAll() }
+}
+"#,
+    );
+    assert_eq!(all.len(), 2, "{all:#?}");
+    let when = "!(closed of line 7.get()) && open of line 6.get()";
+    let sell = format!("Shop.sell: {when}: DELETE FROM orders");
+    assert!(all.contains(&sell), "{all:#?}");
+}
+
 #[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(

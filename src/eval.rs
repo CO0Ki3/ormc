@@ -1363,7 +1363,7 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// The functions that are followed right now, one in the other.
     running: Vec<&'p Function>,
     /// Fields whose first value is worked out right now.
-    fields: Vec<&'p Field>,
+    pub fields: Vec<&'p Field>,
     /// Private functions that were followed to their end from somewhere, by their address.
     reached: HashSet<*const Function>,
     /// The statement that is followed right now.

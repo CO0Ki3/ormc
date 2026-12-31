@@ -856,7 +856,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             "CurrentDate" => expr(Expr::Call("today", vec![], Kind::Time)),
             "Pair" | "Triple" | "SizedCollection" => self.kotlin_list(ty, args),
             _ => {
-                let text = format!("new {ty}{}", self.arguments(&args));
+                let text = self.new_name(ty, &args, span);
                 let has_part = args.iter().any(|(_, v)| match v {
                     Value::Part(part) => <Exposed as crate::eval::Library>::is_part(part),
                     _ => false,
@@ -868,6 +868,38 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                     true => unknown(format!("the result of new {ty}()")),
                     false => self.computed(text),
                 }
+            }
+        }
+    }
+
+    /// Two of `AtomicBoolean(false)` are not the same one, so each has the name of its property
+    /// or its line. `Regex("a")` is worth the same everywhere.
+    fn new_name(&mut self, ty: &str, args: &Args<'p>, span: Span) -> String {
+        const VALUES: [&str; 14] = [
+            "BigDecimal",
+            "BigInteger",
+            "Date",
+            "DateTime",
+            "EntityID",
+            "File",
+            "Instant",
+            "Path",
+            "Regex",
+            "String",
+            "URI",
+            "URL",
+            "UUID",
+            "Uuid",
+        ];
+        let text = format!("new {ty}{}", self.arguments(args));
+        if VALUES.contains(&ty) || ty.starts_with("Local") {
+            return text;
+        }
+        match self.fields.last() {
+            Some(field) => format!("{} of line {}", field.name, field.span.line),
+            None => {
+                let line = self.place(span).line;
+                self.name_at(&format!("{text} of"), line)
             }
         }
     }
