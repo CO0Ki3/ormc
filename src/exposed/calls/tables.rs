@@ -437,7 +437,8 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         // A function that the table itself declares counts more than what Exposed adds.
         if let Expr::Table(source) = &*from {
             let ty = self.names.types[source.table.ty];
-            if let Some(callee) = self.own_method(ty, name, &args) {
+            let own = self.own_method(ty, name, &args);
+            if let Some(callee) = own.filter(|c| !self.is_running(c.function)) {
                 // A public one is reported with its own name.
                 let is_own = !callee.function.is_private
                     && source.alias.is_none()

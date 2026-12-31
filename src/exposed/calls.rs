@@ -51,6 +51,9 @@ pub struct Exposed<'p> {
     loops: Vec<(usize, usize, usize)>,
     /// How many loops there were so far.
     count: usize,
+    /// Queries that code without source has got and that nothing has sent since, with the
+    /// condition and the place of that.
+    loose: RefCell<Vec<(usize, Guard, Span)>>,
     /// The number of the loop that has added the last condition to a query.
     rounds: HashMap<usize, usize>,
     /// What loops add to lists, by the numbers of those.
@@ -175,6 +178,7 @@ impl<'p> Exposed<'p> {
             loops: vec![],
             count: 0,
             rounds: HashMap::new(),
+            loose: RefCell::default(),
             filled: HashMap::new(),
             nullable: RefCell::default(),
             functions: RefCell::default(),
@@ -297,6 +301,7 @@ impl<'p> Library<'p> for Exposed<'p> {
         self.texts.clear();
         self.loops.clear();
         self.rounds.clear();
+        self.loose.borrow_mut().clear();
         self.filled.clear();
         self.nullable.borrow_mut().clear();
         self.functions.borrow_mut().clear();
@@ -508,6 +513,24 @@ impl<'p> Library<'p> for Exposed<'p> {
                 Value::Unit
             });
             me.leave_loop();
+        }
+        // `query.oneOrNone()` of a library sends it, or else nobody does. If the function says
+        // that it gives a query back, that is not the end of it.
+        let returns = callee.and_then(|c| c.function.returns.as_ref());
+        let is_query = returns.is_some_and(|ty| PARTS.contains(&last(&ty.name)));
+        let given = match me.settle(value) {
+            Value::Part(Part::Query(id)) if is_query => Some(id),
+            _ => None,
+        };
+        let loose = me.library.loose.take();
+        for (id, guard, span) in loose {
+            if given != Some(id) {
+                let query = me.library.queries[id].clone();
+                me.under(guard, |me| {
+                    me.send_query(query, span);
+                    Value::Unit
+                });
+            }
         }
         me.flush_all("at the end of the transaction");
     }
@@ -912,6 +935,10 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
 
     /// The query as it is right now.
     pub fn query(&self, id: usize) -> Rc<Query> {
+        self.library
+            .loose
+            .borrow_mut()
+            .retain(|(one, ..)| *one != id);
         Rc::new(self.library.queries[id].clone())
     }
 

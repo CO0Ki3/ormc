@@ -441,6 +441,12 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 self.opaque(name, None, args, span);
                 self.leave_loop();
                 self.hole_in(id, format!("what {name}() does"));
+                let one = (id, self.path.clone(), span);
+                let mut loose = self.library.loose.borrow_mut();
+                loose.retain(|(known, ..)| *known != id);
+                if !self.is_muted() {
+                    loose.push(one);
+                }
             }
         }
         same

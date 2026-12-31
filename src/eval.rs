@@ -4659,6 +4659,20 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 }
             }
         }
+        // `override fun all() = transaction { super.all() }`
+        for s in scope.chain().filter(|_| L::CALLS_FIELDS) {
+            match &s.this {
+                Some(this @ Value::Part(_)) if L::has_library_member(self, this, name) => {
+                    return L::call(self, this.clone(), name, args, span);
+                }
+                Some(Value::Object(this)) => {
+                    if let Some(value) = L::own_call(self, this, name, &args, span) {
+                        return value;
+                    }
+                }
+                _ => {}
+            }
+        }
         if let Some(value) = L::call_super(self, name, &args, span) {
             return value;
         }

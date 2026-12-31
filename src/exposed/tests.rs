@@ -774,6 +774,48 @@ fun find(id: Int) = transaction { Customers.selectAll().where { Customers.id eq 
 }
 
 #[test]
+fn a_query_that_a_library_gets_is_there() {
+    let all = sent(
+        r#"
+fun one(id: Int) = transaction { Orders.select(Orders.id).where { Orders.id eq id }.singleOrNone().isDefined() }
+fun page(id: Int) = transaction { Orders.select(Orders.id).paged(id).toList() }
+fun query(): Query = Orders.select(Orders.id).paged(1)
+"#,
+    );
+    let query = "SELECT orders.id FROM orders";
+    assert_eq!(all.len(), 2, "{all:#?}");
+    assert!(all[0].starts_with(&format!("one: {query} WHERE orders.id = ? /* unknown: ")));
+    assert_eq!(
+        all[1],
+        format!("page: {query} /* unknown: what paged() does */")
+    );
+}
+
+#[test]
+fn super_is_the_function_of_exposed() {
+    let all = sent(
+        r#"
+class Tag(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Tag>(Customers) {
+        override fun all() = transaction { super.all() }
+    }
+    var name by Customers.name
+    override fun delete() {
+        Orders.deleteAll()
+        super.delete()
+    }
+}
+fun tags() = transaction { Tag.all().toList() }
+fun drop(tag: Tag) = transaction { tag.delete() }
+"#,
+    );
+    let tags = "SELECT C FROM customers";
+    assert_eq!(all[0], format!("tags: {tags}"), "{all:#?}");
+    let last = "DELETE FROM customers WHERE customers.id = ?";
+    assert!(all.iter().any(|l| l.ends_with(last)), "{all:#?}");
+}
+
+#[test]
 fn an_object_without_a_name_has_functions() {
     let all = sent(
         r#"

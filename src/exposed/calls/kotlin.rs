@@ -286,7 +286,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             Value::Part(Part::Entity(id)) => {
                 let ty = self.library.entities.all[*id].companion;
                 let own = ty.and_then(|ty| self.names.method(self.names.types[ty], name, 0));
-                own.is_none() && super::objects::is_method(name)
+                (own.is_none() || !asked) && super::objects::is_method(name)
             }
             Value::Part(Part::Each(_)) => {
                 let lists = [&SAME[..], &MAPS, &RUNS, &FILTERS, &FIRST];
