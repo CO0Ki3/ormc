@@ -559,3 +559,19 @@ fn a_loop_can_make_the_query() {
         ["/* unknown: query after some rounds */"]
     );
 }
+
+#[test]
+fn a_type_can_have_its_full_name() {
+    let code = "class Orders {
+            private final org.jooq.DSLContext dsl;
+            void run(org.jooq.Query query) { query.execute(); }
+            void all() { dsl.execute(\"delete from orders\"); }
+        }";
+    assert_eq!(
+        sent("Orders.java", code, Dialect::MySql),
+        [
+            "/* unknown: query, which comes from the caller */",
+            "delete from orders"
+        ]
+    );
+}

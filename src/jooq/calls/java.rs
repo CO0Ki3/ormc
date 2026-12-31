@@ -192,7 +192,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         if let Value::Symbol(one) = &object
             && one.text.ends_with(" after some rounds")
             && (super::queries::is_sent_by(name) || name == "execute")
-            && super::uses_jooq(self.near())
+            && self.library.uses_jooq(self.near())
         {
             let why = one.text.clone();
             self.count_result(span);
@@ -271,7 +271,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             "selectOne" | "selectZero" | "selectCount" => true,
             _ => false,
         };
-        is_it && super::uses_jooq(self.near())
+        is_it && self.library.uses_jooq(self.near())
     }
 
     fn part_call(&mut self, part: Part<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {

@@ -41,6 +41,8 @@ pub struct Jooq<'p> {
     tables: Rc<Tables>,
     settings: Rc<Settings>,
     /// What there is to say about the whole program in the end.
+    /// Files that use jOOQ without an import.
+    named_in_full: HashSet<*const File>,
     /// Functions in the fields of objects, with the condition for that and the field.
     kept: Vec<(Guard, String, V<'p>)>,
     asked: Rc<Asked>,
@@ -172,14 +174,34 @@ const PARTS: [&str; 40] = [
     "QueryPart",
 ];
 
-/// Whether the file has to do with jOOQ.
-pub fn uses_jooq(file: &File) -> bool {
+/// Whether the file has to do with jOOQ, by what it imports.
+fn imports_jooq(file: &File) -> bool {
     let is_own = |path: &str| {
         path.starts_with("org.jooq")
             || is_generated_path(path)
             || path.ends_with("Record") && path.contains(".records.")
     };
     file.imports.iter().any(|i| is_own(&i.path))
+}
+
+/// The files without such an import that have a parameter or a field of a type with its full
+/// name, such as `org.jooq.Query`. By their address.
+fn named_in_full(program: &Program) -> HashSet<*const File> {
+    fn is_it(ty: &Option<TypeRef>) -> bool {
+        ty.as_ref()
+            .is_some_and(|ty| ty.name.starts_with("org.jooq."))
+    }
+    fn has(function: &Function) -> bool {
+        function.params.iter().any(|p| is_it(&p.ty))
+    }
+    fn in_type(ty: &TypeDecl) -> bool {
+        ty.fields.iter().any(|f| is_it(&f.ty))
+            || ty.functions.iter().chain(&ty.constructors).any(has)
+            || ty.types.iter().any(in_type)
+    }
+    let files = program.files.iter().filter(|f| !imports_jooq(f));
+    let files = files.filter(|f| f.types.iter().any(in_type) || f.functions.iter().any(has));
+    files.map(|f| f as *const File).collect()
 }
 
 /// Whether a package is one of jOOQ itself. What somebody generates can have such a name too.
@@ -232,6 +254,7 @@ impl<'p> Jooq<'p> {
             results: RefCell::default(),
             generated: generated_packages(program),
             kept: vec![],
+            named_in_full: named_in_full(program),
             repeat,
         }
     }
@@ -258,7 +281,7 @@ impl<'p> Library<'p> for Jooq<'p> {
     }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
-        uses_jooq(file) && !me.library.is_generated(file)
+        me.library.uses_jooq(file) && !me.library.is_generated(file)
     }
 
     fn can_send(me: &Interpreter<'p, Self>, file: &File, _function: &Function) -> bool {
@@ -301,9 +324,13 @@ impl<'p> Library<'p> for Jooq<'p> {
 
     fn typed(me: &Interpreter<'p, Self>, file: &File, ty: &TypeRef, text: &str) -> Option<V<'p>> {
         let name = last(&ty.name);
+        let is_full = ty.name.starts_with("org.jooq.");
         let imports = |name: &str| {
             let mut all = file.imports.iter();
-            all.any(|i| i.path.starts_with("org.jooq") && (i.wildcard || is_last(&i.path, name)))
+            is_full
+                || all.any(|i| {
+                    i.path.starts_with("org.jooq") && (i.wildcard || is_last(&i.path, name))
+                })
         };
         match name {
             "DSLContext" | "DefaultDSLContext" => return Some(Value::Part(Part::Context)),
@@ -329,7 +356,7 @@ impl<'p> Library<'p> for Jooq<'p> {
             let own = me.names.type_within(file, &ty.name);
             own.is_none_or(|own| is_table(own.decl))
                 && me.library.tables.of_class(name, file).is_some()
-                && uses_jooq(file)
+                && me.library.uses_jooq(file)
         };
         (is_open || is_table()).then(|| me.open(format!("{text}, which comes from the caller")))
     }
@@ -375,7 +402,7 @@ impl<'p> Library<'p> for Jooq<'p> {
 
     /// `tx.dsl`, where nobody knows what `tx` is.
     fn symbol_member(me: &mut Interpreter<'p, Self>, _text: &str, name: &str) -> Option<V<'p>> {
-        let is_context = matches!(name, "dsl" | "dslContext") && uses_jooq(me.near());
+        let is_context = matches!(name, "dsl" | "dslContext") && me.library.uses_jooq(me.near());
         is_context.then_some(Value::Part(Part::Context))
     }
 
@@ -696,12 +723,14 @@ impl<'p> Library<'p> for Jooq<'p> {
 
     // ---- names
 
-    fn name(_me: &mut Interpreter<'p, Self>, name: &str, file: &'p File) -> Option<V<'p>> {
+    fn name(me: &mut Interpreter<'p, Self>, name: &str, file: &'p File) -> Option<V<'p>> {
         // A superclass without source has it.
-        if matches!(name, "dsl" | "dslContext" | "ctx" | "create" | "jooq") && uses_jooq(file) {
+        if matches!(name, "dsl" | "dslContext" | "ctx" | "create" | "jooq")
+            && me.library.uses_jooq(file)
+        {
             return Some(Value::Part(Part::Context));
         }
-        if name == "configuration" && uses_jooq(file) {
+        if name == "configuration" && me.library.uses_jooq(file) {
             return Some(Value::Part(Part::Config));
         }
         None
@@ -866,7 +895,7 @@ impl<'p> Library<'p> for Jooq<'p> {
         let init = field.init.as_ref()?;
         let is_literal = matches!(init.kind, ExprKind::Literal(_));
         let is_fixed = PARTS.contains(&ty)
-            || uses_jooq(owner.file) && !is_literal && Type::of_class(ty).is_none();
+            || me.library.uses_jooq(owner.file) && !is_literal && Type::of_class(ty).is_none();
         if !is_fixed || me.is_changed(field, owner.file) {
             return None;
         }
@@ -1122,6 +1151,10 @@ impl<'p> Library<'p> for Jooq<'p> {
 }
 
 impl<'p> Jooq<'p> {
+    pub fn uses_jooq(&self, file: &File) -> bool {
+        imports_jooq(file) || self.named_in_full.contains(&(file as *const File))
+    }
+
     /// Whether jOOQ has generated the file, so that nobody has to follow what is in it.
     fn is_generated(&self, file: &File) -> bool {
         const PARTS: [&str; 9] = [
