@@ -118,7 +118,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     /// A row of a table as its record.
     pub fn row(&self, source: Source, span: Span, nullable: bool) -> V<'p> {
         let text = match nullable {
-            true => format!("the result of line {}", span.line),
+            true => self.result_of(span),
             false => format!("a row of line {}", span.line),
         };
         let record = Record::new(Some(source), text, nullable, Origin::Row);
@@ -325,11 +325,12 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                     _ => Change::Delete,
                 };
                 self.change_record(record, change, false, span);
-                symbol(format!("the result of line {}", span.line))
+                symbol(self.result_of(span))
             }
             ("store" | "insert" | "update" | "merge", Some(_)) => {
+                self.count_result(span);
                 self.send_unknown(&format!("{name}() of some fields of a record"), span);
-                symbol(format!("the result of line {}", span.line))
+                symbol(self.result_of(span))
             }
             ("refresh", _) => {
                 let query = self.key_query(record, Verb::Select, span);
@@ -587,6 +588,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
 
     fn send_change(&mut self, query: Query, is_batch: bool, span: Span) {
         let statement = self.library.statement(query, is_batch);
+        self.count_result(span);
         self.send(Box::new(statement), span);
     }
 
@@ -616,7 +618,8 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         filter: Option<&(Option<String>, V<'p>)>,
         span: Span,
     ) -> V<'p> {
-        let result = symbol(format!("the result of line {}", span.line));
+        self.count_result(span);
+        let result = symbol(self.result_of(span));
         let record = match self.settle(first) {
             Value::Part(Part::Record(record)) => record,
             Value::Unknown(why) => {
@@ -698,8 +701,9 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         if !SENDS.contains(&name) {
             return None;
         }
+        self.count_result(span);
         self.send_unknown(&format!("{name}() of a generated DAO"), span);
-        Some(symbol(format!("the result of line {}", span.line)))
+        Some(symbol(self.result_of(span)))
     }
 }
 

@@ -85,10 +85,62 @@ pub fn print(sql: &Sql, dialect: Dialect, render: &Render, repeat: Option<usize>
         repeat,
     };
     writer.sql(sql);
-    // One line is one statement.
-    let words: Vec<&str> = writer.out.sql.split_whitespace().collect();
-    writer.out.sql = words.join(" ");
+    writer.out.sql = one_line(&writer.out.sql);
     writer.out
+}
+
+/// One line is one statement. Comments that end with their line would hide the next one, so
+/// they are left out. What stands in quotes keeps its spaces.
+fn one_line(text: &str) -> String {
+    let mut out = String::new();
+    let mut inside: Option<char> = None;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let space = c.is_whitespace();
+        match inside {
+            None if rest.starts_with("--") => {
+                rest = rest.split_once('\n').map_or("", |(_, next)| next);
+                continue;
+            }
+            None if rest.starts_with("/*") => {
+                let end = rest.find("*/").map_or(rest.len(), |at| at + 2);
+                let words: Vec<&str> = rest[..end].split_whitespace().collect();
+                out += &words.join(" ");
+                rest = &rest[end..];
+                continue;
+            }
+            None if matches!(c, '\'' | '"' | '`') => inside = Some(c),
+            Some(end) if end == c => inside = None,
+            _ => {}
+        }
+        match (inside, space) {
+            (None, true) if out.is_empty() || out.ends_with(' ') => {}
+            (None, true) => out.push(' '),
+            (Some(_), true) if c == '\n' || c == '\r' => out.push(' '),
+            _ => out.push(c),
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    // A quote that never ends is none.
+    if inside.is_some() {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        return words.join(" ");
+    }
+    out.trim_end().into()
+}
+
+#[test]
+fn a_statement_is_one_line() {
+    for (text, line) in [
+        ("select 1,\n   2\n", "select 1, 2"),
+        ("select a, -- it's one\n b\n-- end", "select a, b"),
+        ("select 'a  b -- c'  from t", "select 'a  b -- c' from t"),
+        ("select /* it's\n  one */ 1", "select /* it's one */ 1"),
+        ("select 'it''s'  || \"b  c\"", "select 'it''s' || \"b  c\""),
+        ("select it's  1", "select it's 1"),
+    ] {
+        assert_eq!(one_line(text), line);
+    }
 }
 
 struct Writer<'r> {

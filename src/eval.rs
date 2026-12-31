@@ -482,6 +482,11 @@ pub trait Library<'p>: Sized {
         false
     }
 
+    /// Whether a statement is reported without what has to hold before it, if that rules out all
+    /// of its cases. Two different things can have the same name in conditions, and then the
+    /// code before says something about the wrong one.
+    const DOUBTS: bool = false;
+
     /// Whether what a constructor sends is reported.
     const CONSTRUCTORS: bool = false;
 
@@ -704,6 +709,16 @@ pub trait Library<'p>: Sized {
     /// `EXPLICIT`.
     fn module_value(_me: &mut Interpreter<'p, Self>, name: &str, _file: &'p File) -> Val<'p, Self> {
         unknown(format!("{name} has its value from elsewhere"))
+    }
+
+    /// The value of a variable for which the code says a type.
+    fn with_type(
+        _me: &mut Interpreter<'p, Self>,
+        _file: &'p File,
+        _ty: &TypeRef,
+        value: Val<'p, Self>,
+    ) -> Val<'p, Self> {
+        value
     }
 
     /// A member of `this` gets a value, if that is a part, as in `apply { status = "new" }`.
@@ -2500,7 +2515,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     /// Does something under one more condition, unless it cannot hold.
-    fn under(
+    pub fn under(
         &mut self,
         guard: Guard,
         work: impl FnOnce(&mut Self) -> Value<'p, L::Part>,
@@ -2522,6 +2537,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     (Some(init), _) => self.eval(init, scope),
                     // Assigned later.
                     (None, _) => Self::nothing(),
+                };
+                let value = match ty {
+                    Some(ty) => L::with_type(self, scope.file, ty, value),
+                    None => value,
                 };
                 let value = L::declare(self, name, value, init.as_ref(), stmt.span);
                 scope.vars.borrow_mut().insert(name.clone(), value);
@@ -4527,7 +4546,10 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         // Conditions are not to be trusted after the last step.
         let trusted = !L::LEFTOVERS || !exhausted();
         if self.muted == 0 && trusted {
-            let guard = self.path.clone().and(self.given.clone());
+            let mut guard = self.path.clone().and(self.given.clone());
+            if L::DOUBTS && !guard.possible() {
+                guard = self.path.clone();
+            }
             let (count, known) = self.places.entry(span).or_default();
             if *count >= WAYS {
                 return;

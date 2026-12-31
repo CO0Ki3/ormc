@@ -33,9 +33,9 @@ const USAGE: &str =
        ormc steps PATH...
 
 Prints the SQL that the queries in the given files and folders send: those of
-QueryDSL, Spring Data and JPA in Java and Kotlin, of SQLAlchemy in Python, of
+QueryDSL, Spring Data, JPA and jOOQ in Java and Kotlin, of SQLAlchemy in Python, of
 GORM in Go, and of Drizzle in TypeScript and JavaScript. The entities or tables
-have to be among the files. A table of Drizzle says itself which database it is
+have to be among the files. For jOOQ, files with SQL that make the tables are enough. A table of Drizzle says itself which database it is
 for. `--emit` stops after a step and writes a file that ends in .oir: `prog` is the
 program, and `sql` has the statements. ormc goes on from such a file if it is given
 as a path. `--format` prints the same for other programs: as JSON, or as a file with

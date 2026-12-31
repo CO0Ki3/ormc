@@ -467,13 +467,14 @@ mod tests {
     use crate::Input;
     use serde_json::Value;
 
-    const EXAMPLES: [&str; 6] = [
+    const EXAMPLES: [&str; 7] = [
         "querydsl",
         "spring-data",
         "calls",
         "gorm",
         "sqlalchemy",
         "drizzle",
+        "jooq",
     ];
 
     /// On a thread of its own, since the order of questions depends on those before.

@@ -346,6 +346,13 @@ impl Debug for Expr {
 
 // ---- making them
 
+/// `noField()` is `null` as a value. In a list of fields to set or to sort by it is not there.
+pub const NO_FIELD: &str = "no field";
+
+fn is_absent(e: &Expr) -> bool {
+    matches!(e, Expr::Nothing | Expr::Call(NO_FIELD, ..))
+}
+
 pub fn hole(why: impl Into<String>) -> Expr {
     Expr::Hole(why.into(), Span::NOWHERE)
 }
@@ -698,7 +705,8 @@ impl Expr {
         match self {
             Expr::Choice(items) => {
                 let found = items.iter().find(|(guard, _)| guard.holds(yes));
-                found.map_or(Expr::Nothing, |(_, e)| e.choose(yes))
+                // A case that was left out must not look like nothing.
+                found.map_or_else(|| hole("a case without a value"), |(_, e)| e.choose(yes))
             }
             Expr::All {
                 or,
@@ -737,6 +745,10 @@ impl Expr {
             Expr::Each(e) => match e.choose(yes) {
                 Expr::Nothing => Expr::Nothing,
                 e => Expr::Each(Rc::new(e)),
+            },
+            Expr::Filter(e, filter) => match filter.choose(yes) {
+                Expr::Nothing => e.choose(yes),
+                filter => Expr::Filter(Rc::new(e.choose(yes)), Rc::new(filter)),
             },
             other => other.map(&|e| e.choose(yes), &|query| query.choose(yes)),
         }
@@ -882,21 +894,24 @@ impl Query {
             let there = all.into_iter().filter(|e| !matches!(e, Expr::Nothing));
             there.collect()
         };
+        let sorted = |all: Vec<Expr>| all.into_iter().filter(|e| !is_absent(e)).collect();
         // Neither is what is only set under a condition.
-        let set = |all: Vec<(Expr, Expr)>| {
-            let there = all
-                .into_iter()
-                .filter(|(column, _)| !matches!(column, Expr::Nothing));
+        let set = |all: Vec<(Expr, Expr)>, is_change: bool| {
+            let there = all.into_iter().filter(|(column, value)| {
+                let is_left_out = is_change && matches!(value, Expr::Call(NO_FIELD, ..));
+                !matches!(column, Expr::Nothing) && !is_left_out
+            });
             there.collect()
         };
         let clauses = clauses.into_iter().map(|mut clause| {
             clause.kind = match clause.kind {
                 Kind::Select(all) => Kind::Select(present(all)),
-                Kind::OrderBy(all) => Kind::OrderBy(present(all)),
-                Kind::GroupBy(all) => Kind::GroupBy(present(all)),
+                Kind::OrderBy(all) => Kind::OrderBy(sorted(all)),
+                Kind::GroupBy(all) => Kind::GroupBy(sorted(all)),
+                Kind::Limit(e) if is_absent(&e) => Kind::Limit(Expr::Nothing),
                 Kind::Columns(all) => Kind::Columns(present(all)),
-                Kind::Set(all) => Kind::Set(set(all)),
-                Kind::MergeSet(all) => Kind::MergeSet(set(all)),
+                Kind::Set(all) => Kind::Set(set(all, self.verb == Verb::Update)),
+                Kind::MergeSet(all) => Kind::MergeSet(set(all, true)),
                 other => other,
             };
             clause

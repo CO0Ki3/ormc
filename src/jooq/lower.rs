@@ -815,6 +815,9 @@ impl<'a> Lower<'a> {
                 self.pieces(pieces, at, &mut out);
                 out.text(")");
             }
+            Expr::Call(NO_FIELD, ..) => {
+                out.text("null");
+            }
             Expr::Call(name, args, ty) => return self.call(name, args, ty, at),
             Expr::Function(name, args, _) => {
                 let is_word = |n: &Ident| n.quoted == Some(false);
@@ -1078,6 +1081,8 @@ impl<'a> Lower<'a> {
             return out.done();
         }
         match (name, args) {
+            // Only a cast takes one.
+            ("type", _) => return self.hole("a type in the place of a value"),
             // One that is already there for `plus` and `mul`.
             ("plus" | "mul", [left, right]) if !left.ty().is_time() => {
                 let mut flat = vec![];
@@ -1284,7 +1289,12 @@ impl<'a> Lower<'a> {
             let all = rows.rows.iter().map(|row| match row {
                 Row::Values { values, is_each } => {
                     let mut one = Pieces::default();
-                    let values = values.iter().map(|e| self.field(e, below)).collect();
+                    // The column next to it says why it is not known.
+                    let value = |e: &Expr| match e {
+                        Expr::Nothing => self.hole("their values"),
+                        e => self.field(e, below),
+                    };
+                    let values = values.iter().map(value).collect();
                     one.text("(").list(values, ", ").text(")");
                     match is_each {
                         true => Sql::Each(Box::new(one.done()), ", "),

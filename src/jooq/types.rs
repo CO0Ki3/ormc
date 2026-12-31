@@ -159,7 +159,7 @@ const CLASSES: [(&str, Base); 38] = [
     ("Long", Bigint),
     ("long", Bigint),
     ("BigDecimal", Numeric),
-    ("BigInteger", Numeric),
+    ("BigInteger", Decimal),
     ("Double", Double),
     ("double", Double),
     ("Float", Real),

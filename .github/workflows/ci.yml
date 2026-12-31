@@ -29,6 +29,19 @@ jobs:
       - run: tests/hibernate/record.sh
       - run: git diff --exit-code tests/hibernate
 
+  # The same for jOOQ, which gets along without a database.
+  jooq:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: tests/jooq/record.sh
+      - run: git diff --exit-code tests/jooq
+
   gorm:
     runs-on: ubuntu-latest
     steps:

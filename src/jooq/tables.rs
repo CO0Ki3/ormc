@@ -6,7 +6,7 @@ use super::types::{Base, Type};
 use crate::names::{Names, last, parent};
 use crate::program::{
     Arg, Expr, ExprKind, Field, File, Function, Literal, Node, Program, SqlTable, StmtKind,
-    TypeDecl, TypeKind, each_stmt,
+    TypeDecl, TypeKind, TypeRef, each_stmt,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,6 +24,8 @@ pub struct Table {
     pub paths: Vec<String>,
     /// Why its columns are not known, if they are not.
     pub hole: Option<String>,
+    /// Whether a class of the program says it all, also the schema.
+    pub has_class: bool,
 }
 
 #[derive(Debug)]
@@ -195,6 +197,7 @@ impl Tables {
         let new = || {
             let name = constant.to_lowercase();
             Rc::new(Table {
+                has_class: false,
                 hole: Some(format!(
                     "the columns of {name}, which is not among the files"
                 )),
@@ -211,11 +214,17 @@ impl Tables {
     }
 }
 
-/// Whether jOOQ has generated the class for a table.
+/// Whether the class stands for a table: one that jOOQ has generated, or one by hand.
 pub fn is_table(decl: &TypeDecl) -> bool {
-    let mut supers = decl.supers.iter();
-    matches!(decl.kind, TypeKind::Class | TypeKind::Object)
-        && supers.any(|s| matches!(last(&s.name), "TableImpl" | "UpdatableTableImpl"))
+    let is_it = |s: &TypeRef| {
+        // A superclass of the program that has a function for new columns.
+        let has_columns = || decl.fields.iter().any(|f| is_column(f, decl));
+        match last(&s.name) {
+            "TableImpl" | "UpdatableTableImpl" | "CustomTable" => true,
+            name => name.ends_with("Table") && has_columns(),
+        }
+    };
+    matches!(decl.kind, TypeKind::Class | TypeKind::Object) && decl.supers.iter().any(is_it)
 }
 
 pub fn is_record(decl: &TypeDecl) -> bool {
@@ -223,9 +232,59 @@ pub fn is_record(decl: &TypeDecl) -> bool {
     supers.any(|s| matches!(last(&s.name), "UpdatableRecordImpl" | "TableRecordImpl"))
 }
 
-fn is_field(field: &Field) -> bool {
-    let init = field.init.as_ref().map(|e| &e.kind);
-    matches!(init, Some(ExprKind::Call { name, .. }) if name == "createField")
+/// `createField(DSL.name("id"), BIGINT)`, or a function of the superclass that does it.
+fn new_column<'d>(field: &'d Field, decl: &'d TypeDecl) -> Option<&'d [Arg]> {
+    let args_of = |e: &'d Expr| match &e.kind {
+        ExprKind::Call {
+            object: None,
+            name,
+            args,
+            ..
+        } => {
+            let is_column = field.ty.as_ref().is_some_and(|ty| {
+                matches!(last(&ty.name), "Field" | "TableField") && !field.is_static
+            });
+            (name == "createField" || is_column && args.len() > 1).then_some(&args[..])
+        }
+        _ => None,
+    };
+    if let Some(init) = &field.init {
+        return args_of(init);
+    }
+    let bodies = decl.constructors.iter().filter_map(|f| f.body.as_deref());
+    bodies.flatten().find_map(|stmt| match &stmt.kind {
+        StmtKind::Assign { target, value } => match &target.kind {
+            ExprKind::Name(name) | ExprKind::Member { name, .. } if *name == field.name => {
+                args_of(value)
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn is_column(field: &Field, decl: &TypeDecl) -> bool {
+    new_column(field, decl).is_some_and(|args| {
+        args.first()
+            .is_some_and(|a| text_in(&a.value, decl).is_some())
+    })
+}
+
+/// The same as `first_text`, or the text of a constant of the class.
+fn text_in(e: &Expr, decl: &TypeDecl) -> Option<String> {
+    first_text(e).or_else(|| {
+        let mut found = None;
+        crate::program::each_expr(e, &mut |node| {
+            if let Node::Expr(e) = node
+                && let ExprKind::Name(name) = &e.kind
+                && let Some(field) = decl.fields.iter().find(|f| f.name == *name && f.is_static)
+                && found.is_none()
+            {
+                found = field.init.as_ref().and_then(first_text);
+            }
+        });
+        found
+    })
 }
 
 /// The first text in an expression, as in `DSL.name("orders")`.
@@ -268,22 +327,23 @@ fn generated(decl: &TypeDecl, file: &File, names: &Names, keys: &Keys) -> Option
     let own = decl.constructors.iter().filter_map(|f| {
         let args = delegates(f)?;
         let is_plain = f.params.is_empty() || args.get(1).is_some_and(is_null);
-        is_plain.then(|| first_text(&args.first()?.value)).flatten()
+        is_plain
+            .then(|| text_in(&args.first()?.value, decl))
+            .flatten()
     });
     // A class that somebody wrote in Kotlin has it behind the name of the superclass.
-    let above = || first_text(&decl.super_args.first()?.value);
+    let above = || text_in(&decl.super_args.first()?.value, decl);
     let name = own.into_iter().next().or_else(above)?;
     let schema = schema_of(decl, file, names);
     let enum_type = |class: &str| enum_of(class, file, names);
-    let fields = decl.fields.iter().filter(|f| is_field(f));
-    let columns: Vec<Column> = fields
+    let columns: Vec<Column> = decl
+        .fields
+        .iter()
         .filter_map(|field| {
-            let Some(ExprKind::Call { args, .. }) = field.init.as_ref().map(|e| &e.kind) else {
-                return None;
-            };
+            let args = new_column(field, decl)?;
             let ty = args.get(1).map(|a| &a.value);
             Some(Column {
-                name: first_text(&args.first()?.value)?,
+                name: text_in(&args.first()?.value, decl)?,
                 key: field.name.clone(),
                 ty: ty.map_or(Base::Unknown.into(), |e| Type::of_code(e, &enum_type)),
                 is_nullable: !ty.is_some_and(|e| says(e, "nullable", "false")),
@@ -317,6 +377,7 @@ fn generated(decl: &TypeDecl, file: &File, names: &Names, keys: &Keys) -> Option
         });
     }
     Some(Table {
+        has_class: true,
         keys: unique.collect(),
         primary: primary.filter(|p| !p.is_empty()),
         paths: paths(decl),
@@ -665,6 +726,7 @@ fn of_sql(table: &SqlTable) -> Table {
     let keys = keys.flatten().filter(|key| !key.is_empty()).collect();
     let is_open = table.is_open || columns.is_empty();
     Table {
+        has_class: false,
         hole: is_open.then(|| format!("the columns of {}", table.name)),
         name: table.name.clone(),
         // Nobody knows whether the generator was told to leave it out.

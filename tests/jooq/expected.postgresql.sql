@@ -247,6 +247,9 @@ with "few" as (select "orders"."id" from "orders" fetch next ? rows only) select
 with "few"("a") as (select "orders"."id" from "orders"), "big" as (select "orders"."id", "orders"."buyer_id" from "orders" where "orders"."total" > ?) select "few"."a" from "few"
 -- Selects.withRecursive
 with recursive "tree" as (select "orders"."id" from "orders" where "orders"."id" = ? union all select "orders"."id" from "orders" join "tree" on "tree"."id" = "orders"."buyer_id") select * from "tree"
+-- Fields.absent
+select "orders"."id", null from "orders" group by "orders"."id" order by "orders"."id"
+select coalesce(null, "orders"."status"), count(*) from "orders" where "orders"."status" = null
 -- Fields.arithmetic
 select ("orders"."total" + ?), ("orders"."total" + "orders"."id"), ("orders"."total" - ?), ("orders"."total" - ?), ("orders"."total" - ?), ("orders"."total" * ?), ("orders"."total" * ?), ("orders"."total" * ?) from "orders"
 select ("orders"."total" / ?), ("orders"."total" / ?), mod("orders"."id", ?), -"orders"."id", (((("orders"."id" + ?) + ?) - ?) + "orders"."id" + ?), (("orders"."id" + ?) * ?), -"orders"."id" from "orders"
@@ -257,6 +260,9 @@ select bool_or(("orders"."id" = ?)), bool_and(("orders"."id" = ?)), bool_and(("o
 -- Fields.cases
 select case when "orders"."id" = ? then ? else ? end, case when "orders"."id" = ? then ? when "orders"."id" > ? then "orders"."status" end, case when "orders"."id" = ? then 1 else 0 end as "one", case when "orders"."id" = ? then ? else ? end, case "orders"."status" when ? then ? when ? then ? else ? end, case "orders"."status" when ? then ? else ? end, case when "orders"."id" is null then ? end from "orders"
 select sum(case when "orders"."id" = ? then ? else ? end) as "ones", count(case when "orders"."id" = ? then ? end), case when "orders"."id" = ? then ? else ? end, case when "orders"."status" is not distinct from ? then ? else ? end from "orders"
+-- Fields.castToClasses
+select cast("orders"."status" as double precision), cast("orders"."status" as real), cast("orders"."status" as smallint), cast("orders"."status" as boolean), cast("orders"."status" as time), cast("orders"."status" as decimal), cast("orders"."status" as numeric) from "orders"
+select cast(null as timestamp with time zone), cast("orders"."status" as timestamp with time zone), cast("orders"."status" as timestamp with time zone), cast("orders"."status" as uuid), cast("orders"."status" as time with time zone) from "orders"
 -- Fields.casts
 select cast("orders"."id" as varchar), cast("orders"."id" as varchar), cast("orders"."id" as varchar(10)), cast("orders"."id" as int), cast("orders"."status" as bigint), cast("orders"."status" as int), cast("orders"."id" as numeric), cast("orders"."id" as numeric(10, 2)), cast("orders"."status" as date), cast("orders"."status" as timestamp), cast("orders"."id" as boolean), cast("orders"."id" as double precision), cast(null as varchar), cast(null as bigint), "orders"."id", cast(? as int), cast(? as varchar), cast("orders"."id" as text), cast("orders"."id" as date), cast("orders"."id" as real), cast("orders"."id" as smallint) from "orders"
 -- Fields.chains
@@ -268,7 +274,7 @@ select ("orders"."id" = ?), exists (select 1 as "one" from "customers"), exists 
 -- Fields.counts
 select count(*), count("orders"."id"), count(distinct "orders"."status"), count(distinct ("orders"."status", "orders"."id")), count(*) filter (where "orders"."id" > ?), count(*) as "n" from "orders"
 -- Fields.functions
-select a ? b '?' "?" -- ? + ?, '{0}' || "orders"."status" from "orders"
+select a ? b '?' "?" + ?, '{0}' || "orders"."status" from "orders"
 select f("orders"."id", ?), "app"."g"(), now(), f("orders"."id", "orders"."id"), f(?), status || ?, a + "orders"."id", bit("orders"."id"), current_user from "orders"
 -- Fields.json
 select json_build_object(?, "orders"."id", ?, "orders"."status"), json_build_array("orders"."id", "orders"."status"), json_agg("orders"."id") from "orders"
@@ -546,6 +552,14 @@ update "orders" set "status" = ? where ("orders"."id" in (?, ?) and "orders"."st
 update "orders" set "status" = case when "orders"."id" = ? then ? else "orders"."status" end where exists (select 1 as "one" from "customers" where "customers"."id" = "orders"."buyer_id")
 update "orders" set "total" = (select sum("order_lines"."quantity") from "order_lines" where "order_lines"."order_id" = "orders"."id") where "orders"."id" = ?
 update "orders" set ("status", "total") = row (?, ?) where "orders"."id" = ?
+-- Changes.withoutField
+insert into "orders" ("id", "status") values (?, ?) on conflict ("id") do update set "status" = ?, "buyer_id" = ?
+insert into "orders" ("id", "status") values (?, null) on conflict ("id") do update set "buyer_id" = ?
+insert into "orders" ("status", "buyer_id") values (?, ?)
+insert into "orders" ("status", "buyer_id") values (null, ?)
+update "orders" set "buyer_id" = ? where "orders"."id" = ?
+update "orders" set "status" = ? where "orders"."id" = ?
+update "orders" set "status" = ?, "buyer_id" = ? where "orders"."id" = ?
 -- Records.batchOfQueries
 delete from "customers"
 delete from "orders"

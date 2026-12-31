@@ -6,8 +6,13 @@ import static shop.Tables.ORDERS;
 import static shop.Tables.ORDER_LINES;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -120,6 +125,16 @@ public class Fields {
 
     public void named() {
         show(param("a", 5), param("b", String.class), val(1).as("a"), ORDERS.ID.as("id"), ORDERS.ID.plus(1).as("next").as("other"));
+    }
+
+    public void absent() {
+        dsl.select(ORDERS.ID, noField(ORDERS.STATUS)).from(ORDERS).groupBy(noField(), ORDERS.ID).orderBy(noField(), ORDERS.ID).fetch();
+        dsl.select(coalesce(noField(ORDERS.STATUS), ORDERS.STATUS), count().filterWhere(noCondition())).from(ORDERS).where(ORDERS.STATUS.eq(noField(ORDERS.STATUS))).limit(noField(Integer.class)).fetch();
+    }
+
+    public void castToClasses() {
+        show(castNull(Instant.class), cast(ORDERS.STATUS, Instant.class), cast(ORDERS.STATUS, OffsetDateTime.class), cast(ORDERS.STATUS, UUID.class), cast(ORDERS.STATUS, OffsetTime.class));
+        show(cast(ORDERS.STATUS, Double.class), cast(ORDERS.STATUS, Float.class), cast(ORDERS.STATUS, Short.class), cast(ORDERS.STATUS, Boolean.class), cast(ORDERS.STATUS, LocalTime.class), cast(ORDERS.STATUS, BigInteger.class), cast(ORDERS.STATUS, BigDecimal.class));
     }
 
     public void lines() {

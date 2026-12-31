@@ -1,0 +1,61 @@
+oir 1
+use prog = 1
+
+file Search = "examples/jooq/Search.java"
+
+prog.project {
+  table "customers", "examples/jooq" {
+    column "id", "bigint", not_null
+    column "name", "varchar(100)", not_null
+    column "email", "varchar(200)"
+    primary_key "id"
+  }
+  table "orders", "examples/jooq" {
+    column "id", "bigint", not_null, identity, has_default
+    column "buyer_id", "bigint", not_null
+    column "status", "varchar(20)", not_null
+    column "placed_at", "timestamp"
+    primary_key "id"
+  }
+}
+
+@Search:1 prog.file {
+  package shop
+  import org.jooq.impl.DSL.noCondition
+  import shop.db.Tables.CUSTOMERS
+  import shop.db.Tables.ORDERS
+  import java.time.LocalDateTime
+  import java.util.List
+  import org.jooq.Condition
+  import org.jooq.DSLContext
+  import org.jooq.Record
+  @13 class Search {
+    @16 constructor Search(dsl: DSLContext) {
+      @17 set this.dsl = dsl
+    }
+    @14 field dsl: DSLContext
+    @20 fn find(email: String, status: String): List<Record> {
+      @21 let condition: Condition = noCondition()
+      @22 if email != null {
+        @23 set condition = condition.and(CUSTOMERS.EMAIL.eq(email))
+      }
+      @25 if status != null {
+        @26 set condition = condition.and(ORDERS.STATUS.eq(status))
+      }
+      @28 return dsl.select(ORDERS.ID, ORDERS.STATUS)
+        @29 .from(ORDERS)
+        @30 .join(CUSTOMERS).on(CUSTOMERS.ID.eq(ORDERS.BUYER_ID))
+        @31 .where(condition)
+        @32 .orderBy(ORDERS.PLACED_AT.desc())
+        @33 .limit(20)
+        @34 .fetch()
+    }
+    @37 fn place(buyer: long): void {
+      @38 let order = dsl.newRecord(ORDERS)
+      @39 do order.setBuyerId(buyer)
+      @40 do order.setStatus("new")
+      @41 do order.setPlacedAt(LocalDateTime.now())
+      @42 do order.store()
+    }
+  }
+}

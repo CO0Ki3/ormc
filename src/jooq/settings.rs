@@ -76,7 +76,8 @@ pub struct Settings {
     all: Vec<(String, Render)>,
     /// Databases that jOOQ is used with and ormc does not know.
     pub others: Vec<String>,
-    /// Settings that are only known when the code runs.
+    /// What can change statements in a way that ormc does not follow, such as settings whose
+    /// value is only known when the code runs.
     pub open: Vec<(String, Span)>,
 }
 
@@ -140,6 +141,17 @@ impl Settings {
                 render.set(&setting, value);
             }
         });
+        // A listener can write another statement than the code asks for.
+        for ty in &file.types {
+            let mut supers = ty.supers.iter().map(|s| last(&s.name));
+            let is_listener = |name| {
+                let name: &str = name;
+                name.ends_with("VisitListener") || name.ends_with("RecordListener")
+            };
+            if supers.any(is_listener) {
+                open.push((ty.name.clone(), ty.span));
+            }
+        }
         self.open.extend(open);
         let known = dialects.iter().map(|name| match name.split('_').next() {
             Some("MYSQL" | "MARIADB") => Some(Dialect::MySql),
@@ -237,7 +249,15 @@ impl Render {
                 "UPPER" => (self.quotes, self.case) = (Quotes::Never, Case::Upper),
                 _ => return false,
             },
-            "RenderMapping" => return false,
+            "RenderMapping" | "RenderKeywordCase" => return false,
+            "ExecuteWithOptimisticLocking"
+            | "ExecuteWithOptimisticLockingExcludeUnversioned"
+            | "InListPadding"
+            | "RenderOptionalAsKeywordForFieldAliases"
+            | "RenderOptionalAsKeywordForTableAliases"
+            | "ReturnAllOnUpdatableRecord" => return bool_ == Some(false),
+            // Its statements have the values in the text.
+            "StatementType" => return constant == "PREPARED_STATEMENT",
             _ => {}
         }
         true

@@ -205,6 +205,21 @@ fn read(pieces: &[&TextPiece], values: &[Expr]) -> Vec<Piece> {
         _ => out.push(Piece::Text(own.into())),
     };
     let mut next = 0;
+    // From a list of unknown length on, nobody can tell which value a `?` gets. It stays a `?`
+    // in any case, unless there is a part of a query among them.
+    let counted = values.iter().position(|e| matches!(e, Expr::Each(_)));
+    let after_list = |at: usize| {
+        let start = counted.filter(|start| at >= *start)?;
+        let is_plain = |e: &Expr| match e {
+            Expr::Each(one) => matches!(**one, Expr::Param(..)),
+            e => matches!(e, Expr::Param(..)),
+        };
+        Some(match values[start..].iter().all(is_plain) {
+            true => Expr::Param("one of the values".into(), Base::Object.into()),
+            false => hole("the value for a `?` behind a list"),
+        })
+    };
+    let value_at = |at: usize| after_list(at).or_else(|| values.get(at).cloned());
     // What the text is in: a quote or a comment, by how that ends.
     let mut inside: Option<&str> = None;
     for piece in pieces {
@@ -242,8 +257,8 @@ fn read(pieces: &[&TextPiece], values: &[Expr]) -> Vec<Piece> {
             if let Some(after) = rest.strip_prefix('?') {
                 // `a ?| b` and `a ?? b` are operators of PostgreSQL.
                 let is_operator = after.starts_with(['|', '&', '?']);
-                match values.get(next).filter(|_| !is_operator) {
-                    Some(value) => out.push(Piece::Part(value.clone())),
+                match value_at(next).filter(|_| !is_operator) {
+                    Some(value) => out.push(Piece::Part(value)),
                     None => text(&mut out, "?"),
                 }
                 next += !is_operator as usize;
@@ -259,8 +274,8 @@ fn read(pieces: &[&TextPiece], values: &[Expr]) -> Vec<Piece> {
             {
                 let key = &rest[1..end];
                 match key.trim().parse::<usize>() {
-                    Ok(at) => match values.get(at) {
-                        Some(value) => out.push(Piece::Part(value.clone())),
+                    Ok(at) => match value_at(at) {
+                        Some(value) => out.push(Piece::Part(value)),
                         None => text(&mut out, &rest[..end + 1]),
                     },
                     // `{not}` is a keyword.
@@ -308,6 +323,22 @@ mod tests {
         ] {
             assert_eq!(shown(own), want);
         }
+    }
+
+    #[test]
+    fn a_list_does_not_go_into_one_mark() {
+        let value = || Expr::Param("v".into(), Base::Object.into());
+        let values = [value(), Expr::Each(Rc::new(value())), value()];
+        let text = TextPiece::Text("a = ? and b between ? and ? and c = ?".into());
+        let pieces = read(&[&text], &values);
+        let lists = pieces
+            .iter()
+            .filter(|p| matches!(p, Piece::Part(Expr::Each(_))));
+        assert_eq!(lists.count(), 0);
+        let marks = pieces
+            .iter()
+            .filter(|p| matches!(p, Piece::Part(Expr::Param(..))));
+        assert_eq!(marks.count(), 4);
     }
 
     #[test]

@@ -27,7 +27,8 @@ public class Main {
         // No database: every statement is written down. It changes one row, or finds none.
         var connection = new MockConnection(context -> {
             for (String sql : context.batchSQL()) {
-                SENT.add(sql.replaceAll("\\s+", " ").trim());
+                // One line is one statement, so a comment cannot end with its line.
+                SENT.add(sql.replaceAll("--[^\n]*", "").replaceAll("\\s+", " ").trim());
             }
             if (context.batchSQL().length == 1 && context.batchSQL()[0].startsWith("set @t")) {
                 // MySQL gets four statements in one text, for lists that are long.

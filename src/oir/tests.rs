@@ -62,6 +62,7 @@ fn programs() -> Vec<(&'static str, Program)> {
     ];
     let read = |paths: Vec<String>| crate::read(&paths).unwrap();
     let mut all: Vec<_> = names.into_iter().zip(all.into_iter().map(read)).collect();
+    all.push(("jooq", read(vec!["tests/jooq/src".to_string()])));
     all.push(("sqlalchemy", crate::sqlalchemy::tests::shop()));
     all
 }

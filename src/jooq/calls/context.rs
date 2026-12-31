@@ -583,7 +583,8 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     /// Whether a name is known as a whole, and not put together when the code runs.
     pub fn is_known_name(&self, args: &[(Option<String>, V<'p>)]) -> bool {
         args.iter().all(|(_, value)| match value {
-            Value::Literal(_) | Value::Part(Part::Name(_) | Part::Expr(_)) => true,
+            Value::Literal(_) | Value::Part(Part::Name(_)) => true,
+            Value::Part(Part::Expr(e)) => super::super::query::name_of(e).is_some(),
             Value::List(id) => {
                 let inner = self.lists[*id].iter().map(|(_, v)| (None, v.clone()));
                 self.is_known_name(&inner.collect::<Vec<_>>())

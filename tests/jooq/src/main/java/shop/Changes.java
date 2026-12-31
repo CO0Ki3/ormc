@@ -185,6 +185,14 @@ public class Changes {
         dsl.insertInto(table(name("log"))).set(field(name("log", "a")), id).onConflictDoNothing().execute();
     }
 
+    public void withoutField(String status) {
+        var value = status != null ? val(status) : noField(ORDERS.STATUS);
+        dsl.update(ORDERS).set(ORDERS.STATUS, value).set(ORDERS.BUYER_ID, 1L).where(ORDERS.ID.eq(1L)).execute();
+        dsl.update(ORDERS).set(ORDERS.STATUS, value).where(ORDERS.ID.eq(1L)).execute();
+        dsl.insertInto(ORDERS).set(ORDERS.STATUS, value).set(ORDERS.BUYER_ID, 1L).execute();
+        dsl.insertInto(ORDERS, ORDERS.ID, ORDERS.STATUS).values(val(1L), value).onConflict(ORDERS.ID).doUpdate().set(ORDERS.STATUS, value).set(ORDERS.BUYER_ID, 2L).execute();
+    }
+
     public void merged() {
         dsl.mergeInto(CUSTOMERS).using(selectOne()).on(CUSTOMERS.ID.eq(1L)).whenMatchedThenUpdate().set(CUSTOMERS.NAME, "a").whenNotMatchedThenInsert(CUSTOMERS.ID, CUSTOMERS.NAME).values(1L, "a").execute();
     }

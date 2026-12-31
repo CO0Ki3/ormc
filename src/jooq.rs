@@ -82,33 +82,24 @@ pub fn is_other(sent: &Sent, program: &Program) -> bool {
 /// What is only known once all code was followed.
 #[derive(Default)]
 pub struct Asked {
-    /// Whether a query has a table that no generated class describes, or only a name.
-    has_sql: Cell<bool>,
-    has_guess: Cell<bool>,
-}
-
-impl Asked {
-    fn note(&self, is_guess: bool) {
-        if is_guess {
-            self.has_guess.set(true);
-        }
-    }
+    /// Whether a query has a table that no class describes.
+    has_other_table: Cell<bool>,
 }
 
 fn about(program: &Program, asked: &Asked) -> Vec<String> {
     let mut lines = vec![];
     let settings = Settings::new(program);
-    let has_generated = program
-        .files
-        .iter()
-        .any(|f| f.types.iter().any(tables::is_table));
     let render = settings.of("");
-    if !has_generated && render.has_schema && (asked.has_sql.get() || asked.has_guess.get()) {
-        lines.push(
-            "The classes that jOOQ generates are not among the files, so the statements do not \
-             say in which schema a table is."
-                .into(),
-        );
+    if render.has_schema && asked.has_other_table.get() {
+        let mut files = program.files.iter();
+        let some = match files.any(|f| f.types.iter().any(tables::is_table)) {
+            true => " for some of the tables",
+            false => "",
+        };
+        lines.push(format!(
+            "The classes that jOOQ generates are not among the files{some}. jOOQ \
+             usually writes the schema in front of such a table, and here it is missing."
+        ));
     }
     if !settings.others.is_empty() && render.dialect.is_none() {
         lines.push(format!(
@@ -119,8 +110,7 @@ fn about(program: &Program, asked: &Asked) -> Vec<String> {
     }
     for (name, span) in &settings.open {
         lines.push(format!(
-            "How names are written can differ, since `{name}` has a value that is only known \
-             when the code runs ({}).",
+            "What jOOQ writes can differ, since ormc does not follow `{name}` ({}).",
             report::place(program, *span)
         ));
     }

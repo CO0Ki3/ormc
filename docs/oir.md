@@ -510,6 +510,19 @@ if nobody knows, and `hibernate` with its version, 5, 6 or 7, for each module th
 The name of the module follows, if it has a build file. `drizzle` has the version that a
 package asks for.
 
+A program with jOOQ also has the tables of its files with SQL, each with the folder that it is from:
+names, types and keys, and nothing else of these files.
+
+```oir
+prog.project {
+  table "orders", "shop/db" {
+    column "id", "bigint", not_null, identity
+    column "status", "varchar(20)", not_null
+    primary_key "id"
+  }
+}
+```
+
 ```oir
 prog.project {
   batches

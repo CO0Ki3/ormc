@@ -146,11 +146,17 @@ pub fn settings(paths: &[String]) -> Settings {
 }
 
 /// The tables that the files with SQL make. A tool for migrations runs them by their names.
+/// They are in the folders, or in `resources` next to a folder with code.
 pub fn tables(paths: &[String]) -> Vec<SqlTable> {
     let mut found = vec![];
-    paths.iter().for_each(|path| {
-        let _ = find(Path::new(path), &mut found);
-    });
+    for path in paths.iter().map(Path::new) {
+        let _ = find(path, &mut found);
+        let real = std::fs::canonicalize(path).unwrap_or_default();
+        let mut folders = above(&real).into_iter().map(|f| f.join("resources"));
+        if let Some(resources) = folders.find(|f| f.is_dir()) {
+            let _ = find(&resources, &mut found);
+        }
+    }
     let names = found.iter().map(|p| p.to_string_lossy().into_owned());
     let mut names: Vec<String> = names.filter(|name| name.ends_with(".sql")).collect();
     schema::in_order(&mut names);
@@ -653,6 +659,37 @@ mod tests {
         let text = crate::run(vec![folder.path(config) + "/none"]).unwrap_err();
         assert!(!text.contains(secret), "{text}");
         assert!(builds(&[folder.path("")]).contains(&"kotlinVersion=1.9.25".to_string()));
+    }
+
+    #[test]
+    fn migrations_are_next_to_the_code() {
+        let secret = "correct-horse";
+        let sql = format!(
+            "create table orders (id bigint primary key, note text default '{secret}');
+            insert into orders values (1, '{secret}');"
+        );
+        let java = "import static shop.db.Tables.ORDERS; import org.jooq.DSLContext;
+            class Orders { private final DSLContext dsl;
+              void all() { dsl.selectFrom(ORDERS).fetch(); } }";
+        let folder = Folder::new(
+            "migrations",
+            &[
+                ("pom.xml", ""),
+                ("src/main/java/Orders.java", java),
+                ("src/main/resources/db/migration/V1__orders.sql", &sql),
+            ],
+        );
+        for path in ["", "src/main", "src/main/java"] {
+            let path = folder.path(path);
+            let program = crate::read(std::slice::from_ref(&path)).unwrap();
+            assert_eq!(program.settings.tables.len(), 1, "{path}");
+            assert!(!format!("{program:?}").contains(secret), "{path}");
+            let text = crate::run(vec![path]).unwrap();
+            assert!(
+                text.contains("select `orders`.`id`, `orders`.`note` from"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

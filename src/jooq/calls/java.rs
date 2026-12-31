@@ -5,15 +5,15 @@ use super::super::query::{Expr, Item, Piece, hole};
 use super::super::tables::enum_of;
 use super::super::types::{Base, Type};
 use super::{Args, Each, Jooq, Part, Rope, TextPiece, V, expr, texts};
-use crate::eval::{self, Interpreter, Value, choice, symbol, unknown};
+use crate::eval::{self, Closure, Interpreter, Value, choice, symbol, unknown};
 use crate::guard::{Guard, Test};
 use crate::jvm;
 use crate::names::last;
-use crate::program::{Literal, Span, TypeKind, TypeRef};
+use crate::program::{Literal, Node, Span, TypeKind, TypeRef};
 use std::rc::Rc;
 
 /// How a list says that a loop adds to it, see `jvm.rs`.
-const LOOPED: &str = "a loop adds to it";
+pub const LOOPED: &str = "a loop adds to it";
 
 pub fn when(guard: &Guard, e: Expr) -> Expr {
     match *guard {
@@ -146,6 +146,9 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             "mapOf" | "mutableMapOf" | "linkedMapOf" | "hashMapOf" | "emptyMap" => {
                 self.new_map(&args)
             }
+            "emptySet" | "linkedSetOf" | "hashSetOf" => {
+                self.list(args.into_iter().map(|(_, v)| v).collect())
+            }
             "buildMap" if args.len() == 1 => {
                 let map = self.new_map(&vec![]);
                 let function = args[0].1.clone();
@@ -169,13 +172,21 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     }
 
     pub fn call_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
-        let object = self.plain(object);
-        let args = args.into_iter().map(|(name, v)| (name, self.plain(v)));
+        let is_plain = PLAIN.contains(&name);
+        let plain = |me: &Self, value: V<'p>| match is_plain {
+            true => me.as_value(&value),
+            false => me.plain(value),
+        };
+        let object = plain(self, object);
+        let args = args.into_iter().map(|(name, v)| (name, plain(self, v)));
         let args: Args<'p> = args.collect();
         if jvm::SCOPE.contains(&name)
             && let Some((_, function @ Value::Function(_))) = args.last()
         {
             return self.scope_function(object, name, function.clone());
+        }
+        if matches!(object, Value::Symbol(_)) && self.starts_query(name, &args) {
+            return self.context_call(name, args, span);
         }
         match object {
             Value::Choice(_) => self.each(object, &mut |me, object| {
@@ -184,6 +195,11 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             Value::Part(part) => self.part_call(part, name, args, span),
             Value::Type(ty) => self.static_call(&ty, name, args, span),
             Value::List(id) => self.list_method(id, name, args, span),
+            // An interface of the program can have any name for its only method.
+            Value::Function(_) if !COMBINES.contains(&name) => {
+                let args = args.into_iter().map(|(_, v)| v).collect();
+                self.apply(&object, args)
+            }
             Value::Unknown(why) => {
                 let after = self.unknown_after(&why, name, &args);
                 // What it does with every element, it does to an unknown number of them.
@@ -228,6 +244,23 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             object => self.other_call(object, name, args, span),
         }
+    }
+
+    /// Whether only a context has this method, so that the value is one.
+    fn starts_query(&self, name: &str, args: &Args<'p>) -> bool {
+        let first = args.first().map(|(_, v)| v);
+        let has_part = first.is_some_and(|v| matches!(v, Value::Part(Part::Expr(_))));
+        let is_it = match name {
+            // Even if nobody knows the table, as in a class whose superclass has it.
+            "selectFrom" | "insertInto" | "deleteFrom" | "mergeInto" => first.is_some(),
+            "fetchCount" | "fetchExists" | "newRecord" | "update" | "delete" | "truncate" => {
+                has_part
+            }
+            "select" | "selectDistinct" => has_part || first.is_none(),
+            "selectOne" | "selectZero" | "selectCount" => true,
+            _ => false,
+        };
+        is_it && super::uses_jooq(self.near())
     }
 
     fn part_call(&mut self, part: Part<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
@@ -350,7 +383,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             Value::Unknown(why) if is_value(why) => Expr::Param(self.text(value), own(value)),
             Value::List(_) => Expr::Param(self.text(value), ty.clone()),
             Value::Choice(items) => {
-                let items = given(items).map(|(g, v)| (g.clone(), self.operand(v, ty)));
+                let items = items.iter().map(|(g, v)| (g.clone(), self.operand(v, ty)));
                 Expr::Choice(items.collect())
             }
             value => self.to_expr(value),
@@ -372,7 +405,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             Value::List(id) => Expr::List(self.items(*id, &|me, v| me.to_expr(v))),
             Value::Choice(items) => {
-                let items = given(items).map(|(g, v)| (g.clone(), self.to_expr(v)));
+                let items = items.iter().map(|(g, v)| (g.clone(), self.to_expr(v)));
                 Expr::Choice(items.collect())
             }
             Value::Literal(_)
@@ -407,7 +440,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             Value::List(id) => Expr::List(self.items(*id, &|me, v| me.clause(v, what))),
             Value::Choice(items) => {
-                let items = given(items).map(|(g, v)| (g.clone(), self.clause(v, what)));
+                let items = items.iter().map(|(g, v)| (g.clone(), self.clause(v, what)));
                 Expr::Choice(items.collect())
             }
             value => self.to_expr(value),
@@ -804,6 +837,10 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                 self.library.maps[id].extend(all);
                 Value::Unit
             }
+            // Other code can have filled it or taken all of it away.
+            ("isEmpty" | "isNotEmpty", _) if self.is_vague(id) => {
+                symbol(format!("map {}.{name}()", id + 1))
+            }
             ("isEmpty" | "isNotEmpty", _) => {
                 let any = self.library.maps[id].iter();
                 let any = any.fold(Guard::NEVER, |any, (g, ..)| any.or(g.clone()));
@@ -812,12 +849,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                     _ => any,
                 })
             }
-            ("get", [(_, key)]) => {
-                let key = self.text(key);
-                let found = self.library.maps[id].iter().rev();
-                let mut found = found.filter(|(_, k, _)| self.text(k) == key);
-                found.next().map_or(Value::Null, |(_, _, v)| v.clone())
-            }
+            ("get", [(_, key)]) => self.value_for(id, key),
             ("build" | "toMap" | "toMutableMap", _) => Value::Part(Part::Map(id)),
             ("putAll" | "remove" | "compute" | "merge" | "computeIfAbsent" | "clear", _) => {
                 let value = unknown(format!("what {name}() does with a map"));
@@ -827,9 +859,46 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             _ => {
                 let _ = span;
-                symbol(format!("a map.{name}()"))
+                symbol(format!("map {}.{name}{}", id + 1, self.arguments(&args)))
             }
         }
+    }
+
+    /// Whether something has happened to a map that nobody understands.
+    fn is_vague(&self, id: usize) -> bool {
+        let mut all = self.library.maps[id].iter();
+        all.any(|(_, key, _)| matches!(key, Value::Unknown(_)))
+    }
+
+    /// What a map has for a key. It is only null if the key is certainly another one than all
+    /// that are in it.
+    fn value_for(&self, id: usize, key: &V<'p>) -> V<'p> {
+        let is_fixed = |v: &V<'p>| match v {
+            Value::Literal(_) | Value::Constant(..) => true,
+            Value::Part(Part::Expr(e)) => matches!(**e, Expr::Column(..)),
+            _ => false,
+        };
+        let text = self.text(key);
+        let all = &self.library.maps[id];
+        let mut cases = vec![];
+        let mut last = Value::Null;
+        for (guard, known, value) in all.iter().rev() {
+            if self.text(known) == text && !matches!(known, Value::Unknown(_)) {
+                cases.push((guard.clone(), value.clone()));
+                if *guard == Guard::ALWAYS {
+                    break;
+                }
+            } else if !is_fixed(known) || !is_fixed(key) {
+                let has_part = all.iter().any(|(.., v)| self.is_expr(v));
+                last = match has_part {
+                    true => unknown(format!("what a map has for {text}")),
+                    false => symbol(format!("map {}.get({text})", id + 1)),
+                };
+                break;
+            }
+        }
+        let cases = cases.into_iter().rev();
+        cases.fold(last, |rest, (guard, value)| choice(guard, value, rest))
     }
 
     /// `Map.of(k, v, ...)` and `mapOf(k to v)`
@@ -1134,6 +1203,14 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         {
             return self.call_member(value.clone(), name, vec![], span);
         }
+        // `UUID.fromString(x)` is an id, even if nobody knows what `x` is.
+        let args = match Type::of_class(ty) {
+            Some(ty) if !ty.is_open() && !ty.is_text() => {
+                let args = args.into_iter().map(|(name, v)| (name, self.as_value(&v)));
+                args.collect()
+            }
+            _ => args,
+        };
         let value = self.opaque(&format!("{ty}.{name}"), None, args, span);
         // `UUID.randomUUID()` and `LocalDate.now()` always give something.
         let gives = ["randomUUID", "now", "valueOf", "of", "fromString"].contains(&name);
@@ -1144,6 +1221,27 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }),
             value => value,
         }
+    }
+
+    /// Whether a function has sent something already, so that it does run.
+    pub fn has_sent_in(&self, function: &V<'p>) -> bool {
+        let Value::Function(Closure::Lambda(lambda, _)) = function else {
+            return true;
+        };
+        let mut lines: Vec<Span> = vec![];
+        crate::program::each_stmt(&lambda.body, &mut |node| {
+            if let Node::Expr(e) = node {
+                lines.push(e.span);
+            }
+        });
+        let line = |span: &Span| (span.file.0, span.line);
+        let (Some(first), Some(last)) =
+            (lines.iter().map(line).min(), lines.iter().map(line).max())
+        else {
+            return true;
+        };
+        let mut sent = self.sent.iter().map(|one| line(&one.span));
+        sent.any(|at| first <= at && at <= last)
     }
 
     /// The type that a name means where the code is.
@@ -1217,11 +1315,54 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     }
 }
 
-/// The cases of a value. One that gives nothing has thrown an error.
-fn given<'a, 'p>(items: &'a [(Guard, V<'p>)]) -> impl Iterator<Item = &'a (Guard, V<'p>)> {
-    let is_empty = items.iter().all(|(_, v)| matches!(v, Value::Unit));
-    let there = items.iter();
-    there.filter(move |(_, v)| is_empty || !matches!(v, Value::Unit))
+/// What functions have besides being called.
+const COMBINES: [&str; 13] = [
+    "and",
+    "andThen",
+    "compose",
+    "equals",
+    "getClass",
+    "hashCode",
+    "memoize",
+    "negate",
+    "or",
+    "reversed",
+    "thenComparing",
+    "toString",
+    "wait",
+];
+
+/// Methods that give a number, a time or the like, whatever they belong to.
+const PLAIN: [&str; 25] = [
+    "atOffset",
+    "atZone",
+    "compareTo",
+    "doubleValue",
+    "encodeToString",
+    "getBytes",
+    "hashCode",
+    "intValue",
+    "isBlank",
+    "isEmpty",
+    "length",
+    "longValue",
+    "ordinal",
+    "size",
+    "toByteArray",
+    "toEpochMilli",
+    "toInstant",
+    "toInt",
+    "toJavaUuid",
+    "toLocalDate",
+    "toLocalDateTime",
+    "toLong",
+    "toOffsetDateTime",
+    "writeValueAsBytes",
+    "writeValueAsString",
+];
+
+pub fn is_lambda(value: &V) -> bool {
+    matches!(value, Value::Function(Closure::Lambda(..)))
 }
 
 /// Whether something that is not understood can be no part of a query.

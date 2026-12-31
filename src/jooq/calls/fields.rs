@@ -2,7 +2,7 @@
 
 use super::super::dialect::cast;
 use super::super::query::{
-    Expr, Ident, Joined, On, Source, Window, bool_, combine, fields_of, hole, number,
+    Expr, Ident, Joined, NO_FIELD, On, Source, Window, bool_, combine, fields_of, hole, number,
 };
 use super::super::types::{Base, Type};
 use super::{Args, Jooq, Part, V, expr};
@@ -344,7 +344,8 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             ("asterisk", None) => expr(Expr::Star(None)),
             ("dual", None) => expr(Expr::Nothing),
             ("defaultValue" | "default_", _) => expr(Expr::Default),
-            ("noCondition" | "noField" | "noTable" | "noOrderBy", _) => expr(Expr::Nothing),
+            ("noCondition" | "noTable", _) => expr(Expr::Nothing),
+            ("noField", _) => expr(Expr::Call(NO_FIELD, vec![], Base::Object.into())),
             ("trueCondition", _) => expr(bool_(true)),
             ("falseCondition", _) => expr(bool_(false)),
             ("nullCondition", _) => expr(hole("nullCondition()")),
@@ -883,7 +884,9 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             Part::Each(each) if matches!(name, "size" | "length" | "indices") => {
                 symbol(format!("{}.{name}", each.text))
             }
-            Part::Config if name == "dsl" => Value::Part(Part::Context),
+            Part::Config | Part::Context if matches!(name, "dsl" | "dslContext") => {
+                Value::Part(Part::Context)
+            }
             Part::Map(_) | Part::Batch(..) => {
                 self.call_member(Value::Part(part.clone()), name, vec![], Span::NOWHERE)
             }
@@ -1140,6 +1143,11 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                     is_array: true,
                     ..ty
                 }),
+                "convert" if args.len() == 1 => {
+                    let text = format!("convert{}", self.arguments(&args));
+                    self.library.types.borrow_mut().insert(text.clone(), ty);
+                    symbol(text)
+                }
                 _ => Value::Part(Part::Expr(e)),
             },
             _ if function(name).is_some() => {
@@ -1546,6 +1554,10 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                     && source.table.paths.iter().any(|p| p == name)
                 {
                     return self.open(format!("the join along {name}()"));
+                }
+                // A constant of the program with the name of a table: no table has getters.
+                if name.starts_with("get") && args.is_empty() {
+                    return symbol(format!("{}.{name}()", self.text(&expr(table))));
                 }
                 self.open(format!("{name}() of a table"))
             }

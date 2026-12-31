@@ -1,0 +1,51 @@
+oir 1
+use sql = 1
+
+file Search = "examples/jooq/Search.java"
+
+sql.about "The classes that jOOQ generates are not among the files. jOOQ usually writes the schema in front of such a table, and here it is missing."
+
+@Search:34 sql.statement Search.find when email != null and status != null {
+  for mysql
+  text "select `orders`.`id`, `orders`.`status`"
+  text " from `orders`"
+  text " join `customers` on `customers`.`id` = `orders`.`buyer_id`"
+  text " where (`customers`.`email` = ? and `orders`.`status` = ?)", ?email, ?status
+  text " order by `orders`.`placed_at` desc"
+  text " limit ?", ?20
+}
+
+@Search:34 sql.statement Search.find when email == null and status != null {
+  for mysql
+  text "select `orders`.`id`, `orders`.`status`"
+  text " from `orders`"
+  text " join `customers` on `customers`.`id` = `orders`.`buyer_id`"
+  text " where `orders`.`status` = ?", ?status
+  text " order by `orders`.`placed_at` desc"
+  text " limit ?", ?20
+}
+
+@Search:34 sql.statement Search.find when email != null and status == null {
+  for mysql
+  text "select `orders`.`id`, `orders`.`status`"
+  text " from `orders`"
+  text " join `customers` on `customers`.`id` = `orders`.`buyer_id`"
+  text " where `customers`.`email` = ?", ?email
+  text " order by `orders`.`placed_at` desc"
+  text " limit ?", ?20
+}
+
+@Search:34 sql.statement Search.find when email == null and status == null {
+  for mysql
+  text "select `orders`.`id`, `orders`.`status`"
+  text " from `orders`"
+  text " join `customers` on `customers`.`id` = `orders`.`buyer_id`"
+  text " order by `orders`.`placed_at` desc"
+  text " limit ?", ?20
+}
+
+@Search:42 sql.statement Search.place {
+  for mysql
+  text "insert into `orders` (`buyer_id`, `status`, `placed_at`)"
+  text " values (?, ?, ?)", ?buyer, ?"new", ?`LocalDateTime.now()`
+}

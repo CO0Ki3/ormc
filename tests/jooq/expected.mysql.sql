@@ -248,6 +248,9 @@ with `few` as (select `orders`.`id` from `orders` limit ?) select * from `few`
 with `few`(`a`) as (select `orders`.`id` from `orders`), `big` as (select `orders`.`id`, `orders`.`buyer_id` from `orders` where `orders`.`total` > ?) select `few`.`a` from `few`
 -- Selects.withRecursive
 with recursive `tree` as (select `orders`.`id` from `orders` where `orders`.`id` = ? union all select `orders`.`id` from `orders` join `tree` on `tree`.`id` = `orders`.`buyer_id`) select * from `tree`
+-- Fields.absent
+select `orders`.`id`, null from `orders` group by `orders`.`id` order by `orders`.`id`
+select coalesce(null, `orders`.`status`), count(*) from `orders` where `orders`.`status` = null
 -- Fields.arithmetic
 select (`orders`.`total` + ?), (`orders`.`total` + `orders`.`id`), (`orders`.`total` - ?), (`orders`.`total` - ?), (`orders`.`total` - ?), (`orders`.`total` * ?), (`orders`.`total` * ?), (`orders`.`total` * ?) from `orders`
 select (`orders`.`total` / ?), (`orders`.`total` / ?), mod(`orders`.`id`, ?), -`orders`.`id`, ((((`orders`.`id` + ?) + ?) - ?) + `orders`.`id` + ?), ((`orders`.`id` + ?) * ?), -`orders`.`id` from `orders`
@@ -258,6 +261,9 @@ select (max(case when `orders`.`id` = ? then 1 else 0 end) = 1), (min(case when 
 -- Fields.cases
 select case when `orders`.`id` = ? then ? else ? end, case when `orders`.`id` = ? then ? when `orders`.`id` > ? then `orders`.`status` end, case when `orders`.`id` = ? then 1 else 0 end as `one`, case when `orders`.`id` = ? then ? else ? end, case `orders`.`status` when ? then ? when ? then ? else ? end, case `orders`.`status` when ? then ? else ? end, case when `orders`.`id` is null then ? end from `orders`
 select sum(case when `orders`.`id` = ? then ? else ? end) as `ones`, count(case when `orders`.`id` = ? then ? end), if(`orders`.`id` = ?, ?, ?), case when (`orders`.`status` <=> ?) then ? else ? end from `orders`
+-- Fields.castToClasses
+select cast(`orders`.`status` as decimal), cast(`orders`.`status` as decimal), cast(`orders`.`status` as signed), cast(`orders`.`status` as unsigned), cast(`orders`.`status` as time), cast(`orders`.`status` as decimal), cast(`orders`.`status` as decimal) from `orders`
+select cast(null as instant), cast(`orders`.`status` as instant), cast(`orders`.`status` as timestamp with time zone), cast(`orders`.`status` as char), cast(`orders`.`status` as time with time zone) from `orders`
 -- Fields.casts
 select cast(`orders`.`id` as char), cast(`orders`.`id` as char), cast(`orders`.`id` as char(10)), cast(`orders`.`id` as signed), cast(`orders`.`status` as signed), cast(`orders`.`status` as signed), cast(`orders`.`id` as decimal), cast(`orders`.`id` as decimal(10, 2)), cast(`orders`.`status` as date), cast(`orders`.`status` as datetime), cast(`orders`.`id` as unsigned), cast(`orders`.`id` as decimal), cast(null as char), cast(null as signed), `orders`.`id`, cast(? as signed), cast(? as char), cast(`orders`.`id` as char), cast(`orders`.`id` as date), cast(`orders`.`id` as decimal), cast(`orders`.`id` as signed) from `orders`
 -- Fields.chains
@@ -269,7 +275,7 @@ select (`orders`.`id` = ?), exists (select 1 as `one` from `customers`), exists 
 -- Fields.counts
 select count(*), count(`orders`.`id`), count(distinct `orders`.`status`), count(distinct `orders`.`status`, `orders`.`id`), count(case when `orders`.`id` > ? then 1 end), count(*) as `n` from `orders`
 -- Fields.functions
-select a ? b '?' "?" -- ? + ?, '{0}' || `orders`.`status` from `orders`
+select a ? b '?' "?" + ?, '{0}' || `orders`.`status` from `orders`
 select f(`orders`.`id`, ?), `app`.`g`(), now(), f(`orders`.`id`, `orders`.`id`), f(?), status || ?, a + `orders`.`id`, bit(`orders`.`id`), current_user from `orders`
 -- Fields.json
 set @t = @@group_concat_max_len; set @@group_concat_max_len = 4294967295; select json_object(?, `orders`.`id`), json_merge_preserve('[]', concat('[', group_concat(`orders`.`id` separator ','), ']')) from `orders`; set @@group_concat_max_len = @t;
@@ -544,6 +550,14 @@ update `orders` set `orders`.`status` = ? where `orders`.`id` in (select * from 
 update `orders` set `orders`.`status` = ?, `orders`.`total` = ? where `orders`.`id` = ?
 update `orders` set `orders`.`status` = case when `orders`.`id` = ? then ? else `orders`.`status` end where exists (select 1 as `one` from `customers` where `customers`.`id` = `orders`.`buyer_id`)
 update `orders` set `orders`.`total` = (select sum(`order_lines`.`quantity`) from `order_lines` where `order_lines`.`order_id` = `orders`.`id`) where `orders`.`id` = ?
+-- Changes.withoutField
+insert into `orders` (`id`, `status`) values (?, ?) on duplicate key update `orders`.`status` = ?, `orders`.`buyer_id` = ?
+insert into `orders` (`id`, `status`) values (?, null) on duplicate key update `orders`.`buyer_id` = ?
+insert into `orders` (`status`, `buyer_id`) values (?, ?)
+insert into `orders` (`status`, `buyer_id`) values (null, ?)
+update `orders` set `orders`.`buyer_id` = ? where `orders`.`id` = ?
+update `orders` set `orders`.`status` = ? where `orders`.`id` = ?
+update `orders` set `orders`.`status` = ?, `orders`.`buyer_id` = ? where `orders`.`id` = ?
 -- Records.batchOfQueries
 delete from `customers`
 delete from `orders`

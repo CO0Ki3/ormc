@@ -16,8 +16,8 @@ use crate::guard::Guard;
 use crate::jvm;
 use crate::names::{Callee, Names, Type as Declared, is_last, last, parent};
 use crate::program::{
-    BinaryOp, Expr as Code, ExprKind, Field, File, Function, Program, Span, TypeDecl, TypeRef,
-    UnaryOp,
+    BinaryOp, Expr as Code, ExprKind, Field, File, Function, Node, Program, Span, TypeDecl,
+    TypeKind, TypeRef, UnaryOp,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -41,6 +41,8 @@ pub struct Jooq<'p> {
     tables: Rc<Tables>,
     settings: Rc<Settings>,
     /// What there is to say about the whole program in the end.
+    /// Functions in the fields of objects, with the condition for that and the field.
+    kept: Vec<(Guard, String, V<'p>)>,
     asked: Rc<Asked>,
     queries: Vec<Query>,
     /// A `StringBuilder` and a `Map`, by their numbers.
@@ -54,6 +56,8 @@ pub struct Jooq<'p> {
     filled: HashMap<usize, Vec<V<'p>>>,
     /// Queries that are a table without a name, which gets a number then.
     nameless: RefCell<Vec<usize>>,
+    /// How often the function has sent something at each place.
+    results: RefCell<HashMap<Span, usize>>,
     /// The packages that jOOQ has generated.
     generated: HashSet<String>,
     /// How many elements stand for an unknown number. Only for tests.
@@ -163,7 +167,7 @@ const PARTS: [&str; 34] = [
 ];
 
 /// Whether the file has to do with jOOQ.
-fn uses_jooq(file: &File) -> bool {
+pub fn uses_jooq(file: &File) -> bool {
     let is_own = |path: &str| {
         path.starts_with("org.jooq")
             || is_generated_path(path)
@@ -219,7 +223,9 @@ impl<'p> Jooq<'p> {
             types: RefCell::default(),
             filled: HashMap::new(),
             nameless: RefCell::default(),
+            results: RefCell::default(),
             generated: generated_packages(program),
+            kept: vec![],
             repeat,
         }
     }
@@ -234,9 +240,15 @@ impl<'p> Library<'p> for Jooq<'p> {
     const ASKS_NULL: bool = false;
     const LEFTOVERS: bool = true;
     const CAPITALS: bool = true;
+    const DOUBTS: bool = true;
 
     fn reads(file: &File) -> bool {
         file.path.ends_with(".java") || file.path.ends_with(".kt")
+    }
+
+    /// Nothing goes on after `requireOwner(null)`, so its cases are not those of a query.
+    fn fails(_me: &Interpreter<'p, Self>) -> bool {
+        true
     }
 
     fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
@@ -267,6 +279,8 @@ impl<'p> Library<'p> for Jooq<'p> {
         self.types.borrow_mut().clear();
         self.filled.clear();
         self.nameless.borrow_mut().clear();
+        self.results.borrow_mut().clear();
+        self.kept.clear();
     }
 
     fn enter_loop(&mut self) {
@@ -315,12 +329,29 @@ impl<'p> Library<'p> for Jooq<'p> {
     /// A parameter for a context gets one, wherever that comes from.
     fn arguments(me: &mut Interpreter<'p, Self>, callee: Callee<'p>, args: Args<'p>) -> Args<'p> {
         let params = &callee.function.params;
+        let mut args = args;
+        // In Kotlin, a function behind the brackets is the last argument, also if one before it
+        // is left out.
+        let count = args.len();
+        if callee.file.path.ends_with(".kt")
+            && count < params.len()
+            && let Some((name @ None, Value::Function(_))) = args.last_mut()
+            && let Some(last) = params.last()
+            && last.default.is_none()
+        {
+            *name = Some(last.name.clone());
+        }
         let args = args.into_iter().enumerate().map(|(i, (name, value))| {
             let param = match &name {
                 Some(name) => params.iter().find(|p| p.name == *name),
                 None => params.get(i),
             };
-            let typed = match (&value, param.and_then(|p| p.ty.as_ref())) {
+            let ty = param.and_then(|p| p.ty.as_ref());
+            let value = match ty {
+                Some(ty) => Self::with_type(me, callee.file, ty, value),
+                None => value,
+            };
+            let typed = match (&value, ty) {
                 (Value::Symbol(one), Some(ty)) => Self::typed(me, callee.file, ty, &one.text),
                 _ => None,
             };
@@ -328,6 +359,79 @@ impl<'p> Library<'p> for Jooq<'p> {
             (name, typed.filter(|_| is_known).unwrap_or(value))
         });
         args.collect()
+    }
+
+    /// `tx.dsl`, where nobody knows what `tx` is.
+    fn symbol_member(me: &mut Interpreter<'p, Self>, _text: &str, name: &str) -> Option<V<'p>> {
+        let is_context = matches!(name, "dsl" | "dslContext") && uses_jooq(me.near());
+        is_context.then_some(Value::Part(Part::Context))
+    }
+
+    /// `static final Function<DSLContext, Order> LAST = dsl -> ...`
+    fn can_send_value(me: &Interpreter<'p, Self>, file: &File, field: &Field) -> bool {
+        let mut has_function = false;
+        if let Some(init) = &field.init {
+            crate::program::each_expr(init, &mut |node| {
+                has_function |=
+                    matches!(node, Node::Expr(e) if matches!(e.kind, ExprKind::Lambda(_)));
+            });
+        }
+        has_function && !me.library.is_generated(file)
+    }
+
+    fn made(me: &mut Interpreter<'p, Self>, object: &Object<'p, Part<'p>>) {
+        let fields = object.fields.borrow();
+        let functions = fields.iter().filter(|(_, v)| java::is_lambda(v));
+        let functions = functions.map(|(name, v)| (me.path.clone(), name.clone(), v.clone()));
+        me.library.kept.extend(functions);
+    }
+
+    fn assigned(
+        me: &mut Interpreter<'p, Self>,
+        _object: &Object<'p, Part<'p>>,
+        name: &str,
+        value: &V<'p>,
+    ) {
+        if java::is_lambda(value) {
+            let one = (me.path.clone(), name.to_string(), value.clone());
+            me.library.kept.push(one);
+        }
+    }
+
+    /// An object that keeps a function is made for somebody who calls it later.
+    fn finish(me: &mut Interpreter<'p, Self>, callee: Option<Callee<'p>>, value: V<'p>) {
+        // The value of a variable outside of functions.
+        if callee.is_none() && java::is_lambda(&value) {
+            let one = (Guard::ALWAYS, "a function".into(), value);
+            me.library.kept.push(one);
+        }
+        for (guard, name, function) in std::mem::take(&mut me.library.kept) {
+            if me.has_sent_in(&function) {
+                continue;
+            }
+            let given = symbol(format!("a value of {name}"));
+            me.enter_loop();
+            me.under(guard, |me| me.apply(&function, vec![given.clone(), given]));
+            me.leave_loop();
+        }
+    }
+
+    /// `Long id = find(name)` is no part of a query, even if nobody knows what `find` does.
+    fn with_type(
+        me: &mut Interpreter<'p, Self>,
+        file: &'p File,
+        ty: &TypeRef,
+        value: V<'p>,
+    ) -> V<'p> {
+        let Value::Unknown(why) = &value else {
+            return value;
+        };
+        // A loop still has to find what it adds.
+        if **why == *java::LOOPED || !me.is_plain_type(file, ty) {
+            return value;
+        }
+        let text = me.text(&value);
+        me.typed(file, Some(ty), &text)
     }
 
     fn text(me: &Interpreter<'p, Self>, part: &Part<'p>) -> String {
@@ -345,7 +449,7 @@ impl<'p> Library<'p> for Jooq<'p> {
             Part::Record(record) => record.text().to_string(),
             Part::Text(rope) => rope_text(rope),
             Part::Building(id) => rope_text(&me.library.texts[*id]),
-            Part::Map(_) => "a map".into(),
+            Part::Map(id) => format!("map {}", id + 1),
             Part::Each(each) => each.text.clone(),
             Part::Optional(value) => me.text(value),
             Part::Batch(..) => "a batch".into(),
@@ -438,7 +542,15 @@ impl<'p> Library<'p> for Jooq<'p> {
         {
             return Some(text);
         }
-        if me.is_expr(left) || me.is_expr(right) {
+        // Java has operators for numbers only.
+        let is_java = me.near().path.ends_with(".java");
+        let is_part =
+            |v: &V<'p>| matches!(v, Value::Part(part) if <Jooq as Library>::is_part(part));
+        let is_field = |v: &V<'p>| match is_java {
+            true => is_part(v),
+            false => me.is_expr(v),
+        };
+        if is_field(left) || is_field(right) {
             return None;
         }
         let (a, b) = (me.as_value(left), me.as_value(right));
@@ -591,6 +703,11 @@ impl<'p> Library<'p> for Jooq<'p> {
             true => is_last(&i.path, member) && last(whole(parent(&i.path))) == of,
             false => i.wildcard && last(whole(&i.path)) == of,
         };
+        // What has an import of its own is not from one with a star, such as `DSL`.
+        let has_own = |i: &crate::program::Import| !i.wildcard && is_last(&i.path, member);
+        if !direct && file.imports.iter().any(has_own) {
+            return None;
+        }
         let import = file.imports.iter().find(|i| named(i))?;
         if is_library(&import.path) {
             return None;
@@ -739,12 +856,16 @@ impl<'p> Library<'p> for Jooq<'p> {
 
     /// What a function gives that says it is a context.
     fn result(
-        _me: &mut Interpreter<'p, Self>,
+        me: &mut Interpreter<'p, Self>,
         callee: Callee<'p>,
         value: V<'p>,
         _text: impl FnOnce(&Interpreter<'p, Self>) -> String,
     ) -> V<'p> {
         let returns = callee.function.returns.as_ref();
+        let value = match returns {
+            Some(ty) => Self::with_type(me, callee.file, ty, value),
+            None => value,
+        };
         let is_context = returns.is_some_and(|ty| last(&ty.name) == "DSLContext");
         match value {
             Value::Symbol(_) | Value::Unknown(_) | Value::Choice(_) | Value::Object(_)
@@ -1045,8 +1166,28 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         Some(known.unwrap_or_else(|| self.library.tables.guess(&snake.to_uppercase())))
     }
 
+    /// Whether nothing of this type can be a part of a query.
+    fn is_plain_type(&self, file: &'p File, ty: &TypeRef) -> bool {
+        let name = last(&ty.name);
+        if let Some(ty) = Type::of_class(name) {
+            return !ty.is_open();
+        }
+        if matches!(name, "List" | "Set" | "Collection" | "Iterable") {
+            let of = |ty: &TypeRef| Type::of_class(last(&ty.name)).is_some_and(|ty| !ty.is_open());
+            return ty.args.first().is_some_and(of);
+        }
+        let own = self.names.type_within(file, &ty.name);
+        own.is_some_and(|own| {
+            let mut supers = own.decl.supers.iter();
+            !is_table(own.decl)
+                && !super::tables::is_record(own.decl)
+                && own.decl.kind != TypeKind::Object
+                && !supers.any(|s| PARTS.contains(&last(&s.name)))
+        })
+    }
+
     /// Whether a value is a field, a condition or the like, or can become one.
-    fn is_expr(&self, value: &V<'p>) -> bool {
+    pub fn is_expr(&self, value: &V<'p>) -> bool {
         match value {
             Value::Part(part) => <Jooq as Library>::is_part(part),
             Value::Unknown(why) => !java::is_value(why),
@@ -1069,8 +1210,9 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     }
 
     pub fn table(&self, table: Rc<Table>) -> V<'p> {
-        let is_guess = table.columns.is_empty();
-        self.library.asked.note(is_guess);
+        if !table.has_class {
+            self.library.asked.has_other_table.set(true);
+        }
         expr(Expr::Table(super::query::Source { table, alias: None }))
     }
 
@@ -1095,6 +1237,19 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         });
         let name = Ident::new(format!("alias_{}", at + 1));
         Expr::Renamed(Rc::new(Expr::Derived(self.query(id))), name, vec![])
+    }
+
+    pub fn count_result(&self, span: Span) {
+        *self.library.results.borrow_mut().entry(span).or_default() += 1;
+    }
+
+    /// A name for what the last statement at a place gives. A helper that is called twice gives
+    /// two results: if the first one is there, the second one can still be null.
+    pub fn result_of(&self, span: Span) -> String {
+        match self.library.results.borrow().get(&span) {
+            None | Some(1) => format!("the result of line {}", span.line),
+            Some(n) => format!("result {n} of line {}", span.line),
+        }
     }
 
     /// Something that stands for a part of a query that nobody understands.

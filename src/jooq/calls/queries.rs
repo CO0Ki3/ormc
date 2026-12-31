@@ -10,7 +10,7 @@ use crate::program::Span;
 use std::rc::Rc;
 
 /// Methods that send a query, and give its rows.
-const SENDS: [&str; 62] = [
+const SENDS: [&str; 61] = [
     "fetch",
     "fetchOne",
     "fetchSingle",
@@ -54,7 +54,6 @@ const SENDS: [&str; 62] = [
     "singleOrNull",
     "associate",
     "associateBy",
-    "groupBy_",
     "awaitFirst",
     "awaitFirstOrNull",
     "awaitFirstOrElse",
@@ -73,6 +72,32 @@ const SENDS: [&str; 62] = [
     "spliterator",
     "getResult",
     "getReturnedRecord",
+];
+
+/// A query is a list of its rows in Kotlin, and these take a function for them.
+const READS: [&str; 22] = [
+    "all",
+    "any",
+    "associateWith",
+    "distinctBy",
+    "filter",
+    "filterNot",
+    "find",
+    "flatMap",
+    "fold",
+    "forEachIndexed",
+    "groupBy",
+    "joinToString",
+    "mapIndexed",
+    "mapTo",
+    "maxByOrNull",
+    "minByOrNull",
+    "none",
+    "onEach",
+    "partition",
+    "sortedBy",
+    "sortedByDescending",
+    "sumOf",
 ];
 
 pub fn is_sent_by(name: &str) -> bool {
@@ -236,7 +261,8 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     }
 
     pub fn query_call(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> V<'p> {
-        if SENDS.contains(&name) {
+        let has_function = args.iter().any(|(_, v)| super::java::is_lambda(v));
+        if SENDS.contains(&name) || has_function && READS.contains(&name) {
             return self.send_with(id, name, args, span);
         }
         // Of what is not understood as a whole nobody has to know the rest.
@@ -786,7 +812,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             .iter()
             .map(|(_, v)| v)
             .find(|v| matches!(v, Value::Type(_)));
-        let text = format!("the result of line {}", span.line);
+        let text = self.result_of(span);
         match name {
             "execute" => return symbol(text),
             "forEach" | "subscribe" => return Value::Unit,
@@ -875,9 +901,10 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             query.span = span;
         }
         let statement = self.library.statement(query, false);
+        self.count_result(span);
         self.send(Box::new(statement), span);
         let _ = is_many;
-        symbol(format!("the result of line {}", span.line))
+        symbol(self.result_of(span))
     }
 
     /// A query in any value, such as one that is given to a driver.
@@ -919,7 +946,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             self.path = path;
         }
-        symbol(format!("the result of line {}", span.line))
+        symbol(self.result_of(span))
     }
 
     fn send_in_batch(&mut self, value: &V<'p>, change: Change, span: Span) {
@@ -951,6 +978,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             Value::Part(Part::Query(id)) if change == Change::Send => {
                 let query = (*self.query(id)).clone();
                 let statement = self.library.statement(query, true);
+                self.count_result(span);
                 self.send(Box::new(statement), span);
             }
             Value::Part(Part::Record(record)) if change != Change::Send => {
