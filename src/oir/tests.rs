@@ -493,6 +493,19 @@ fn a_place_that_never_sends_anything_stays() {
     assert!(!after.contains("more"), "{after}");
 }
 
+/// A loop that reads a script can leave the text empty.
+#[test]
+fn an_empty_text_is_a_statement() {
+    let code = "import org.jooq.*;
+        class Script { DSLContext dsl; void run() { dsl.execute(\"\"); } }";
+    let mut program = Program::default();
+    let files = crate::frontend::parse("Script.java", code, crate::program::FileId(0));
+    program.files.extend(files);
+    let sent = find_all(&program);
+    let text = sql::write(&program, &sql::lower(&sent, Dialect::MySql)).unwrap();
+    assert_eq!(reported(&text), report(&program, &sent, Dialect::MySql));
+}
+
 /// It is known to be sent in one case, and the report and the file say that there are others.
 #[test]
 fn a_condition_that_nobody_could_use_is_one_case_of_many() {

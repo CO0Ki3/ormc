@@ -699,12 +699,20 @@ impl<'p> Library<'p> for Jooq<'p> {
         }
     }
 
+    const VARIES_AGAIN: bool = true;
+
     fn varied(
         me: &mut Interpreter<'p, Self>,
         name: &str,
         before: &V<'p>,
         new: &V<'p>,
     ) -> Option<V<'p>> {
+        // `Query query = null;`, and a loop makes it. That it can still be null is a question.
+        if let Value::Symbol(_) = before
+            && me.is_part(new)
+        {
+            return Some(unknown(format!("{name}, which changes in a loop")));
+        }
         let Value::Part(Part::Expr(before)) = before else {
             return None;
         };

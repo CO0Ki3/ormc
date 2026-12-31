@@ -556,7 +556,7 @@ fn a_loop_can_make_the_query() {
         }";
     assert_eq!(
         sent("Orders.java", code, Dialect::MySql),
-        ["/* unknown: query after some rounds */"]
+        ["/* unknown: query, which changes in a loop */"]
     );
 }
 
@@ -603,4 +603,208 @@ fn a_context_is_known_by_its_type_and_by_its_name() {
         }";
     let deleted = "delete from /* unknown: tenant.table() */";
     assert_eq!(sent("Orders.java", code, Dialect::MySql), [deleted; 2]);
+}
+
+/// What is done with every element of a map is not lost, however the map got them.
+#[test]
+fn functions_for_a_map_run() {
+    let of = |code: &str| {
+        let code = format!(
+            "import org.jooq.*; import java.util.*; import static org.jooq.impl.DSL.*;
+            class Prices {{
+                private final DSLContext dsl;
+                void all(List<Long> ids, String name) {{
+                    Map<Object, Object> all = new HashMap<>();
+                    {code}
+                }}
+            }}"
+        );
+        sent("Prices.java", &code, Dialect::MySql)
+    };
+    let run = "(k, v) -> dsl.execute(\"update prices set price = ? where id = ?\", v, k)";
+    let sql = "update prices set price = ? where id = ?";
+    assert_eq!(of(&format!("all.put(1, 2); all.forEach({run});")), [sql]);
+    assert!(of(&format!("all.forEach({run});")).is_empty());
+    let found = of(&format!(
+        "for (Long id : ids) all.put(id, 2); all.forEach({run});"
+    ));
+    assert!(found.len() == 1 && found[0].ends_with(sql), "{found:?}");
+    assert_eq!(of(&format!("other.fill(all); all.forEach({run});")), [sql]);
+    let found = of(&format!(
+        "if (name != null) all.put(1, 2); all.forEach({run});"
+    ));
+    assert_eq!(found, [format!("name != null: {sql}")]);
+    let found = of("all.computeIfAbsent(1, k -> dsl.execute(\"delete from prices\"));");
+    assert_eq!(found, ["delete from prices"]);
+    let found = of("all.computeIfAbsent(1, k -> dsl.selectFrom(table(\"prices\"))).fetch();");
+    assert!(
+        found.len() == 1 && found[0].contains("/* unknown: "),
+        "{found:?}"
+    );
+    // The entries are parts of a query.
+    let found = of("all.put(field(\"a\"), 1);
+        UpdateQuery<?> query = dsl.updateQuery(table(\"prices\"));
+        all.forEach((k, v) -> query.addValue((Field) k, v));
+        query.execute();");
+    assert_eq!(found, ["update prices set a = ?"]);
+}
+
+/// Kotlin takes an entry apart.
+#[test]
+fn an_entry_of_a_map_is_a_pair() {
+    let of = |code: &str| {
+        let code = format!(
+            "{KOTLIN}
+            class Orders(private val dsl: DSLContext) {{
+                fun change(id: Long, note: String) {{
+                    val fields = mapOf(ORDERS.NOTE to note, ORDERS.STATUS to \"new\")
+                    val update = dsl.updateQuery(ORDERS)
+                    {code}
+                    update.addConditions(ORDERS.ID.eq(id))
+                    update.execute()
+                }}
+            }}"
+        );
+        sent("Orders.kt", &code, Dialect::MySql)
+    };
+    let taken_apart = of("fields.forEach { (field, value) -> update.addValue(field, value) }");
+    let set = "`orders`.`note` = ?, `orders`.`status` = ?";
+    let sql = format!("update `orders` set {set} where `orders`.`id` = ?");
+    assert_eq!(taken_apart, [sql]);
+    let found = of("fields.forEach { update.addValue(it.key, it.value) }");
+    assert!(
+        found == taken_apart || found[0].contains("/* unknown: "),
+        "{found:?}"
+    );
+}
+
+/// A constructor without source gets the function, and something runs it later.
+#[test]
+fn a_function_that_nobody_runs_is_reported() {
+    let code = format!(
+        "{KOTLIN}
+        class Orders(private val dsl: DSLContext) {{
+            fun <T> bound(work: () -> T): T = Scope.of(1).call(Scope.Call<T> {{ work() }})
+            fun drop() = bound {{ dsl.execute(\"delete from orders\") }}
+        }}"
+    );
+    let all = sent("Orders.kt", &code, Dialect::MySql);
+    assert_eq!(all, ["delete from orders"]);
+}
+
+/// The variable is empty before the loop, so nobody knows what it is after some rounds.
+#[test]
+fn a_query_that_a_loop_starts_is_not_lost() {
+    let code = "import org.jooq.*; import java.util.*; import static org.jooq.impl.DSL.*;
+        class Prices {
+            private final DSLContext dsl;
+            void save(Map<Field<Object>, Object> all, long id) {
+                UpdateSetFirstStep<?> start = dsl.update(table(\"prices\"));
+                UpdateSetMoreStep<?> query = null;
+                for (var one : all.entrySet()) query = start.set(one.getKey(), one.getValue());
+                query.where(field(\"id\").eq(id)).execute();
+            }
+        }";
+    let all = sent("Prices.java", code, Dialect::MySql);
+    assert!(
+        all.len() == 1 && all[0].contains("/* unknown: query, which changes in a loop */"),
+        "{all:?}"
+    );
+}
+
+/// Every change of a condition in one round is in the statement, not only the first one.
+#[test]
+fn a_round_can_change_a_condition_twice() {
+    let of = |code: &str| {
+        let code = format!(
+            "import org.jooq.*; import java.util.*; import static org.jooq.impl.DSL.*;
+            class Prices {{
+                private final DSLContext dsl;
+                void find(List<String> names) {{
+                    Condition all = field(\"id\").gt(1);
+                    for (String name : names) {{ {code} }}
+                    dsl.selectOne().from(\"prices\").where(all).fetch();
+                }}
+            }}"
+        );
+        sent("Prices.java", &code, Dialect::MySql)
+    };
+    let (a, b) = (
+        "all = all.and(field(\"a\").eq(name));",
+        "all = all.and(field(\"b\").eq(name));",
+    );
+    let has = |all: &[String], part: &str| all.iter().any(|sql| sql.contains(part));
+    let twice = of(&format!("{a} {b}"));
+    assert!(
+        has(&twice, "(id > ? and a = ? and ... and b = ? and ...)"),
+        "{twice:?}"
+    );
+    let either = of(&format!("if (name != null) {{ {a} }} else {{ {b} }}"));
+    assert!(
+        has(&either, "and a = ? and ...") && has(&either, "and b = ? and ..."),
+        "{either:?}"
+    );
+    let other = of(&format!("{a} all = all.or(field(\"b\").eq(name));"));
+    assert!(has(&other, "/* unknown: "), "{other:?}");
+}
+
+/// The rounds of a loop can differ, and the report says so where they do.
+#[test]
+fn rounds_that_differ_have_a_note() {
+    let of = |code: &str| {
+        let code = format!(
+            "import org.jooq.*; import java.util.*; import static org.jooq.impl.DSL.*;
+            class Prices {{
+                private final DSLContext dsl;
+                void find(List<String> names, boolean both) {{
+                    SelectQuery<?> query = dsl.selectQuery(table(\"prices\"));
+                    for (String name : names) {{ {code} }}
+                    query.fetch();
+                }}
+            }}"
+        );
+        let mut program = Program::default();
+        program.files.extend(parse("Prices.java", &code, FileId(0)));
+        let all = interpret(&program, Jooq::new(&program, Rc::default(), None));
+        let found = variants(&all.iter().collect::<Vec<_>>(), Dialect::MySql).0;
+        let notes = found.iter().any(|v| !v.notes.is_empty());
+        let sql: Vec<String> = found.into_iter().map(|v| v.statement.sql).collect();
+        (notes, sql.join("; "))
+    };
+    let (a, b) = (
+        "query.addConditions(field(\"a\").eq(name));",
+        "query.addConditions(field(\"b\").isNull());",
+    );
+    let (has_note, sql) = of(a);
+    assert!(!has_note && sql.contains("where (a = ? and ...)"), "{sql}");
+    let (has_note, sql) = of(&format!("if (name != null) {a} else {b}"));
+    assert!(
+        has_note && sql.contains("where (b is null and ...)"),
+        "{sql}"
+    );
+    // What is the same in every round is no reason.
+    let (has_note, sql) = of(&format!("{a} if (both) {b}"));
+    assert!(
+        !has_note && sql.contains("a = ? and ... and b is null and ..."),
+        "{sql}"
+    );
+}
+
+/// The code does not say what `users.get(i)` is, so the column has to.
+#[test]
+fn a_row_has_the_types_of_its_columns() {
+    let code = "import org.jooq.*; import java.util.*; import static org.jooq.impl.DSL.*;
+        class Prices {
+            private static final Field<UUID> ID = field(name(\"id\"), UUID.class);
+            private static final Field<UUID> USER = field(name(\"user_id\"), UUID.class);
+            private final DSLContext dsl;
+            void save(UUID id, List<UUID> users) {
+                List<Row2<UUID, UUID>> rows = new ArrayList<>();
+                for (int i = 0; i < users.size(); i++) rows.add(row(id, users.get(i)));
+                dsl.insertInto(table(\"prices\")).columns(ID, USER).valuesOfRows(rows).execute();
+            }
+        }";
+    let all = sent("Prices.java", code, Dialect::PostgreSql);
+    let row = "values (cast(? as uuid), cast(? as uuid)), ...";
+    assert!(all.iter().any(|sql| sql.contains(row)), "{all:?}");
 }

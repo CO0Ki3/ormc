@@ -102,7 +102,7 @@ ormc is compared with what the real ORMs send, and was run on public repositorie
 | Recorded from the real ORM, and predicted | 1,760 of 1,764 queries, 1,382 of 1,489 calls such as `save` | 445 of 459 | 326 of 333 | 135 of 135 | 497 of 505 |
 | Queries in public repositories | 26,000 in 522 | 74,500 in 288 | 85,800 in 248 | 309,000 in 293 | 55,400 in 252 |
 | Understood in full | 86% | 90% | 89% | 91% | 78% |
-| Random ones that were right | 135 of 148 queries, 52 of 65 calls | 39 of 44 | 41 of 46 | 49 of 50 | 77 of 80 |
+| Random ones that were right | 135 of 148 queries, 52 of 65 calls | 39 of 44 | 41 of 46 | 49 of 50 | 115 of 120 |
 
 The recorded numbers are for MySQL. What was not predicted there is reported as not understood.
 The mistakes in the random ones are fixed, but there will be others. Of the queries in Python, 40%

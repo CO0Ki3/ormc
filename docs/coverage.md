@@ -393,6 +393,8 @@ neither.
 - **The settings of the closest file count**: those for schemas, quotes and the case of names.
 - **A list whose length is not known** is written as `?, ...`, and the name that jOOQ makes up for a
   subquery, such as `alias_30260683`, as `alias_1`.
+- **Rounds of a loop can differ.** If a loop adds `a = ?` for some elements and `b is null` for
+  others, the report shows each of them alone, with a note that one statement can have both.
 - **A batch has `?` for its values.** jOOQ writes some of these into the text.
 - **`insert`, `update` and `store` of a record** write the columns that the code has set.
 - **A query that goes to code without source** is sent there. The statement has a hole at its end,
@@ -436,6 +438,10 @@ Without a word:
   the code, 38 were right. After the fixes, 39 of 40 others were, and 11 of 12 that only the last
   changes had made understood. All of these mistakes are fixed, and the two in the first sample had one
   cause, which was in hundreds of other statements as well. There will be others.
+- A second reader, who had not written the code, compared 40 more, 16 of them only with loops. 38
+  were right. One had the wrong condition and one had no cast. The first led to queries that were
+  missing without a word, about which [the decisions](decisions.md#jooq) have more. The report now has
+  615 more places, most of them in tests.
 - A script with regular expressions finds 21,300 calls such as `dsl.select(` in functions outside of
   tests. 94.6% are in a function with a query in the report, and another 2.0% in a file of which ormc
   says that it could not read or follow all of it, or are only asked for their text. Of 24 of the

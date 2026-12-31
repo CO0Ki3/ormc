@@ -7,8 +7,9 @@ use super::settings::Render;
 use super::sql::{Pieces, Sql, quote};
 use super::tables::Table;
 use super::types::{Base, Type};
-use crate::guard::Guard;
+use crate::guard::{Guard, Test};
 use crate::program::{Literal, Span};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 pub struct Lower<'a> {
@@ -125,8 +126,60 @@ fn conditions<'q>(all: impl Iterator<Item = (bool, &'q Expr)>) -> Option<Expr> {
             None => one,
         });
     }
-    // One that stands for several has its word from the next one.
-    whole.map(|e| (*e).clone())
+    // One that stands for several has its word from the next one, or else from here.
+    whole.map(|e| match &*e {
+        Expr::Each(_) => Expr::All {
+            or: false,
+            items: vec![(Guard::ALWAYS, e.clone())],
+            is_whole: false,
+        },
+        e => e.clone(),
+    })
+}
+
+/// Whether a loop adds one thing in some rounds and another one in others. The statements show
+/// each of them alone, and the database can get both.
+pub fn is_mixed(query: &Query) -> bool {
+    let about_round = |guard: &Guard| {
+        let mut atoms = BTreeSet::new();
+        guard.atoms(&mut atoms);
+        atoms.iter().any(|atom| match &atom.test {
+            Test::Holds(text) => text.contains("each of "),
+            _ => atom.subject.contains("each of "),
+        })
+    };
+    let differ = |guards: &[&Guard]| {
+        guards.iter().any(|g| about_round(g)) && guards.iter().any(|g| *g != guards[0])
+    };
+    let of_items = |items: &[Item]| {
+        let each = items.iter().filter(|(_, e)| matches!(**e, Expr::Each(_)));
+        differ(&each.map(|(guard, _)| guard).collect::<Vec<_>>())
+    };
+    let has_cases = |e: &Expr| match e {
+        Expr::Choice(items) => {
+            let there = items.iter().filter(|(_, e)| !is_nothing(e));
+            let there: Vec<_> = there.collect();
+            let is_value = |e: &Expr| matches!(e, Expr::Param(..));
+            there.len() > 1
+                && !there.iter().all(|(_, e)| is_value(e))
+                && there.iter().any(|(guard, _)| about_round(guard))
+        }
+        _ => false,
+    };
+    let is_it = |e: &Expr| match e {
+        Expr::Each(one) => one.find(&has_cases).is_some(),
+        Expr::All { items, .. } => of_items(items),
+        Expr::List(items) | Expr::Row(items) => {
+            let each = items.iter().filter(|(_, e)| matches!(e, Expr::Each(_)));
+            differ(&each.map(|(guard, _)| guard).collect::<Vec<_>>())
+        }
+        _ => false,
+    };
+    let filters = query.clauses.iter().filter(|clause| match &clause.kind {
+        Kind::Where(_, e) => matches!(e, Expr::Each(_)),
+        _ => false,
+    });
+    differ(&filters.map(|clause| &clause.guard).collect::<Vec<_>>()) || query.has(&is_it)
 }
 
 /// The table behind another name.
@@ -1945,6 +1998,21 @@ impl Rows {
                     rows.columns = fields_of(into).unwrap_or_default();
                 }
                 _ => {}
+            }
+        }
+        // In `row(id, all.get(i))` the code does not say what the second one is, and the
+        // column does.
+        for row in &mut rows.rows {
+            if let Row::Values { values, .. } = row
+                && values.len() == rows.columns.len()
+            {
+                for (value, column) in values.iter_mut().zip(&rows.columns) {
+                    if let Expr::Param(_, ty) = value
+                        && ty.is(Base::Unknown)
+                    {
+                        *ty = column.ty();
+                    }
+                }
             }
         }
         rows

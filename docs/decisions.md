@@ -828,6 +828,17 @@ Other mistakes that comparing two runs, or reading what is missing, has shown:
 - `map.get(key)` was null for a key that a loop had put there,
 - `record.reset(ORDERS.ID)`, which takes back what was set.
 
+The review found more, all with loops and maps:
+
+- **A function that is given away has to run.** `prices.forEach((id, price) -> ...)` lost its queries if
+  the code had made the map itself, since nobody had written what `forEach` does with one. That is now
+  a rule for all methods: if nothing has run a function by the end of the call, it runs an unknown
+  number of times. Only a list or an optional value that is known to be empty is left out.
+- **All changes of a round count.** `all = all.and(a); all = all.and(b);` in a loop gave a statement with
+  only `a`, which looked complete.
+- `Query query = null;` and a loop that makes it: after the loop the variable was a plain value, and
+  what `query.fetch()` sends was missing. It is a hole now.
+
 In 267 public repositories it finds 55,400 queries outside of tests and understands 78% of them in
 full, or 72% if every repository counts the same. That is less than for the other ORMs. If every
 repository counts the same, the most common reason is a table that is only a name, so nobody knows

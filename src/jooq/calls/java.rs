@@ -172,6 +172,28 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     }
 
     pub fn call_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
+        let is_function = |(_, v): &(Option<String>, V<'p>)| matches!(v, Value::Function(_));
+        let functions: Args<'p> = args.iter().filter(|a| is_function(a)).cloned().collect();
+        // Those of a list or an optional value run for what is in it, and else never.
+        let is_each =
+            matches!(object, Value::Part(Part::Map(_))) && matches!(name, "forEach" | "onEach");
+        let is_known = is_each
+            || matches!(
+                object,
+                Value::Choice(_) | Value::List(_) | Value::Part(Part::Optional(_) | Part::Each(_))
+            );
+        let before = self.applied;
+        let value = self.follow_member(object, name, args, span);
+        if !functions.is_empty() && !is_known && self.applied == before {
+            // Nothing has run them, and nobody knows whether something does.
+            self.enter_loop();
+            self.opaque(name, None, functions, span);
+            self.leave_loop();
+        }
+        value
+    }
+
+    fn follow_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
         let is_plain = PLAIN.contains(&name);
         let plain = |me: &Self, value: V<'p>| match is_plain {
             true => me.as_value(&value),
@@ -224,13 +246,17 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             Value::Unknown(why) => {
                 let after = self.unknown_after(&why, name, &args);
+                let args_are_none = args.is_empty();
                 // What it does with every element, it does to an unknown number of them.
                 if args.iter().any(|(_, v)| matches!(v, Value::Function(_))) {
                     self.enter_loop();
                     self.opaque(name, None, args, span);
                     self.leave_loop();
                 }
-                if super::queries::is_sent_by(name) {
+                let is_executed = name == "execute" && args_are_none;
+                if super::queries::is_sent_by(name)
+                    || is_executed && self.library.uses_jooq(self.near())
+                {
                     self.send_unknown(&why, span);
                 }
                 after
@@ -660,6 +686,11 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                 }
                 self.jvm_call(Value::List(id), name, args, span)
             }
+            // An entry of a map is a pair.
+            "component1" | "component2" | "getKey" | "getValue" if self.lists[id].len() == 2 => {
+                let is_first = matches!(name, "component1" | "getKey");
+                self.lists[id][usize::from(!is_first)].1.clone()
+            }
             "findFirst" | "findAny" | "firstOrNull" | "first" => {
                 let first = self.lists[id].first().map(|(_, v)| v.clone());
                 let first = first.unwrap_or(Value::Null);
@@ -839,7 +870,10 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             let is_known =
                 matches!(&key, Value::Part(Part::Expr(e)) if matches!(**e, Expr::Column(..)));
             if !is_known {
-                value = unknown("what a loop puts into a map");
+                value = match self.is_part(&value) {
+                    true => unknown("what a loop puts into a map"),
+                    false => symbol("what a loop puts into a map"),
+                };
             }
         }
         self.library.maps[id].push((guard, key, value));
@@ -873,16 +907,78 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             ("get", [(_, key)]) => self.value_for(id, key),
             ("build" | "toMap" | "toMutableMap", _) => Value::Part(Part::Map(id)),
-            ("putAll" | "remove" | "compute" | "merge" | "computeIfAbsent" | "clear", _) => {
-                let value = unknown(format!("what {name}() does with a map"));
+            ("forEach" | "onEach", [(_, f @ Value::Function(_))]) => {
+                self.for_each_in_map(id, name, f, span);
+                match name {
+                    "forEach" => Value::Unit,
+                    _ => Value::Part(Part::Map(id)),
+                }
+            }
+            (
+                "putAll" | "remove" | "compute" | "merge" | "computeIfAbsent" | "computeIfPresent"
+                | "getOrPut" | "replaceAll" | "clear",
+                _,
+            ) => {
+                let text = format!("what {name}() does with a map");
+                self.enter_loop();
+                let made = self.opaque(&text, None, args, span);
+                self.leave_loop();
+                let has_part = self.has_part(id) || self.is_part(&made);
+                let value = unknown(text.clone());
                 let guard = self.path.clone();
-                self.library.maps[id].push((guard, value.clone(), value));
-                Value::Unit
+                self.library.maps[id].push((guard, value.clone(), value.clone()));
+                match has_part {
+                    true => value,
+                    false => symbol(text),
+                }
             }
             _ => {
-                let _ = span;
-                symbol(format!("map {}.{name}{}", id + 1, self.arguments(&args)))
+                let text = format!("map {}.{name}{}", id + 1, self.arguments(&args));
+                let is_plain = matches!(name, "size" | "count" | "containsKey" | "containsValue");
+                match !is_plain && self.has_part(id) {
+                    true => unknown(text),
+                    false => symbol(text),
+                }
             }
+        }
+    }
+
+    /// Whether there is a part of a query in a map.
+    fn has_part(&self, id: usize) -> bool {
+        let mut all = self.library.maps[id].iter();
+        all.any(|(_, key, value)| self.is_expr(key) || self.is_expr(value))
+    }
+
+    /// `map.forEach((column, value) -> query.addValue(column, value))`
+    fn for_each_in_map(&mut self, id: usize, name: &str, f: &V<'p>, span: Span) {
+        let all = self.library.maps[id].clone();
+        if self.is_vague(id) || !self.has_part(id) {
+            // Only whether there is something in it matters.
+            let any = match self.is_vague(id) {
+                true => Guard::ALWAYS,
+                false => all
+                    .iter()
+                    .fold(Guard::NEVER, |any, (g, ..)| any.or(g.clone())),
+            };
+            let text = format!("map {}.{name}", id + 1);
+            self.under(any, |me| {
+                me.enter_loop();
+                me.opaque(&text, None, vec![(None, f.clone())], span);
+                me.leave_loop();
+                Value::Unit
+            });
+            return;
+        }
+        for (guard, key, value) in all {
+            let args = match f {
+                Value::Function(Closure::Lambda(lambda, _))
+                    if lambda.params.as_ref().is_none_or(|all| all.len() < 2) =>
+                {
+                    vec![self.list(vec![key, value])]
+                }
+                _ => vec![key, value],
+            };
+            self.under(guard, |me| me.apply_with(f, None, args, Some(name)));
         }
     }
 

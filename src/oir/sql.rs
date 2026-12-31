@@ -506,6 +506,10 @@ pub(super) fn pieces(statement: Statement) -> Vec<Piece> {
         out.push(PieceKind::Hole { why, span, shown });
     }
     texts(rest, &mut out);
+    if out.is_empty() {
+        // Code can send an empty text, and this one is not the same as no statement.
+        out.push(PieceKind::Text(String::new(), vec![]));
+    }
     let last = out.iter().rposition(|p| matches!(p, PieceKind::Text(..)));
     let mut params = params.into_iter();
     for (i, piece) in out.iter_mut().enumerate() {

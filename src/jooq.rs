@@ -23,7 +23,7 @@ use crate::guard::{Atom, Guard};
 use crate::program::Program;
 use crate::report::{self, Load};
 use lower::Lower;
-use query::Query;
+use query::{Expr, Query};
 use settings::{Render, Settings};
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -202,6 +202,15 @@ impl Statements for Statement {
         let query = self.query.choose(yes);
         let lower = Lower::new(self.dialect(dialect), &self.render, query.span);
         self.print(&lower.statement(&query), dialect)
+    }
+
+    fn notes(&self, yes: &BTreeSet<Atom>, _dialect: report::Dialect) -> Vec<String> {
+        // Without a round there is nothing to mix.
+        let has_round = |e: &Expr| matches!(e, Expr::Each(_));
+        let is_mixed = lower::is_mixed(&self.query) && self.query.choose(yes).has(&has_round);
+        let note = "one statement can have several of these forms, since each round of a loop \
+                    has its own";
+        is_mixed.then(|| note.into()).into_iter().collect()
     }
 
     fn loads(&self, yes: &BTreeSet<Atom>, dialect: report::Dialect) -> Vec<Load> {

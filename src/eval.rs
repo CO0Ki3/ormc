@@ -695,6 +695,10 @@ pub trait Library<'p>: Sized {
         None
     }
 
+    /// Whether `varied` is asked again when the same round changes a variable once more, with
+    /// all that the round has done to it.
+    const VARIES_AGAIN: bool = false;
+
     /// What a variable holds after an assignment that happens under this condition.
     fn join(
         _me: &mut Interpreter<'p, Self>,
@@ -1237,6 +1241,8 @@ pub struct Interpreter<'p, L: Library<'p>> {
     /// `steps` must not go beyond this.
     limit: usize,
     pub muted: usize,
+    /// How many functions that are values were called until now.
+    pub applied: usize,
     /// How many handlers are around that go on after an error.
     catching: usize,
     /// The fields that each file changes, by its address.
@@ -1262,6 +1268,7 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         program,
         names: Names::of(&files),
         lists: vec![],
+        applied: 0,
         sent: vec![],
         path: Guard::ALWAYS,
         loops: vec![],
@@ -1433,6 +1440,11 @@ fn called_names(file: &File) -> HashSet<&str> {
         }
     });
     names
+}
+
+/// Where a round keeps what a variable was before it. No variable has a name like this.
+fn first_of(name: &str) -> String {
+    format!("{name} before the round")
 }
 
 /// The start of a long text, and a number that tells it from others.
@@ -2121,6 +2133,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         args: Vec<Value<'p, L::Part>>,
         name: Option<&str>,
     ) -> Value<'p, L::Part> {
+        self.applied += 1;
         let function = self.settle(function.clone());
         if L::SCRIPT && matches!(function, Value::Choice(_)) {
             return self.each(function, &mut |me, function| {
@@ -2804,6 +2817,14 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         found.collect()
     }
 
+    /// Gives a variable around a loop another value.
+    fn set_around(round: &Rc<Scope<'p, L::Part>>, name: &str, value: Value<'p, L::Part>) {
+        let mut outer = round.chain().skip(1);
+        if let Some(outer) = outer.find(|s| s.vars.borrow().contains_key(name)) {
+            outer.vars.borrow_mut().insert(name.into(), value);
+        }
+    }
+
     pub fn vary_name(&mut self, name: &str, scope: &Rc<Scope<'p, L::Part>>, span: Span) {
         if let Some((s, old)) = Self::variable(name, scope) {
             let new = L::varies(self, name, &old, span);
@@ -2929,12 +2950,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                             return;
                         }
                         if let Some(after) = L::varied(self, name, &around, &value) {
-                            let holds =
-                                |s: &Rc<Scope<'p, L::Part>>| s.vars.borrow().contains_key(name);
-                            let outer = s.chain().find(holds);
-                            if let Some(outer) = outer {
-                                outer.vars.borrow_mut().insert(name.clone(), after);
-                            }
+                            Self::set_around(&s, name, after);
+                        }
+                        if L::VARIES_AGAIN {
+                            let first = first_of(name);
+                            s.vars.borrow_mut().insert(first, around.clone());
                         }
                         let new = L::join(self, self.path.clone(), value, around);
                         s.vars.borrow_mut().insert(name.clone(), new);
@@ -2962,6 +2982,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                         } else {
                             L::join(self, self.path.clone(), value, old)
                         };
+                        // The same round has changed it before, and both are in the new value.
+                        let first = s.vars.borrow().get(&first_of(name)).cloned();
+                        if let (Some(first), Some(round)) = (first, self.loops.last()) {
+                            let start = round.path.clone();
+                            let path = std::mem::replace(&mut self.path, start);
+                            if let Some(after) = L::varied(self, name, &first, &new) {
+                                Self::set_around(&s, name, after);
+                            }
+                            self.path = path;
+                        }
                         s.vars.borrow_mut().insert(name.clone(), new);
                         return;
                     }
