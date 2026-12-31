@@ -75,6 +75,21 @@ class Entities {
     fun new(name: String) = transaction { Customer.new { this.name = name } }
     fun newTwo(name: String, email: String?) = transaction { Customer.new { this.name = name; this.email = email; city = "a" }.id.value }
     fun newSome(name: String, email: String?) = transaction { Customer.new { this.name = name; if (email != null) this.email = email } }
+    fun newAfterQuery(name: String) = transaction {
+        Customer.new {
+            this.name = name
+            if (Customer.find { Customers.name eq name }.empty()) city = "a"
+            email = "b"
+        }
+    }
+    fun newAfterFlush(name: String) = transaction {
+        val first = Customer.new { this.name = name }
+        Customer.new {
+            this.name = name
+            city = if (Customer.find { Customers.name eq name }.empty()) first.name else "a"
+        }
+        first.city = "b"
+    }
     fun newWithId() = transaction { Customer.new(5) { name = "a" } }
     fun newWithDefaults() = transaction { val own = Customer.new { name = "a" }; Order.new { this.buyer = own; total = 1.toBigDecimal() } }
     fun newUuid(label: String) = transaction { Coupon.new { this.label = label } }

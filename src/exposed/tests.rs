@@ -774,6 +774,27 @@ fun find(id: Int) = transaction { Customers.selectAll().where { Customers.id eq 
 }
 
 #[test]
+fn an_object_without_a_name_has_functions() {
+    let all = sent(
+        r#"
+class Shop {
+    val store = object : Store {
+        override fun clear() = transaction { Orders.deleteAll() }
+        override fun size() = transaction { Orders.selectAll().count() }
+    }
+}
+"#,
+    );
+    assert_eq!(
+        all,
+        [
+            "object Store.clear: DELETE FROM orders",
+            "object Store.size: SELECT COUNT(*) FROM orders",
+        ]
+    );
+}
+
+#[test]
 fn a_type_with_a_delegate_has_its_body() {
     let all = sent(
         r#"

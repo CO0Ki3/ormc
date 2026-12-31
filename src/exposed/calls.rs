@@ -58,7 +58,7 @@ pub struct Exposed<'p> {
     /// Values of which the code says that they can be null.
     nullable: RefCell<HashSet<String>>,
     /// Objects with a function or a part of a query that the code has given them.
-    given: HashSet<usize>,
+    given: HashMap<usize, Fields<'p>>,
     /// Values that are functions which come from the caller.
     functions: RefCell<HashSet<String>>,
     /// The name of what the last statement at a place gives.
@@ -178,7 +178,7 @@ impl<'p> Exposed<'p> {
             filled: HashMap::new(),
             nullable: RefCell::default(),
             functions: RefCell::default(),
-            given: HashSet::new(),
+            given: HashMap::new(),
             results: HashMap::new(),
             kept: vec![],
             pending: objects::Pending::default(),
@@ -285,7 +285,7 @@ impl<'p> Library<'p> for Exposed<'p> {
             // What its methods send depends on what this function has put into it.
             Value::Object(object) => {
                 let key = Rc::as_ptr(&object.fields) as usize;
-                me.library.given.contains(&key)
+                me.library.given.contains_key(&key)
             }
             value => me.is_part(value),
         }
@@ -413,6 +413,9 @@ impl<'p> Library<'p> for Exposed<'p> {
         let fields = object.fields.borrow();
         let functions = fields.iter().filter(|(_, v)| kotlin::is_lambda(v));
         let functions = functions.map(|(name, v)| (me.path.clone(), name.clone(), v.clone()));
+        // The order of a map is another one each time.
+        let mut functions: Vec<_> = functions.collect();
+        functions.sort_by(|a, b| a.1.cmp(&b.1));
         me.library.kept.extend(functions);
     }
 
@@ -424,7 +427,7 @@ impl<'p> Library<'p> for Exposed<'p> {
     ) {
         if kotlin::is_lambda(value) || me.is_part(value) {
             let key = Rc::as_ptr(&object.fields) as usize;
-            me.library.given.insert(key);
+            me.library.given.insert(key, object.fields.clone());
         }
         if kotlin::is_lambda(value) {
             let one = (me.path.clone(), name.to_string(), value.clone());

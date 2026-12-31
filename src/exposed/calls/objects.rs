@@ -35,6 +35,8 @@ struct Change<'p> {
     holes: Vec<(Guard, String)>,
     /// Whether a function has made it that is reported with its own name.
     is_muted: bool,
+    /// The code in `new { }` still runs, and nothing writes it before that ends.
+    is_making: bool,
 }
 
 /// Everything that waits to be written.
@@ -384,12 +386,17 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             set,
             holes: vec![],
             is_muted: self.is_muted(),
+            is_making: true,
         });
         if let Some((_, function)) = args.last().filter(|(_, v)| self.is_function(v)) {
             let this = Value::Object(object.clone());
             self.library.making.push(this.clone());
             self.apply_with(function, Some(this), vec![], Some("new"));
             self.library.making.pop();
+        }
+        let is_it = |c: &&mut Change<'p>| Rc::ptr_eq(&c.object.fields, &object.fields);
+        if let Some(change) = self.library.pending.changes.iter_mut().find(is_it) {
+            change.is_making = false;
         }
         Value::Object(object.clone())
     }
@@ -1014,6 +1021,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 set: vec![(guard, at, value)],
                 holes: vec![],
                 is_muted,
+                is_making: false,
             }),
         }
     }
@@ -1051,6 +1059,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 set: vec![],
                 holes: vec![hole],
                 is_muted,
+                is_making: false,
             }),
         }
     }
@@ -1157,7 +1166,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let changes = std::mem::take(&mut self.library.pending.changes);
         let mut left = vec![];
         for mut change in changes {
-            if is_it(&change, self) {
+            if !change.is_making && is_it(&change, self) {
                 self.write_change(&mut change, head);
             }
             left.push(change);

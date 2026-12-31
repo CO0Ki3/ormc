@@ -911,6 +911,15 @@ SELECT customers.id, customers."name", customers.email, customers.city FROM cust
 SELECT orders.id, orders.status, orders.note, orders.buyer_id, orders.total, orders.is_open, orders.placed_at FROM orders WHERE orders.id = ?
 -- Entities.new
 INSERT INTO customers ("name") VALUES (?)
+-- Entities.newAfterFlush
+INSERT INTO customers ("name") VALUES (?)
+INSERT INTO customers ("name", city) VALUES (?, ?)
+SELECT customers.id, customers."name", customers.email, customers.city FROM customers WHERE customers."name" = ? LIMIT 1
+UPDATE customers SET city=? WHERE id = ?
+-- Entities.newAfterQuery
+INSERT INTO customers ("name", city, email) VALUES (?, ?, ?)
+INSERT INTO customers ("name", email) VALUES (?, ?)
+SELECT customers.id, customers."name", customers.email, customers.city FROM customers WHERE customers."name" = ? LIMIT 1
 -- Entities.newSome
 INSERT INTO customers ("name") VALUES (?)
 INSERT INTO customers ("name", email) VALUES (?, ?)

@@ -147,7 +147,38 @@ pub fn file(s: &Source, root: Node) -> File {
             _ => file.types.extend(type_decl(s, node)),
         }
     }
+    if s.text.contains("org.jetbrains.exposed") {
+        unnamed(s, root, &mut file.types);
+    }
     file
+}
+
+/// What `object : Store { ... }` has in it, as a type of its own. Nobody can say who calls its
+/// functions, so they are followed like all others. One with a single function is that function.
+fn unnamed(s: &Source, node: Node, types: &mut Vec<TypeDecl>) {
+    if node.kind() == "object_literal"
+        && let Some(body) = child(node, "class_body")
+    {
+        let mut decl = empty(s, node, TypeKind::Class);
+        members(s, body, &mut decl);
+        let specs = child(node, "delegation_specifiers").map(children);
+        for spec in specs.into_iter().flatten().flat_map(children) {
+            let own = is_type(spec).then(|| type_ref(s.text(spec)));
+            decl.supers.extend(own.or_else(|| type_of(s, spec)));
+        }
+        let of = decl
+            .supers
+            .first()
+            .map_or("", |ty| crate::names::last(&ty.name));
+        decl.name = format!("object {of}").trim_end().into();
+        let is_plain = decl.fields.is_empty() && decl.init.is_empty();
+        if decl.functions.len() > is_plain as usize {
+            types.push(decl);
+        }
+    }
+    for child in children(node) {
+        unnamed(s, child, types);
+    }
 }
 
 /// Without the backticks around a name such as `` `in` ``.
