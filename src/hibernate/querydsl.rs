@@ -20,6 +20,7 @@ use crate::program::{
 use crate::report::{Dialect, Load, Statement};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// What QueryDSL makes while the code is followed.
@@ -787,6 +788,17 @@ impl<'p> Library<'p> for QueryDsl<'p> {
             // Only a few functions need that, and nothing else has their calls.
             (false, true) => 3 * Self::TANGLE,
         }
+    }
+
+    const ASKS_NULL: bool = true;
+
+    fn said(me: &Interpreter<'p, Self>) -> usize {
+        let order = me.library.order.as_ref();
+        order.map_or(0, |order| order.done.borrow().len())
+    }
+
+    fn choose(me: &mut Interpreter<'p, Self>, old: Range<usize>, from: usize, is_new: bool) {
+        me.choose_order(old, from, is_new);
     }
 
     fn fails(me: &Interpreter<'p, Self>) -> bool {

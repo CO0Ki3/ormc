@@ -258,6 +258,24 @@ Hibernate was asked for 17 shapes of such loops with none to three rounds, and
 it keeps brackets that change nothing, such as those of `a and (b and c)` from QueryDSL, and
 all of JPQL. ormc left them out until then.
 
+## Unknown values that are null
+
+`if (cart == null) { carts.save(new Cart()); }` sends something even if nobody knows what
+`cart` is. ormc for Java and Kotlin took unknown values for ones that are never null, so
+the `save` was missing without a word.
+
+- **Asking everywhere costs more than it gives.** Each question makes all later ones harder,
+  and in large programs whole functions became too much to follow.
+- **So it is asked afterwards.** All functions are followed as before. Those in which the
+  question came up are followed again with it, after all others: which question a run asks
+  first decides how hard the rest is, so even a try that is thrown away would change what
+  comes behind it.
+- **Only more is taken.** The new result counts if it has every line that the old one has,
+  and another one or another statement. Then nothing can get lost by it.
+
+In 522 public repositories that gave 4 lines that send something in the report and 5 with
+`--order`, and none is gone.
+
 ## The order that callers ask for
 
 A repository method with a `Pageable` had a hole for its order, and that was the most

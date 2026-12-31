@@ -165,6 +165,73 @@ fn an_order_with_an_unknown_direction() {
     );
 }
 
+/// The start of a function with a list of which nobody knows what is in it.
+const FILLED: &str = "void f(List<Item> items) { List<Item> all = new ArrayList<>();
+    for (Item one : items) { all.add(one); }
+    BooleanBuilder b = new BooleanBuilder(); int count = 0;";
+
+/// What is not understood can be null, and what is sent then has to be in the report.
+#[test]
+fn something_unknown_can_be_null() {
+    let send = |id: u32| format!("query.selectFrom(item).where(item.id.eq({id}L)).fetch();");
+    let find = |body: String| java(&format!("{FILLED} {body} }}"));
+    let found = find(format!(
+        "Item x = all.get(0); if (x == null) {{ {} }}",
+        send(1)
+    ));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].ends_with(" == null: ITEM where i1_0.id=?"),
+        "{found:?}"
+    );
+    let found = find(format!(
+        "Item x = new Other(items); if (x == null) {{ {} }}",
+        send(1)
+    ));
+    assert_eq!(found, [""; 0]);
+    // Where nothing else is sent, it says nothing new that there is a question.
+    let found = find(format!(
+        "Item x = all.get(0); if (x != null) {{ {} }}",
+        send(1)
+    ));
+    assert_eq!(found, ["ITEM where i1_0.id=?"]);
+    // But it does if the statement is another one.
+    let found = find(
+        "Item x = all.get(0); if (x != null) { b.and(item.id.eq(1L)); }
+         query.selectFrom(item).where(b).fetch();"
+            .into(),
+    );
+    let mut ends: Vec<_> = found
+        .iter()
+        .filter_map(|one| one.split(": ").last())
+        .collect();
+    ends.sort();
+    assert_eq!(ends, ["ITEM", "ITEM where i1_0.id=?"], "{found:?}");
+}
+
+/// What was found without the question stays if it is too much with it.
+#[test]
+fn too_many_unknown_values_take_nothing_away() {
+    let mixed: String = (0..60)
+        .map(|n| {
+            let other = (n * 7 + 3) % 60;
+            format!(
+                "if (all.get(0).getA{n}() == null || all.get(0).getA{other}() != null) {{ count = count + {n}; }}
+                 if (count == items.get({other}).price) {{ count = count - 1; }}"
+            )
+        })
+        .collect();
+    let found = java(&format!(
+        "{FILLED} {mixed} if (count > 5) {{ b.and(item.price.gt(count)); }}
+         if (all.get(0).getA1() == null) {{ b.and(item.id.eq(1L)); }}
+         query.selectFrom(item).where(b).fetch(); }}"
+    ));
+    assert!(
+        !found.is_empty() && found.iter().all(|one| one.contains("ITEM")),
+        "{found:?}"
+    );
+}
+
 /// What a loop with this body gives, where it has a round.
 fn looped(body: &str) -> String {
     let found = java(&format!(

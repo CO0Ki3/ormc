@@ -8,8 +8,9 @@ use crate::guard::{Atom, Guard, Test, allow, exhausted, left, taken};
 use crate::names::{Callee, Names, Type, is_last, last, parent};
 use crate::program::*;
 use crate::report::{Dialect, Load, Statement};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// A query that is sent to the database.
@@ -452,6 +453,18 @@ pub trait Library<'p>: Sized {
     /// on its test.
     const CAREFUL: bool = false;
 
+    /// Whether something that is not understood can be null, if the library does not say it.
+    const ASKS_NULL: bool = false;
+
+    /// How much there is to say besides what is sent.
+    fn said(_me: &Interpreter<'p, Self>) -> usize {
+        0
+    }
+
+    /// A function was followed another time. What is said about it from a number on takes the
+    /// place of what was said before, or is forgotten.
+    fn choose(_me: &mut Interpreter<'p, Self>, _old: Range<usize>, _from: usize, _is_new: bool) {}
+
     /// Whether a private function is followed on its own if nobody who calls it could be
     /// followed as far as that, and what a function sends counts until it gets too hard.
     const LEFTOVERS: bool = false;
@@ -883,6 +896,9 @@ pub trait Library<'p>: Sized {
     }
 }
 
+/// How the text of something unknown starts.
+const UNKNOWN: &str = "unknown (";
+
 #[derive(Clone)]
 pub enum Value<'p, P> {
     Null,
@@ -916,6 +932,26 @@ pub struct Why {
 }
 
 impl Why {
+    /// Whether it can be null, for all that is known.
+    fn can_be_null(&self) -> bool {
+        // What `new` makes never is, nor what is computed or collected, nor what these give.
+        const MADE: [&str; 3] = ["the result of new ", "operator ", "Collectors."];
+        const NEVER: [&str; 9] = [
+            "and", "or", "not", "stream", "toList", "collect", "toString", "trim", "split",
+        ];
+        if self.why.ends_with(" of null") {
+            return false;
+        }
+        let last = match self.since.rsplit_once('(') {
+            Some((before, _)) if self.since.ends_with(')') => before,
+            None if self.since.is_empty() => &self.why,
+            _ => return true,
+        };
+        let is_made = self.since.is_empty() && MADE.iter().any(|m| self.why.starts_with(m));
+        let name = last.rsplit(['.', ' ']).next().unwrap_or(last);
+        !is_made && !NEVER.contains(&name)
+    }
+
     /// The same after a member, a call or an index.
     pub fn then(&self, what: &str) -> Why {
         Why {
@@ -1079,6 +1115,23 @@ impl Loop {
     }
 }
 
+/// A function in which it is a question whether something unknown is null.
+struct Asked<'p> {
+    callee: Callee<'p>,
+    owner: Option<Type<'p>>,
+    /// Which of those that are followed last it is.
+    late: Option<usize>,
+    /// Where that is what it sends, and what is said about it.
+    sent: Range<usize>,
+    said: Range<usize>,
+}
+
+/// Whether a statement is another one if something unknown is null.
+fn is_about_nulls(one: &Sent) -> bool {
+    let is_one = |atom: &Atom| atom.test == Test::Null && atom.subject.starts_with(UNKNOWN);
+    crate::report::shape(one).iter().any(is_one)
+}
+
 /// The arguments of a call by the parameters, and its object.
 type Given<'p, P> = (HashMap<String, Value<'p, P>>, Option<Value<'p, P>>);
 
@@ -1142,6 +1195,13 @@ pub struct Interpreter<'p, L: Library<'p>> {
     steps: usize,
     /// The most steps for the function that is followed, and for its conditions.
     most: (usize, usize),
+    /// Whether something unknown can be null, and whether anything has asked for that in the
+    /// present function.
+    asks_null: bool,
+    has_asked: Cell<bool>,
+    asked: Vec<Asked<'p>>,
+    /// Whether a part of the function was too much.
+    pub is_partly: bool,
     /// Steps for all functions so far.
     total: usize,
     /// Steps that conditions had taken before this interpreter started.
@@ -1192,6 +1252,10 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
         steps: 0,
         limit: STEPS,
         most: (STEPS, L::TANGLE),
+        asks_null: false,
+        has_asked: Cell::new(false),
+        asked: vec![],
+        is_partly: false,
         total: 0,
         before: taken(),
         muted: 0,
@@ -1299,9 +1363,15 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
     for (place, callee) in late {
         let before = interpreter.sent.len();
         let owner = callee.owner.map(|id| interpreter.names.types[id]);
+        let asked = interpreter.asked.len();
         interpreter.entry(callee, owner);
+        for one in &mut interpreter.asked[asked..] {
+            one.late = Some(own.len());
+            one.sent = one.sent.start - before..one.sent.end - before;
+        }
         own.push((place, interpreter.sent.split_off(before)));
     }
+    interpreter.ask_for_nulls(&mut own);
     let mut early = std::mem::take(&mut interpreter.sent).into_iter();
     let mut done = 0;
     for (place, own) in own {
@@ -1381,14 +1451,22 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             return;
         }
         L::begin(self, callee, owner);
-        let sent = self.sent.len();
-        if self.follow(callee, owner) {
-            return;
+        let (sent, said) = (self.sent.len(), L::said(self));
+        let mut is_done = self.follow(callee, owner);
+        while !is_done && L::tries_again(self) {
+            is_done = self.follow(callee, owner);
         }
-        while L::tries_again(self) {
-            if self.follow(callee, owner) {
-                return;
+        if is_done {
+            if L::ASKS_NULL && self.has_asked.get() {
+                self.asked.push(Asked {
+                    callee,
+                    owner,
+                    late: None,
+                    sent: sent..self.sent.len(),
+                    said: said..L::said(self),
+                });
             }
+            return;
         }
         // Less of it may be possible.
         while let Some(holes) = L::simplify(self, callee) {
@@ -1399,6 +1477,47 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             if self.follow(callee, owner) {
                 return;
             }
+        }
+    }
+
+    /// Something unknown can be null, which was left out until here. Functions in which that
+    /// is a question are followed again with it. What was found before stays if that is too
+    /// much, or if something is missing then. This comes last, since the first question that
+    /// is asked makes all others harder or easier.
+    fn ask_for_nulls(&mut self, late: &mut [(usize, Vec<Sent>)]) {
+        // From the end, so that the places of the others stay as they are.
+        for asked in std::mem::take(&mut self.asked).into_iter().rev() {
+            L::begin(self, asked.callee, asked.owner);
+            let (end, said) = (self.sent.len(), L::said(self));
+            self.asks_null = true;
+            let is_done = self.follow(asked.callee, asked.owner) && !self.is_partly;
+            self.asks_null = false;
+            let new = self.sent.split_off(end);
+            let all = match asked.late {
+                Some(at) => &mut late[at].1,
+                None => &mut self.sent,
+            };
+            let old = &all[asked.sent.clone()];
+            let has = |all: &[Sent], one: &Sent| {
+                let place = (one.span, &one.function);
+                all.iter()
+                    .any(|other| (other.span, &other.function) == place)
+            };
+            // A question that only stands in front of the same statements helps nobody.
+            let is_other = |one: &Sent| !has(old, one) || is_about_nulls(one);
+            let is_more = is_done
+                && old.iter().all(|one| has(&new, one))
+                && (new.len() > old.len() || new.iter().any(is_other));
+            let count = new.len();
+            if is_more {
+                all.splice(asked.sent.clone(), new);
+            }
+            if is_more && asked.late.is_none() {
+                for (place, _) in late.iter_mut().filter(|(at, _)| *at >= asked.sent.end) {
+                    *place = *place + count - asked.sent.len();
+                }
+            }
+            L::choose(self, asked.said, said, is_done);
         }
     }
 
@@ -1438,6 +1557,8 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             None => this,
         };
         let sent = self.sent.len();
+        self.has_asked.set(false);
+        self.is_partly = false;
         allow(match self.most.0 == L::steps(self) {
             true => L::budget(self),
             false => self.most.1,
@@ -1572,6 +1693,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 false => "too much code to follow",
             };
             let path = std::mem::replace(&mut self.path, Guard::ALWAYS);
+            self.is_partly = true;
             self.send_unknown(why, span);
             self.path = path;
             value = unknown(why);
@@ -2989,6 +3111,13 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
             Value::Null | Value::Unit => Guard::ALWAYS,
             Value::Symbol(s) if s.nullable => Guard::atom(&s.text, Test::Null),
             Value::Object(o) if o.nullable => Guard::atom(&o.text, Test::Null),
+            Value::Unknown(why) if L::ASKS_NULL && why.can_be_null() => {
+                self.has_asked.set(true);
+                match self.asks_null {
+                    true => Guard::atom(self.text(value), Test::Null),
+                    false => Guard::NEVER,
+                }
+            }
             Value::Choice(items) => {
                 let (mut found, mut before) = (Guard::NEVER, Guard::NEVER);
                 for (guard, value) in items {
@@ -3061,7 +3190,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     false => some.join(" or "),
                 }
             }
-            Value::Unknown(Why { why, since }) => format!("unknown ({why}){since}"),
+            Value::Unknown(Why { why, since }) => format!("{UNKNOWN}{why}){since}"),
         })
     }
 

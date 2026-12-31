@@ -9,7 +9,7 @@ use super::calls::{
 };
 use super::lower::{Change, Held, Known};
 use super::mapping::PropertyKind;
-use super::order::{Item, Kind, Recorder, Trace};
+use super::order::{Item, Kind, Recorder, Trace, places};
 use super::querydsl::{Args, Part, QueryDsl, V};
 use crate::eval::{Interpreter, MADE, Object, Reach, Statements, Value, lower_first, symbol};
 use crate::guard::{Atom, Guard, Test, allow, answers, exhausted, left};
@@ -17,6 +17,7 @@ use crate::names::{Callee, Names, last};
 use crate::program::{Annotation, Expr, ExprKind, File, Function, Literal, Span, TypeKind};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// What `@Transactional` says about a function.
@@ -202,6 +203,8 @@ pub struct Tangles {
     all: HashSet<*const Function>,
     /// One was found in the function that is followed on its own.
     is_new: bool,
+    /// The last one that was found.
+    last: Option<*const Function>,
     /// That one is worth another try, and how many it has had.
     pub again: bool,
     pub tries: usize,
@@ -598,6 +601,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let found = functions.find(|f| library.reaching.contains(f));
         if let Some(function) = found {
             library.tangles.all.insert(function);
+            library.tangles.last = Some(function);
             library.tangles.is_new = true;
         }
     }
@@ -817,6 +821,7 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         let is_lost = sessions.is_lost || self.library.is_plain;
         if is_lost && sessions.writes && !exhausted() {
             let why = "what is written at the end, with too many conditions to follow";
+            self.is_partly = true;
             if self.library.order.is_some() {
                 self.record_hole(why.into(), function.span);
             } else {
@@ -1655,6 +1660,32 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
         Some(order)
     }
 
+    /// Puts the list of a function from this number on in place of an old one, if it has all
+    /// that this has and more.
+    pub fn choose_order(&mut self, old: Range<usize>, from: usize, is_new: bool) {
+        let library = &mut self.library;
+        let Some(order) = &library.order else {
+            return;
+        };
+        let mut done = order.done.borrow_mut();
+        let new = done.split_off(from);
+        let lines = |all: &[Trace]| {
+            let mut out = HashSet::new();
+            all.iter().for_each(|trace| places(&trace.events, &mut out));
+            out
+        };
+        // With more questions, more calls can be too much to follow.
+        let (before, after) = (lines(&done[old.clone()]), lines(&new));
+        if is_new && before.is_subset(&after) && before != after {
+            done.splice(old, new);
+        }
+        // No function is too much since more was asked in it than has to be.
+        library.tangles.again = false;
+        if let Some(last) = library.tangles.last.take() {
+            library.tangles.all.remove(&last);
+        }
+    }
+
     /// The function that is followed on its own has come to its end.
     pub fn finish_order(&mut self, function: &Function) {
         let is_cut = self.is_cut();
@@ -1668,6 +1699,9 @@ impl<'p> Interpreter<'p, QueryDsl<'p>> {
             library.tangles.tries += 1;
             library.tangles.again = true;
             return;
+        }
+        if !is_cut {
+            library.tangles.last = None;
         }
         if is_cut {
             let why = "what comes after this, since there is too much to follow";

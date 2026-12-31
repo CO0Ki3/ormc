@@ -9,7 +9,7 @@ use crate::order::{Line, LineKind, Order};
 use crate::program::{Function, Span};
 use crate::report::{Dialect, Load, Statement, variants};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// Something that a flush writes.
@@ -69,6 +69,19 @@ pub struct Trace {
     pub loops: Vec<String>,
     /// Only to tell it from others.
     pub of: *const Function,
+}
+
+/// The lines that send something.
+pub fn places(events: &[Event], out: &mut HashSet<Span>) {
+    for event in events {
+        places(&event.before, out);
+        match &event.kind {
+            Kind::Query(_) | Kind::Declared(..) | Kind::Call(_) => drop(out.insert(event.span)),
+            Kind::Flush { items, .. } => out.extend(items.iter().map(|item| item.span)),
+            Kind::Block(_, _, inner) => places(inner, out),
+            Kind::Note(_) | Kind::Hole(_) => {}
+        }
+    }
 }
 
 pub type Traces = Rc<RefCell<Vec<Trace>>>;
