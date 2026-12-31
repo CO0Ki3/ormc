@@ -54,7 +54,8 @@ fn files(folder: &str) -> Vec<String> {
     let mut paths = vec![];
     crate::find(folder.as_ref(), &mut paths).unwrap();
     let paths = paths.iter().map(|p| p.to_string_lossy().into_owned());
-    let is_code = |p: &String| p.ends_with(".kt") && !p.ends_with("Main.kt");
+    let is_code =
+        |p: &String| p.ends_with(".kt") && !p.ends_with("/Main.kt") && !p.ends_with("/Run.kt");
     let mut paths: Vec<String> = paths.filter(is_code).collect();
     paths.sort();
     paths
@@ -92,7 +93,7 @@ fn compare(program: &Program, dialect: Dialect, sent: &str, unsupported: &[&str]
         ours_all.entry(name).or_default().extend(statements);
     }
     let theirs = expected(sent);
-    assert!(theirs.len() > 20);
+    assert!(theirs.len() > 15);
     // The functions of the shop itself, which the runner calls through others.
     ours_all.retain(|name, _| !name.starts_with("Order.") && !name.starts_with("Customer."));
     // A public function is reported with its own name, and here that is what others send.
@@ -160,6 +161,53 @@ fn same_as_exposed_for_mysql() {
 fn same_as_exposed_for_postgresql() {
     let sent = include_str!("../../tests/exposed/expected.postgresql.sql");
     compare(&read(&files("src")), Dialect::PostgreSql, sent, &OPEN);
+}
+
+/// Versions before 1.0 write rows in other ways, and before 0.46 the code looks different.
+#[test]
+fn same_as_older_versions() {
+    let read_old = |reads: &str, version| {
+        let mut all = files("old/src");
+        all.extend(files(&format!("old/{reads}")));
+        let mut program = read(&all);
+        program.settings.exposed = vec![(String::new(), version)];
+        program
+    };
+    macro_rules! sent {
+        ($version:literal, $database:literal) => {
+            include_str!(concat!(
+                "../../tests/exposed/old/expected.",
+                $version,
+                ".",
+                $database,
+                ".sql"
+            ))
+        };
+    }
+    for (reads, version, mysql, postgresql) in [
+        (
+            "before46",
+            (0, 41),
+            sent!("0.41.1", "mysql"),
+            sent!("0.41.1", "postgresql"),
+        ),
+        (
+            "since46",
+            (0, 56),
+            sent!("0.56.0", "mysql"),
+            sent!("0.56.0", "postgresql"),
+        ),
+        (
+            "since46",
+            (0, 61),
+            sent!("0.61.0", "mysql"),
+            sent!("0.61.0", "postgresql"),
+        ),
+    ] {
+        let program = read_old(reads, version);
+        compare(&program, Dialect::MySql, mysql, &[]);
+        compare(&program, Dialect::PostgreSql, postgresql, &[]);
+    }
 }
 
 /// The tables and objects that the small programs below use, as a file of its own.

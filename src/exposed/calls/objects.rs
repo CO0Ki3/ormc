@@ -44,6 +44,8 @@ pub struct Pending<'p> {
     depth: usize,
     changes: Vec<Change<'p>>,
     is_flushing: bool,
+    /// The line that makes Exposed write, if it is one.
+    cause: Option<Span>,
 }
 
 impl Pending<'_> {
@@ -850,10 +852,9 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         let Some(table) = self.table_of(entity) else {
             return;
         };
-        let head = format!(
-            "when the code needs its id in line {}",
-            self.place(span).line
-        );
+        let place = self.place(span);
+        let head = format!("when the code needs its id in line {}", place.line);
+        self.library.pending.cause = Some(place);
         self.flush(&head, &|change, me| {
             change.is_new.is_some() && me.table_of(change.entity).is_some_and(|t| t.id == table.id)
         });
@@ -1117,8 +1118,9 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
             return;
         }
         let head = format!("before the statement in line {}", span.line);
+        self.library.pending.cause = Some(span);
         match query.verb {
-            Verb::Text | Verb::Unknown => {}
+            Verb::Text | Verb::Unknown => self.library.pending.cause = None,
             Verb::Select | Verb::Combined => {
                 let mut tables = vec![];
                 tables_in(query, &mut tables);
@@ -1163,6 +1165,7 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         left.append(&mut self.library.pending.changes);
         self.library.pending.changes = left;
         self.library.pending.is_flushing = false;
+        self.library.pending.cause = None;
     }
 
     /// The insert or the update for one object. After it, new changes are another one.
@@ -1217,7 +1220,16 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     fn send_change(&mut self, query: Query, change: &Change<'p>, head: &str) {
         let span = change.span;
         let mut statement = self.library.statement(query);
-        statement.head = Some(head.into());
+        let cause = self.library.pending.cause;
+        let other = cause.filter(|cause| cause.file != span.file);
+        let other = other.and_then(|cause| self.file(cause));
+        statement.head = Some(match other {
+            Some(file) => {
+                let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+                format!("{head} of {name}")
+            }
+            None => head.into(),
+        });
         if let Some(of) = change.object.text.strip_prefix("each of ") {
             statement.first = format!("for each of {of} that changes");
         }

@@ -605,7 +605,13 @@ impl Lower {
                 self.text(")");
             }
             ("textPlus", [a, b]) if self.version < (0, 49) => {
-                let all = vec![a.clone(), b.clone()];
+                let b = match b {
+                    Expr::Literal(Literal::Text(text)) => {
+                        Expr::Param(format!("{text:?}"), Marker::Plain)
+                    }
+                    b => b.clone(),
+                };
+                let all = vec![a.clone(), b];
                 self.expr(&Expr::Operator("+".into(), all, Kind::Text));
             }
             ("textPlus", [a, b]) => {

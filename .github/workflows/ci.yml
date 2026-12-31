@@ -53,6 +53,7 @@ jobs:
           java-version: 21
           cache: gradle
       - run: tests/exposed/record.sh
+      - run: tests/exposed/old/record.sh
       - run: git diff --exit-code tests/exposed
 
   gorm:

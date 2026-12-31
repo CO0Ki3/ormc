@@ -305,6 +305,12 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         {
             let other = self.operand(value, &e);
             if name == "plus" && own.kind() == Kind::Text {
+                let other = match first {
+                    Some(Value::Literal(literal @ Literal::Text(_))) => {
+                        Expr::Literal(literal.clone())
+                    }
+                    _ => other,
+                };
                 return expr(call("textPlus", vec![own, other], Kind::Text));
             }
             if name == "bitwiseXor" {
