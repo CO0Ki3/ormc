@@ -288,6 +288,46 @@ Shop/OrderQueries.cs:42 OrderQueries.Search
     assert_eq!(reported(text), expected);
 }
 
+/// A search with many filters is one statement, in the report and in a file.
+#[test]
+fn many_forms_are_one_statement() {
+    let filters: String = (0..12)
+        .map(|n| format!("if (a{n} != null) where.and(order.a{n}.eq(a{n}));"))
+        .collect();
+    let columns: String = (0..12).map(|n| format!("Integer a{n};")).collect();
+    let params: Vec<_> = (0..12).map(|n| format!("Integer a{n}")).collect();
+    let code = format!(
+        "import com.querydsl.jpa.impl.JPAQueryFactory;
+        import static shop.QOrder.order;
+        @Entity class Order {{ @Id Long id; {columns} }}
+        class Search {{ JPAQueryFactory query;
+          void find({}) {{
+            BooleanBuilder where = new BooleanBuilder();
+            {filters}
+            query.selectFrom(order).where(where).fetch();
+          }} }}",
+        params.join(", ")
+    );
+    let file = crate::frontend::parse("Search.java", &code, crate::program::FileId(0));
+    let program = Program {
+        files: file.into_iter().collect(),
+        ..Program::default()
+    };
+    let sent = find_all(&program);
+    let before = report(&program, &sent, Dialect::MySql);
+    for n in 0..12 {
+        let part = format!("[{}: o1_0.a{n}=?]", n + 1);
+        let when = format!("\n    [{}] if a{n} != null\n", n + 1);
+        assert!(before.contains(&part) && before.contains(&when), "{before}");
+    }
+    assert_eq!(before.matches("select ").count(), 1, "{before}");
+    // 4,096 cases are more than it tries.
+    assert!(before.contains("note: this has more cases"), "{before}");
+    let text = sql::write(&program, &sql::lower(&sent, Dialect::MySql)).unwrap();
+    assert!(text.contains("?a9 when a9 != null"), "{text}");
+    assert_eq!(reported(&text), before);
+}
+
 /// What is null does not start with anything.
 #[test]
 fn a_question_keeps_what_it_is_about() {

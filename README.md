@@ -35,6 +35,17 @@ examples/querydsl/Search.java:20 Search.find
   select o1_0.id,... from orders o1_0 order by o1_0.placed_at desc
 ```
 
+With more than four forms it prints one statement, and each part that is not always there has
+the number of its condition:
+
+```
+ItemSearch.java:31 ItemSearch.find
+  select i1_0.id,... from items i1_0 where i1_0.shop_id=? and [1: i1_0.name like ? escape '!'] and [2: i1_0.price>=?] and [3: i1_0.price<=?] order by i1_0.id
+    [1] if name != null
+    [2] if min != null
+    [3] if max != null
+```
+
 It also finds what an ORM sends when nobody asked for a query, such as the statement for each row
 of a loop (N+1):
 
@@ -159,7 +170,7 @@ file Orders = "Shop/OrderQueries.cs"
 }
 ```
 
-From this ormc prints four statements, one for each combination of the two conditions. Every
+From this ormc prints one statement, with both conditions below it. Every
 [example](examples) has both files for real code, such as
 [prog.oir](examples/querydsl/prog.oir) and [sql.oir](examples/querydsl/sql.oir).
 
@@ -176,8 +187,7 @@ From this ormc prints four statements, one for each combination of the two condi
 
 | | |
 | --- | --- |
-| Next | One statement with optional parts instead of one for each case ([#33](https://github.com/CO0Ki3/ormc/issues/33)) |
-| Later | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |
+| Next | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |
 | Later | Output for other programs ([#10](https://github.com/CO0Ki3/ormc/issues/10)) |
 
 ## Related projects

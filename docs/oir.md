@@ -317,9 +317,10 @@ sql.about "bills uses Hibernate 5. The statements are those of Hibernate 6.6."
 sql.tests_left_out 12
 ```
 
-ormc writes one statement for each case, and cuts it in front of its clauses so that it can
-be read. If more than eight questions change the statement it tries two cases, as in its
-report, and says `partial`. `asks` is there if a question changes nothing, or if the report would show
+ormc writes one statement for each case if there are up to four, and cuts it in front of its
+clauses so that it can be read. If there are more it writes one statement whose parts have
+conditions. Where that is not possible and more than eight questions change the statement, it
+tries two cases, as in its report, and says `partial`. `asks` is there if a question changes nothing, or if the report would show
 the questions in another order. A file by hand needs neither.
 
 ### prog
@@ -534,8 +535,8 @@ prog.project {
   every recorded query, and measured on public repositories.
 - **A file for one database is an error for another one.** ormc takes the database from the
   file if `--database` does not say it.
-- **Statements stay as they are.** `--emit sql` writes the pieces of a file again and does
-  not make a statement for each case of them.
+- **Statements stay as they are.** `--emit sql` writes the pieces of a file again, and the
+  report shows a statement whose parts have conditions as one, with the conditions below it.
 - **Nothing is written that cannot be read back**, and never a wrong condition. A function
   with too many conditions to follow has a hole, as in the report.
 - **A condition with more than 1,000 steps is no use to anybody.** The file has one case in
@@ -569,9 +570,10 @@ What was open and is decided now:
   is inside, since the lines in there depend on one that comes later. In a chain it stands in
   front of the part, because that is where it stands in the code.
 - **`else` has the line of its `if`** if it says no other, and so do `catch` and `finally`.
-- **One statement for each case.** Putting the cases back into one with conditions on its
-  pieces would be shorter. But names such as `o1_0` are given after the choice, so it could
-  describe statements that are never sent.
+- **One statement for up to four cases each, and one for all if there are more.** Names such as
+  `o1_0` are given after the choice, so conditions on pieces could describe statements that
+  are never sent. That is why ormc tries the cases before it writes them as one, see
+  [Many forms](decisions.md#many-forms).
 - **The database stands in the statement** and not at the top, so each can be taken into
   another file as it is.
 - **Conditions with numbers count up through the file.** None is replaced later, so a line

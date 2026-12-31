@@ -213,6 +213,31 @@ was the end of 48,000 of 249,000 places in public repositories.
 - **Too large is one case, not none.** If nobody could use the whole condition, there is one
   case in which the statement is sent for sure, and "or in other cases".
 
+## Many forms
+
+A search with ten filters has 1,024 forms. ormc shows it as one statement, in which each
+part has its condition. An ORM does not have such a statement: it writes one for given
+answers, and gives names such as `o1_0` only then. So `src/oir/parts.rs` makes it from
+outside.
+
+- **It lays statements for some answers over each other.** Each is cut into clauses, and
+  those into the parts of their lists. All parts go into one order that fits every one of
+  the statements.
+- **A condition is found, not made up.** The conditions are those in the query. A part gets
+  the one that holds exactly for the statements that have the part, or a few of them
+  together.
+- **All cases are tried.** Then the statement is right, and not only likely. With up to
+  2,048 cases that is possible, which is so for 7,538 of 8,346 such statements in public
+  repositories.
+- **With more cases it is tested, and says so.** Every two conditions, the edges of every
+  part, and 1,500 answers by chance. What differs is learned from, and then it starts again.
+  The report has a note, since that is no proof. Ten million other answers gave no wrong
+  statement where all cases were tried. Of the 808 others, three were wrong for 6 answers.
+- **If nothing fits, nothing is shown.** The report has two cases and "and more" then. The
+  first version tested 64 answers by chance and was wrong for one in 200 others, because
+  what needs three conditions at once hardly ever happens by chance.
+- **Up to four forms stay a list.** Whole statements are easier to read and to copy.
+
 ## The order that callers ask for
 
 A repository method with a `Pageable` had a hole for its order, and that was the most

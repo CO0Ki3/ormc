@@ -328,7 +328,7 @@ pub fn split<'a>(all: &[&'a Sent], dialect: Dialect) -> (Vec<Sent>, Vec<&'a Sent
     for one in all {
         let is_form = match one.query.text() {
             Some(text) => !text.is_whole() && one.guard.possible(),
-            None => is_long(&[one]),
+            None => all.len() == 1 || is_long(&[one]),
         };
         if !is_form {
             others.push(one);

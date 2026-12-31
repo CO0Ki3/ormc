@@ -1,5 +1,8 @@
 //! How GORM turns the names of types and fields into those of tables and columns.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 /// Longer ones of these come later in the list, and the first that fits counts.
 const INITIALISMS: [&str; 35] = [
     "API", "ASCII", "CPU", "CSS", "DNS", "EOF", "GUID", "HTML", "HTTP", "HTTPS", "ID", "IP",
@@ -53,8 +56,24 @@ impl Naming {
     }
 }
 
+thread_local! {
+    /// The names it was asked for before, since every statement asks for the same again.
+    static KNOWN: RefCell<HashMap<String, String>> = RefCell::default();
+}
+
 /// `UserID` is `user_id`.
 pub fn column(name: &str) -> String {
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(column) = known.get(name) {
+            return column.clone();
+        }
+        let column = new_column(name);
+        known.insert(name.into(), column.clone());
+        column
+    })
+}
+
+fn new_column(name: &str) -> String {
     let mut value = String::new();
     let mut rest = name;
     while let Some(first) = rest.chars().next() {

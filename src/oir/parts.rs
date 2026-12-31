@@ -7,15 +7,33 @@
 
 use super::sql::{Piece, PieceKind, comment, join, pieces};
 use crate::eval::Sent;
-use crate::guard::{Atom, Guard, answers, clash, implies};
+use crate::guard::{Atom, Guard, clash, implies, in_order};
 use crate::program::Span;
 use crate::report::{Dialect, Load, Statement, TRY, closest, extreme, shape};
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 /// More questions than this change too much to be tested.
 const ASKED: usize = 64;
-/// How many other answers test the result if there are too many to try all.
-const TESTS: usize = 64;
+/// What somebody should know about a statement that was tested and not proved.
+const NOT_ALL: &str =
+    "this has more cases than ormc can try, and fits the 1,500 and more that it tried";
+/// What a library says in place of a statement that is not sent.
+const NOTHING: &str = "/* nothing is sent";
+/// How many answers it learns from at once.
+const LEARNED: usize = 8;
+/// More conditions than this are no help to anybody.
+const HELD: usize = 200;
+/// How long all statements that are written for one can be, so that it takes no longer than
+/// it is worth. Each of them also counts this much for itself.
+const WORK: usize = 12_000_000;
+const STEP: usize = 500;
+/// Testing up to this many cases of a query is the same as knowing it.
+const ALL: usize = 2048;
+/// How many answers by chance test the result if there are too many to try all.
+const TESTS: usize = 1500;
+/// Conditions of which each two are tried together.
+const PAIRS: usize = 80;
 /// How often it learns from a test that fails.
 const ROUNDS: usize = 24;
 
@@ -66,54 +84,52 @@ pub(super) fn parts(one: &Sent, dialect: Dialect) -> Option<Parts> {
         (first, loads, one.query.notes(yes, dialect))
     };
     let known = around(&few);
+    let work = Cell::new(0);
     let write = |yes: &Answers| {
         let is_same = one.query.exists(yes, dialect) && around(yes) == known;
-        is_same.then(|| one.query.write(yes, dialect))
+        let statement = is_same.then(|| one.query.write(yes, dialect))?;
+        work.set(work.get() + STEP + statement.sql.len());
+        // A comment that says why there is none is no form of a statement.
+        let is_one = !statement.sql.starts_with(NOTHING);
+        (is_one && work.get() < WORK).then_some(statement)
     };
-    // The answers that are the nearest to the wanted ones, of those with which it is sent.
-    let near = |yes: Answers| match one.guard.holds(&yes) {
-        true => yes,
-        false => closest(&one.guard, &atoms, |atom| yes.contains(atom)),
-    };
-
-    let mut tests: Vec<Answers> = vec![];
-    if shape.len() <= TRY {
-        for some in answers(&shape) {
-            let wanted = few.difference(&shape).chain(&some).cloned().collect();
-            tests.push(near(wanted));
-        }
-    } else {
-        let mut state = 1u64;
-        let mut coin = || {
-            state = state.wrapping_mul(6_364_136_223_846_793_005);
-            state = state.wrapping_add(1_442_695_040_888_963_407);
-            state >> 40 & 1 == 1
-        };
-        for _ in 0..TESTS {
-            let mut yes = few.clone();
-            for atom in &shape {
-                answer(&mut yes, atom, coin(), &atoms);
-            }
-            tests.push(near(yes));
-        }
+    let conditions = conditions(one);
+    if conditions.len() > HELD {
+        return None;
     }
+    let order = in_order(&shape);
+    let ways = conditions.iter().filter_map(|guard| guard.cases(&order));
+    let from = Tests {
+        one,
+        shape: &shape,
+        atoms: &atoms,
+        from: [&few, &many],
+        ways: ways.filter(|ways| !ways.is_empty()).collect(),
+        order,
+    };
+    let all = from.all(&conditions);
+    let is_all = all.is_some();
+    let mut tests = all.unwrap_or_else(|| from.some());
+    tests.sort();
+    tests.dedup();
+    // What is sent for them, which takes longer than to find out what is said about it.
+    let mut wanted: Vec<Statement> = vec![];
     let mut learned = vec![few.clone(), many.clone()];
     for atom in &shape {
-        for from in [&few, &many] {
-            let mut yes = from.clone();
-            answer(&mut yes, atom, !from.contains(atom), &atoms);
-            learned.push(near(yes));
+        for start in [&few, &many] {
+            let mut yes = start.clone();
+            answer(&mut yes, atom, !start.contains(atom), &atoms);
+            learned.push(from.near(yes));
         }
     }
 
-    let conditions = conditions(one);
-    let mut truth: Vec<Vec<bool>> = vec![vec![]; conditions.len()];
+    let mut truth: Vec<Truth> = vec![Truth::default(); conditions.len()];
     let mut known_forms: Vec<Vec<Clause>> = vec![];
-    for round in 0..=ROUNDS {
+    for _ in 0..ROUNDS {
         for yes in learned.drain(..) {
             known_forms.push(clauses(write(&yes)?)?);
             for (guard, truth) in conditions.iter().zip(&mut truth) {
-                truth.push(guard.holds(&yes));
+                truth.set(known_forms.len() - 1, guard.holds(&yes));
             }
         }
         let forms = known_forms.iter().enumerate().map(|(n, form)| {
@@ -124,24 +140,177 @@ pub(super) fn parts(one: &Sent, dialect: Dialect) -> Option<Parts> {
         });
         let all = together(forms.collect());
         let made = made(&all, &conditions, &truth, known_forms.len())?;
-        let other = tests.iter().position(|yes| {
-            let wanted = write(yes).and_then(clauses);
-            wanted.is_none() || clauses(join(&made, yes)) != wanted
-        });
-        let Some(other) = other else {
-            let (first, loads, notes) = known;
+        let differs = |yes: &Answers, wanted: &Statement| {
+            let own = join(&made, yes);
+            // They can differ in brackets around an `or`, which change nothing.
+            own != *wanted
+                && (!wanted.sql.to_ascii_lowercase().contains(" or ")
+                    || clauses(own) != clauses(wanted.clone()))
+        };
+        // Some of what is wrong, from different places.
+        let mut others: Vec<Answers> = vec![];
+        for (n, yes) in tests.iter().enumerate() {
+            if n == wanted.len() {
+                wanted.push(write(yes)?);
+            }
+            if differs(yes, &wanted[n]) {
+                others.push(yes.clone());
+                if others.len() == LEARNED * LEARNED {
+                    break;
+                }
+            }
+        }
+        if others.is_empty() && !is_all {
+            let mut seen = BTreeSet::new();
+            for yes in from.edges(&made) {
+                if seen.insert(yes.clone()) && differs(&yes, &write(&yes)?) {
+                    others.push(yes);
+                    if others.len() == LEARNED {
+                        break;
+                    }
+                }
+            }
+        }
+        if others.is_empty() {
+            let (first, loads, mut notes) = known;
+            if !is_all {
+                notes.push(NOT_ALL.into());
+            }
             return Some(Parts {
                 pieces: made,
                 first,
                 loads,
                 notes,
             });
-        };
-        if round < ROUNDS {
-            learned.push(tests[other].clone());
         }
+        let step = others.len().div_ceil(LEARNED);
+        learned.extend(others.into_iter().step_by(step));
     }
     None
+}
+
+/// Where answers that test a statement come from.
+struct Tests<'a> {
+    one: &'a Sent,
+    shape: &'a Answers,
+    atoms: &'a Answers,
+    /// As little as possible, and as much.
+    from: [&'a Answers; 2],
+    /// For each condition the answers that make it hold.
+    ways: Vec<Vec<Vec<(Atom, bool)>>>,
+    order: Vec<Atom>,
+}
+
+impl Tests<'_> {
+    /// The answers that are the nearest to the wanted ones, of those with which it is sent.
+    fn near(&self, yes: Answers) -> Answers {
+        match self.one.guard.holds(&yes) {
+            true => yes,
+            false => closest(&self.one.guard, self.atoms, |atom| yes.contains(atom)),
+        }
+    }
+
+    fn give(&self, yes: &mut Answers, way: &[(Atom, bool)]) {
+        way.iter()
+            .for_each(|(atom, is)| answer(yes, atom, *is, self.atoms));
+    }
+
+    /// All that there are, if they are not too many. Then nothing can be wrong.
+    fn all(&self, conditions: &[Guard]) -> Option<Vec<Answers>> {
+        let mut parts: Vec<Guard> = vec![];
+        if self.shape.len() <= TRY {
+            parts.extend(self.shape.iter().cloned().map(Guard::from));
+        } else {
+            for guard in conditions {
+                // Each stands there with its opposite.
+                if !parts.contains(guard) && !parts.contains(&guard.clone().negate()) {
+                    parts.push(guard.clone());
+                }
+            }
+        }
+        let mut all = vec![self.one.guard.clone()];
+        for part in parts {
+            let both = [part.clone(), part.negate()];
+            let next = all.iter().flat_map(|known| {
+                let both = both.iter().map(|guard| known.clone().and(guard.clone()));
+                both.filter(Guard::possible)
+            });
+            all = next.collect();
+            if all.len() > ALL {
+                return None;
+            }
+        }
+        let with = |guard: &Guard| closest(guard, self.atoms, |atom| self.from[0].contains(atom));
+        Some(all.iter().map(with).collect())
+    }
+
+    /// Some of them: each two conditions hold together somewhere, and many of them by chance.
+    fn some(&self) -> Vec<Answers> {
+        let mut out = vec![];
+        for from in self.from {
+            for way in self.ways.iter().flatten() {
+                let mut yes = from.clone();
+                self.give(&mut yes, way);
+                out.push(self.near(yes));
+            }
+        }
+        for a in 0..self.ways.len().min(PAIRS) {
+            for b in 0..a {
+                let mut yes = self.from[(a + b) % 2].clone();
+                self.give(&mut yes, &self.ways[a][0]);
+                self.give(&mut yes, &self.ways[b][0]);
+                out.push(self.near(yes));
+            }
+        }
+        let mut state = 1u64;
+        let mut below = |limit: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005);
+            state = state.wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % limit
+        };
+        for n in 0..TESTS {
+            let mut yes = self.from[n % 2].clone();
+            if n % 3 == 0 {
+                // Each question for itself, with yes more often or less.
+                let often = [1, 2, 3][n % 9 / 3];
+                for atom in self.shape {
+                    answer(&mut yes, atom, below(4) < often, self.atoms);
+                }
+                out.push(self.near(yes));
+                continue;
+            }
+            for _ in 0..below(self.ways.len().max(1)) {
+                let ways = &self.ways[below(self.ways.len())];
+                self.give(&mut yes, &ways[below(ways.len())]);
+            }
+            out.push(self.near(yes));
+        }
+        out
+    }
+
+    /// Those with which a part is just there, or just not, whatever one other condition is.
+    fn edges(&self, made: &[Piece]) -> Vec<Answers> {
+        let mut found: Vec<Guard> = vec![];
+        super::sql::guards(made, &mut |guard| {
+            for guard in [guard.clone(), guard.clone().negate()] {
+                if guard != Guard::ALWAYS && guard != Guard::NEVER && !found.contains(&guard) {
+                    found.push(guard);
+                }
+            }
+        });
+        let mut out = vec![];
+        for way in found.iter().filter_map(|g| g.cases(&self.order)).flatten() {
+            for other in &self.ways {
+                for from in self.from {
+                    let mut yes = from.clone();
+                    self.give(&mut yes, &other[0]);
+                    self.give(&mut yes, &way);
+                    out.push(self.near(yes));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Answers one more question, and those that this decides as well.
@@ -179,23 +348,38 @@ fn conditions(one: &Sent) -> Vec<Guard> {
     all
 }
 
+/// For which statements something is true, one bit for each.
+#[derive(Clone, Default, PartialEq)]
+struct Truth(Vec<u64>);
+
+impl Truth {
+    fn set(&mut self, n: usize, is: bool) {
+        self.0.resize(self.0.len().max(n / 64 + 1), 0);
+        self.0[n / 64] |= u64::from(is) << (n % 64);
+    }
+
+    /// Wherever this is true, the other one is.
+    fn within(&self, other: &Truth) -> bool {
+        self.0.iter().zip(&other.0).all(|(a, b)| a & !b == 0)
+    }
+}
+
 /// As few conditions as say together when something is there: all of them, or one of them.
-fn which(truth: &[Vec<bool>], there: &[bool], is_all: bool) -> Option<Vec<usize>> {
+fn which(truth: &[Truth], there: &Truth, is_all: bool) -> Option<Vec<usize>> {
     let fits = |some: &[usize]| {
-        there.iter().enumerate().all(|(n, is)| {
-            let mut some = some.iter().map(|at| truth[*at][n]);
+        there.0.iter().enumerate().all(|(n, there)| {
+            let some = some.iter().map(|at| truth[*at].0[n]);
+            // Bits behind the last statement are not set anywhere, unless there is nothing.
             match is_all {
-                true => some.all(|yes| yes) == *is,
-                false => some.any(|yes| yes) == *is,
+                true => some.reduce(|a, b| a & b) == Some(*there),
+                false => some.fold(0, |a, b| a | b) == *there,
             }
         })
     };
     // Those that are never wrong about it on their own.
-    let can = |truth: &Vec<bool>| {
-        truth.iter().zip(there).all(|(yes, is)| match is_all {
-            true => *yes || !is,
-            false => !yes || *is,
-        })
+    let can = |truth: &Truth| match is_all {
+        true => there.within(truth),
+        false => truth.within(there),
     };
     let mut some: Vec<usize> = (0..truth.len()).filter(|at| can(&truth[*at])).collect();
     if !fits(&some) {
@@ -211,17 +395,13 @@ fn which(truth: &[Vec<bool>], there: &[bool], is_all: bool) -> Option<Vec<usize>
 }
 
 /// The pieces, each with the condition that holds for the statements that have it.
-fn made(
-    all: &[Clause],
-    conditions: &[Guard],
-    truth: &[Vec<bool>],
-    count: usize,
-) -> Option<Vec<Piece>> {
+fn made(all: &[Clause], conditions: &[Guard], truth: &[Truth], count: usize) -> Option<Vec<Piece>> {
     let when = |item: &Item| {
         if item.seen.len() == count {
             return Some(Guard::ALWAYS);
         }
-        let there: Vec<bool> = (0..count).map(|n| item.seen.contains(&n)).collect();
+        let mut there = Truth::default();
+        (0..count).for_each(|n| there.set(n, item.seen.contains(&n)));
         if let Some(at) = truth.iter().position(|truth| *truth == there) {
             return Some(conditions[at].clone());
         }
@@ -337,7 +517,7 @@ fn together<T: InRow>(mut rows: Vec<Vec<T>>) -> Vec<T> {
         }
         numbers.push(own);
     }
-    let Some(order) = in_order(&numbers, things.len()) else {
+    let Some(order) = order_of(&numbers, things.len()) else {
         // Something changes its place. Then it is there twice. Where something stands can be
         // seen best where much else is there.
         rows.sort_by_key(|row| std::cmp::Reverse(row.len()));
@@ -362,7 +542,7 @@ fn together<T: InRow>(mut rows: Vec<Vec<T>>) -> Vec<T> {
 
 /// An order that fits all rows, if there is one. What was never seen together goes by how
 /// far it is from the start.
-fn in_order(rows: &[Vec<usize>], count: usize) -> Option<Vec<usize>> {
+fn order_of(rows: &[Vec<usize>], count: usize) -> Option<Vec<usize>> {
     let mut before = vec![BTreeSet::new(); count];
     let mut place = vec![(0.0, 0.0); count];
     for row in rows {
@@ -508,15 +688,14 @@ fn clauses(statement: Statement) -> Option<Vec<Clause>> {
     let mut cuts = vec![0];
     let mut past = 0;
     for i in 0..sql.len() {
+        if i < past || i + 1 >= sql.len() || !has(&sql, &at, i, " ") {
+            continue;
+        }
         let word = |word: &&str| {
-            has(&sql, &at, i, " ")
-                && has(&sql, &at, i + 1, word)
+            has(&sql, &at, i + 1, word)
                 && matches!(sql.as_bytes().get(i + 1 + word.len()), None | Some(b' '))
         };
-        if i >= past
-            && i + 1 < sql.len()
-            && let Some(word) = super::sql::CLAUSES.split('|').find(word)
-        {
+        if let Some(word) = super::sql::CLAUSES.split('|').find(word) {
             cuts.push(i);
             past = i + word.len() + 1;
         }

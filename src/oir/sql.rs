@@ -113,7 +113,7 @@ pub(super) fn join(pieces: &[Piece], yes: &BTreeSet<Atom>) -> Statement {
     all
 }
 
-fn guards(pieces: &[Piece], see: &mut dyn FnMut(&Guard)) {
+pub(super) fn guards(pieces: &[Piece], see: &mut dyn FnMut(&Guard)) {
     for piece in pieces {
         see(&piece.guard);
         if let PieceKind::List(_, _, inner) = &piece.kind {
