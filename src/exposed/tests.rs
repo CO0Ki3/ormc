@@ -1531,3 +1531,47 @@ fun find() = transaction { Stock.slice(Stock.sku).select { Stock.amount eq 1 }.o
         assert_eq!(run(version), [insert, find], "{version:?}");
     }
 }
+
+#[test]
+fn reduce_of_an_empty_list_is_an_error() {
+    let code = r#"
+import org.jetbrains.exposed.sql.*
+object Orders : Table("orders") {
+    val id = integer("id")
+    val note = text("note")
+}
+fun find(name: String?, notes: List<String>) {
+    Orders.select(Orders.id).where { notes.map { Orders.note eq it }.reduce { a, b -> a or b } }.toList()
+    val some = listOfNotNull(name?.let { Orders.note neq it })
+    Orders.select(Orders.id).where { some.reduce { a, b -> a and b } }.toList()
+}
+fun findFilled(notes: List<String>) {
+    val all = mutableListOf<Op<Boolean>>()
+    for (note in notes) all.add(Orders.note eq note)
+    Orders.select(Orders.id).where { all.reduce { a, b -> a and b } }.toList()
+}
+fun findAny(notes: List<String>) {
+    val any = notes.map { Orders.note eq it }.reduceOrNull { a, b -> a or b }
+    if (any != null) Orders.select(Orders.id).where(any).toList() else Orders.deleteAll()
+}
+"#;
+    let mut program = Program::default();
+    program.files.extend(parse("Orders.kt", code, FileId(0)));
+    let sent = interpret(&program, Exposed::new(&program, Rc::default(), None));
+    let mut all = BTreeSet::new();
+    for one in &sent {
+        for v in variants(&[one], Dialect::PostgreSql).0 {
+            all.insert(v.statement.sql);
+        }
+    }
+    let all: Vec<_> = all.into_iter().collect();
+    assert_eq!(
+        all,
+        [
+            "DELETE FROM orders",
+            "SELECT orders.id FROM orders WHERE (orders.note = ?) AND ...",
+            "SELECT orders.id FROM orders WHERE (orders.note = ?) OR ...",
+            "SELECT orders.id FROM orders WHERE orders.note <> ?",
+        ]
+    );
+}

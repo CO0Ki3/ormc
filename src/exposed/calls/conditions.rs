@@ -662,17 +662,22 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         })
     }
 
+    /// The code goes on only if this is so, and is an error otherwise.
+    pub fn needs(&mut self, guard: Guard) {
+        let fails = self.path.clone().and(guard.negate());
+        let given = self.given.clone().and(fails.negate());
+        if given.clone().and(self.path.clone()).possible() {
+            self.given = given;
+        }
+    }
+
     /// `conditions.compoundAnd()`, which is an error for an empty list.
     pub fn compound(&mut self, list: &[V<'p>], or: bool) -> V<'p> {
         let all = self.flat(list, &|me, v| me.to_condition(v));
         let any = all.iter().fold(Guard::NEVER, |any, (guard, e)| {
             any.or(guard.clone().and(there(e)))
         });
-        let fails = self.path.clone().and(any.negate());
-        let given = self.given.clone().and(fails.negate());
-        if given.clone().and(self.path.clone()).possible() {
-            self.given = given;
-        }
+        self.needs(any);
         let items = all.into_iter().map(|(guard, e)| (guard, Rc::new(e)));
         expr(Expr::All {
             or,

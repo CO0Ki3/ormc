@@ -838,7 +838,16 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
                 let other = self.under(each.empty.clone(), |me| me.apply(&f, vec![]));
                 choice(each.empty.clone(), other, Value::Part(Part::Each(each)))
             }
-            ("reduce" | "fold", Some(f)) => self.reduced(&each, &args, &f),
+            ("reduceOrNull", Some(f)) => {
+                let value = self.reduced(&each, &args, &f);
+                choice(each.empty.clone(), Value::Null, value)
+            }
+            ("reduce" | "fold", Some(f)) => {
+                if name == "reduce" {
+                    self.needs(each.empty.clone().negate());
+                }
+                self.reduced(&each, &args, &f)
+            }
             ("isEmpty", _) => Value::Bool(each.empty.clone()),
             ("isNotEmpty", _) => Value::Bool(each.empty.clone().negate()),
             ("addAll" | "add", _) => Value::Unit,
@@ -913,9 +922,29 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
     }
 
     fn list_method(&mut self, id: usize, name: &str, args: Args<'p>, span: Span) -> V<'p> {
+        // `conditions.reduce(Op<Boolean>::or)`, which is an error for an empty list.
+        if matches!(name, "reduce" | "reduceOrNull") && args.len() == 1 {
+            let any = self.lists[id].iter().fold(Guard::NEVER, |any, (guard, v)| {
+                any.or(guard.clone().and(match v {
+                    Value::Part(Part::Each(each)) => each.empty.clone().negate(),
+                    _ => Guard::ALWAYS,
+                }))
+            });
+            if name == "reduce" {
+                self.needs(any.clone());
+            }
+            let value = match self.library.filled.contains_key(&id) {
+                true => self.filled_method(id, "reduce", &args, &args[0].1.clone()),
+                false => self.jvm_call(Value::List(id), "reduce", args, span),
+            };
+            return match name {
+                "reduce" => value,
+                _ => choice(any.negate(), Value::Null, value),
+            };
+        }
         // A list that a loop fills is known but for how often.
         let has_loop = self.library.filled.contains_key(&id);
-        if let ("map" | "forEach" | "filter" | "reduce" | "fold", [.., (_, f)]) = (name, &args[..])
+        if let ("map" | "forEach" | "filter" | "fold", [.., (_, f)]) = (name, &args[..])
             && matches!(f, Value::Function(_))
             && has_loop
         {
