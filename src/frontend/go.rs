@@ -180,6 +180,7 @@ fn field(s: &Source, node: Node, name: String, ty: Option<TypeRef>, init: Option
         init,
         getter: None,
         setter: None,
+        delegate: None,
         receiver: None,
         annotations: vec![],
         is_static: false,

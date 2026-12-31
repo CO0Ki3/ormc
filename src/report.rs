@@ -79,12 +79,18 @@ pub fn find_all(program: &Program) -> Found {
         sent.retain(|one| !crate::jooq::is_other(one, program));
     }
     sent.extend(own);
+    let (own, about_exposed) = crate::exposed::find(program);
+    if !own.is_empty() {
+        sent.retain(|one| !crate::exposed::is_other(one, program));
+    }
+    sent.extend(own);
     let mut about = match sent.is_empty() {
         true => vec![],
         false => {
             let mut about = crate::hibernate::other_versions(&program.settings.hibernate);
             about.extend(crate::drizzle::other_versions(program));
             about.extend(about_jooq);
+            about.extend(about_exposed);
             about
         }
     };

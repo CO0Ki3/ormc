@@ -377,7 +377,7 @@ the name of the word for it, such as `await(a)` and `typeof(a)`.
 | `init { .. }` | runs when an instance is made or the type is loaded |
 | `constant A`, `constant A(x) { .. }` | of an enum, with what only it has |
 | `constructor A(id: Long) { .. }` | the primary one comes first |
-| `field name: Type = value { .. }` | with `static`, `receiver: Type`, `getter { .. }` and `setter { .. }` inside |
+| `field name: Type = value { .. }` | with `static`, `receiver: Type`, `getter { .. }`, `setter { .. }` and `by value` for what answers for it inside |
 | `fn name(a: Type, b = value, ...rest: Type): Type { .. }` | without braces it is only a signature |
 
 Before its statements, a function can have `annotation`, `on PARAMETER, A` for the
@@ -508,7 +508,8 @@ them, so nothing else of them is kept: `batches` (Hibernate loads several at a t
 `spring_data_rest`, `jsqlparser`, `kotlin_opens_entities true` or `false`, which is missing
 if nobody knows, and `hibernate` with its version, 5, 6 or 7, for each module that uses it.
 The name of the module follows, if it has a build file. `drizzle` has the version that a
-package asks for.
+package asks for, and `exposed` the one for the files in a folder, which is empty if all have the
+same.
 
 A program with jOOQ also has the tables of its files with SQL, each with the folder that it is from:
 names, types and keys, and nothing else of these files.
@@ -532,6 +533,7 @@ prog.project {
   hibernate 7, "orders"
   hibernate 5, "bills"
   drizzle "web" = "0.45"
+  exposed "shop/src" = "0.56"
 }
 ```
 

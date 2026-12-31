@@ -487,6 +487,18 @@ pub trait Library<'p>: Sized {
     /// code before says something about the wrong one.
     const DOUBTS: bool = false;
 
+    /// Whether a variable of a function counts before a member of what `this` is in a lambda, as
+    /// in Kotlin.
+    const LOCALS_FIRST: bool = false;
+
+    /// Whether the code in `init { }` of a type is followed as a function of its own.
+    const INIT: bool = false;
+
+    /// Whether a type is one of the program, and nothing that the library knows itself.
+    fn is_plain(_me: &Interpreter<'p, Self>, _ty: Type<'p>) -> bool {
+        true
+    }
+
     /// Whether what a constructor sends is reported.
     const CONSTRUCTORS: bool = false;
 
@@ -1170,7 +1182,7 @@ fn is_about_nulls(one: &Sent) -> bool {
 type Given<'p, P> = (HashMap<String, Value<'p, P>>, Option<Value<'p, P>>);
 
 /// A variable, with the scope that has it.
-type Variable<'p, P> = (Rc<Scope<'p, P>>, Value<'p, P>);
+pub type Variable<'p, P> = (Rc<Scope<'p, P>>, Value<'p, P>);
 
 /// A field of this name says that the code has made the object, and that nobody else had it. Go
 /// has a mark of its own for that, which is another one.
@@ -1386,6 +1398,12 @@ pub fn interpret<'p, L: Library<'p>>(program: &'p Program, library: L) -> Vec<Se
                     };
                     interpreter.entry(callee, owner);
                 }
+            }
+            for ty in owner
+                .iter()
+                .filter(|ty| L::INIT && !ty.decl.init.is_empty())
+            {
+                interpreter.entry_init(*ty);
             }
             if let Some(ty) = owner {
                 for callee in L::inherited(&interpreter, ty) {
@@ -1650,6 +1668,22 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         };
         L::finish(self, None, value);
         self.end(sent, field.span);
+    }
+
+    /// The code that runs when an object is made.
+    fn entry_init(&mut self, ty: Type<'p>) {
+        self.start(format!("{}.init", ty.decl.name));
+        let sent = self.sent.len();
+        allow(self.most.1);
+        let this = L::is_plain(self, ty).then(|| self.object(ty, "this".into(), false));
+        let Some(this) = this else {
+            allow(usize::MAX);
+            return;
+        };
+        let scope = self.top_scope(ty.file, Some(ty), Some(this));
+        self.stmts(&ty.decl.init, &scope);
+        L::finish(self, None, Value::Unit);
+        self.end(sent, ty.decl.span);
     }
 
     /// Forgets the function before.
@@ -2839,6 +2873,21 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         found.collect()
     }
 
+    /// The variables that a function changes, with what they are worth.
+    pub fn assigned_in(
+        &self,
+        function: &Value<'p, L::Part>,
+    ) -> Vec<(String, Variable<'p, L::Part>)> {
+        let Value::Function(Closure::Lambda(lambda, scope)) = function else {
+            return vec![];
+        };
+        let mut names = BTreeSet::new();
+        assigned(&lambda.body, &mut names);
+        let found = names.into_iter();
+        let found = found.filter_map(|n| Some((n.to_string(), Self::variable(n, scope)?)));
+        found.collect()
+    }
+
     /// Gives a variable around a loop another value.
     fn set_around(round: &Rc<Scope<'p, L::Part>>, name: &str, value: Value<'p, L::Part>) {
         let mut outer = round.chain().skip(1);
@@ -3806,6 +3855,11 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
     }
 
     fn name(&mut self, name: &str, scope: &Rc<Scope<'p, L::Part>>) -> Value<'p, L::Part> {
+        if L::LOCALS_FIRST
+            && let Some((_, value)) = Self::variable(name, scope)
+        {
+            return self.settle(value);
+        }
         for s in scope.chain() {
             let found = s.vars.borrow().get(name).cloned();
             if let Some(value) = found {

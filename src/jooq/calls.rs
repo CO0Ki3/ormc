@@ -21,6 +21,7 @@ use crate::program::{
     BinaryOp, Expr as Code, ExprKind, Field, File, Function, Node, Program, Span, TypeDecl,
     TypeKind, TypeRef, UnaryOp,
 };
+use crate::rope::{Rope, TextPiece, either, rope_text};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -66,16 +67,6 @@ pub struct Jooq<'p> {
     generated: HashSet<String>,
     /// How many elements stand for an unknown number. Only for tests.
     repeat: Option<usize>,
-}
-
-/// A text with pieces that depend on conditions.
-pub type Rope = Vec<(Guard, TextPiece)>;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum TextPiece {
-    Text(String),
-    /// Only known when the code runs.
-    Open(String),
 }
 
 #[derive(Clone)]
@@ -654,7 +645,7 @@ impl<'p> Library<'p> for Jooq<'p> {
         match (then, otherwise) {
             (Part::Expr(new), Part::Expr(old)) => Some(Part::Expr(Rc::new(join(guard, new, old)))),
             (Part::Text(new), Part::Text(old)) => {
-                Some(Part::Text(Rc::new(texts::either(guard, new, old)?)))
+                Some(Part::Text(Rc::new(either(guard, new, old)?)))
             }
             _ => None,
         }
@@ -664,7 +655,7 @@ impl<'p> Library<'p> for Jooq<'p> {
         let is_text = |v: &V<'p>| matches!(v, Value::Part(Part::Text(_)));
         if is_text(&new) || is_text(&old) {
             let ropes = me.rope(&new).zip(me.rope(&old));
-            if let Some(one) = ropes.and_then(|(new, old)| texts::either(&guard, &new, &old)) {
+            if let Some(one) = ropes.and_then(|(new, old)| either(&guard, &new, &old)) {
                 return Value::Part(Part::Text(Rc::new(one)));
             }
         }
@@ -1339,12 +1330,4 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     pub fn open(&self, why: impl Into<String>) -> V<'p> {
         expr(hole(why))
     }
-}
-
-pub fn rope_text(rope: &Rope) -> String {
-    let pieces = rope.iter().map(|(_, piece)| match piece {
-        TextPiece::Text(text) => text.clone(),
-        TextPiece::Open(what) => format!("{{{what}}}"),
-    });
-    pieces.collect()
 }

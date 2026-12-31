@@ -61,6 +61,7 @@ pub fn facts(builds: &[String]) -> Settings {
         kotlin_opens_entities: opened(builds),
         hibernate: vec![],
         drizzles: vec![],
+        exposed: vec![],
         tables: vec![],
     }
 }
@@ -329,6 +330,94 @@ pub fn drizzles(files: &[File]) -> Vec<(String, Version)> {
     found
 }
 
+/// The versions of Exposed that the build files ask for, each with a folder of files that use it,
+/// as the paths of these files have it. If all have the same, there is only one without a folder.
+pub fn exposed(files: &[File]) -> Vec<(String, Version)> {
+    let mut found: Vec<(String, Version)> = vec![];
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut known: HashMap<PathBuf, Option<Version>> = HashMap::new();
+    let mut is_all = true;
+    for file in files {
+        let mut imports = file.imports.iter();
+        if !imports.any(|i| i.path.starts_with("org.jetbrains.exposed")) {
+            continue;
+        }
+        let Some(folder) = Path::new(&file.path).parent() else {
+            continue;
+        };
+        let (true, Ok(real)) = (
+            seen.insert(folder.into()),
+            std::fs::canonicalize(&file.path),
+        ) else {
+            continue;
+        };
+        let mut above = above(&real).into_iter();
+        let version = above.find_map(|folder| {
+            let own = known.entry(folder.clone());
+            *own.or_insert_with(|| {
+                let mut files: Vec<_> = BUILDS.iter().map(|name| folder.join(name)).collect();
+                files.push(folder.join("gradle").join("libs.versions.toml"));
+                let _ = find(&folder.join("buildSrc").join("src"), &mut files);
+                files.iter().find_map(|path| exposed_in(&read(path)?))
+            })
+        });
+        match version {
+            Some(version) => found.push((format!("{}/", folder.display()), version)),
+            None => is_all = false,
+        }
+    }
+    let mut versions: Vec<Version> = found.iter().map(|(_, version)| *version).collect();
+    versions.sort();
+    versions.dedup();
+    match versions[..] {
+        [one] if is_all => vec![(String::new(), one)],
+        _ => found,
+    }
+}
+
+/// The version behind the name of the library: `"org.jetbrains.exposed:exposed-core:0.61.0"` or
+/// `exposedVersion = "1.0.0"`.
+fn exposed_in(text: &str) -> Option<Version> {
+    text.lines().find_map(|line| {
+        let line = line.to_lowercase();
+        let (_, rest) = line.rsplit_once("exposed")?;
+        let at = rest.find(|c: char| c.is_ascii_digit())?;
+        // The name of another library goes on differently.
+        let between = &rest[..at];
+        let words = between.split(|c: char| !c.is_ascii_alphabetic());
+        let known = [
+            "",
+            "version",
+            "core",
+            "dao",
+            "jdbc",
+            "java",
+            "time",
+            "kotlin",
+            "datetime",
+            "spring",
+            "boot",
+            "starter",
+            "json",
+            "crypt",
+            "money",
+            "bom",
+            "jodatime",
+            "migration",
+            "v",
+            "val",
+            "r",
+            "dbc",
+            "artifactid",
+            "strictly",
+            "ref",
+        ];
+        let is_own = words.into_iter().all(|word| known.contains(&word));
+        let found = version(&rest[at..])?;
+        (is_own && found.0 <= 1 && !line.trim_start().starts_with("//")).then_some(found)
+    })
+}
+
 /// What a file says behind the name of the library: `"drizzle-orm": "^0.45.1"`.
 fn after_name(text: &str) -> Option<String> {
     let mut lines = text.lines().filter_map(|line| {
@@ -477,6 +566,42 @@ mod tests {
         assert_eq!(about.len(), 2, "{text}");
         assert!(about[0].starts_with("new uses Drizzle 1.0. The statements are those of 0.45: "));
         assert!(about[1].starts_with("old uses Drizzle 0.30. "));
+    }
+
+    #[test]
+    fn build_files_tell_the_version_of_exposed() {
+        for (text, version) in [
+            (
+                "implementation(\"org.jetbrains.exposed:exposed-core:0.61.0\")",
+                Some((0, 61)),
+            ),
+            (
+                "implementation(\"org.jetbrains.exposed\", \"exposed-java-time\", \"0.41.1\")",
+                Some((0, 41)),
+            ),
+            (
+                "[versions]\nkotlin = \"2.3.0\"\nexposed = \"1.0.0-rc-4\"",
+                Some((1, 0)),
+            ),
+            ("exposed_version=0.44.0", Some((0, 44))),
+            ("val exposedVersion = \"0.56.0\"", Some((0, 56))),
+            ("version(\"exposed\", \"1.2.0\")", Some((1, 2))),
+            (
+                "compile 'org.jetbrains.exposed:exposed:0.17.7'",
+                Some((0, 17)),
+            ),
+            (
+                "implementation(\"pw.forst\", \"exposed-upsert\", \"1.1.0\")",
+                None,
+            ),
+            (
+                "implementation(\"org.jetbrains.exposed:exposed-core:$exposed\")",
+                None,
+            ),
+            ("// exposed 0.10.0 was slow", None),
+        ] {
+            assert_eq!(exposed_in(text), version, "{text}");
+        }
     }
 
     #[test]

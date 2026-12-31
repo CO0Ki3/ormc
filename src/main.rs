@@ -1,5 +1,6 @@
 mod drizzle;
 mod eval;
+mod exposed;
 mod format;
 mod frontend;
 mod golang;
@@ -16,6 +17,7 @@ mod program;
 mod project;
 mod python;
 mod report;
+mod rope;
 mod schema;
 mod sqlalchemy;
 mod steps;
@@ -297,6 +299,7 @@ fn read(paths: &[String]) -> Result<Program, String> {
     let modules = project::modules(&program.files);
     program.settings.hibernate = hibernate::versions(&program.files, &modules);
     program.settings.drizzles = project::drizzles(&program.files);
+    program.settings.exposed = project::exposed(&program.files);
     if jooq::is_used(&program) {
         program.settings.tables = project::tables(paths);
     }

@@ -91,7 +91,7 @@ pub fn print(sql: &Sql, dialect: Dialect, render: &Render, repeat: Option<usize>
 
 /// One line is one statement. Comments that end with their line would hide the next one, so
 /// they are left out. What stands in quotes keeps its spaces.
-fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     let mut out = String::new();
     let mut inside: Option<char> = None;
     let mut rest = text;

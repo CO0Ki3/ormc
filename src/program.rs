@@ -64,6 +64,8 @@ pub struct Settings {
     pub hibernate: Vec<(String, u32)>,
     /// Packages that use Drizzle, with its version.
     pub drizzles: Vec<(String, Version)>,
+    /// Folders whose build files ask for a version of Exposed.
+    pub exposed: Vec<(String, Version)>,
     /// What the files with SQL create, if somebody uses jOOQ.
     pub tables: Vec<SqlTable>,
 }
@@ -196,6 +198,8 @@ pub struct Field {
     /// Computes the value on every access.
     pub getter: Option<Vec<Stmt>>,
     pub setter: Option<Vec<Stmt>>,
+    /// What answers for the property: `val note by Orders.note` in Kotlin.
+    pub delegate: Option<Expr>,
     /// The type an extension property extends.
     pub receiver: Option<TypeRef>,
     pub annotations: Vec<Annotation>,

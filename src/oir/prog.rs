@@ -83,6 +83,7 @@ fn project(settings: &Settings) -> Op {
         kotlin_opens_entities,
         hibernate,
         drizzles,
+        exposed,
         tables,
     } = settings;
     let new = |name| Op::new(name, Span::NOWHERE);
@@ -103,11 +104,13 @@ fn project(settings: &Settings) -> Op {
             false => op.arg(Term::text(module, Span::NOWHERE)),
         }
     }));
-    body.extend(drizzles.iter().map(|(package, (major, minor))| {
-        let text = |text: &str| Term::text(text, Span::NOWHERE);
-        let version = text(&format!("{major}.{minor}"));
-        new("drizzle").arg(A::from(text(package)).gets(Some(version)))
-    }));
+    for (word, all) in [("drizzle", drizzles), ("exposed", exposed)] {
+        body.extend(all.iter().map(|(package, (major, minor))| {
+            let text = |text: &str| Term::text(text, Span::NOWHERE);
+            let version = text(&format!("{major}.{minor}"));
+            new(word).arg(A::from(text(package)).gets(Some(version)))
+        }));
+    }
     body.extend(tables.iter().map(table));
     new("prog.project").body(body)
 }
@@ -301,6 +304,7 @@ fn field(field: &Field) -> Op {
         init,
         getter,
         setter,
+        delegate,
         receiver,
         annotations,
         is_static,
@@ -314,6 +318,7 @@ fn field(field: &Field) -> Op {
     body.extend(receiver.iter().map(|ty| only_type("receiver", ty, *span)));
     body.extend(getter.iter().map(|b| new("getter").body(stmts(b))));
     body.extend(setter.iter().map(|b| new("setter").body(stmts(b))));
+    body.extend(delegate.iter().map(|e| new("by").arg(expr(e))));
     with(new("field").arg(typed(name(own, *span), ty, init)), body)
 }
 
@@ -581,7 +586,7 @@ pub fn read_project(op: &Op, settings: &mut Settings) -> Result<()> {
             settings.hibernate.push((module, version));
             continue;
         }
-        if op.name == "drizzle" {
+        if matches!(&*op.name, "drizzle" | "exposed") {
             let [package] = op.args("\"PACKAGE\" = \"VERSION\"")?;
             let version = package.gets.as_ref().map(Term::as_text).transpose()?;
             let version = version.and_then(|text| {
@@ -591,8 +596,11 @@ pub fn read_project(op: &Op, settings: &mut Settings) -> Result<()> {
             let (Some(name), Some(version)) = (&package.term, version) else {
                 return op.wrong("expected a package and its version, as in `\"shop\" = \"0.45\"`");
             };
-            let package = name.as_text()?;
-            settings.drizzles.push((package.into(), version));
+            let one = (name.as_text()?.into(), version);
+            match &*op.name {
+                "drizzle" => settings.drizzles.push(one),
+                _ => settings.exposed.push(one),
+            }
             continue;
         }
         op.args::<0>("")?;
@@ -865,6 +873,7 @@ fn read_field(op: &Op) -> Result<Field> {
             "receiver" => field.receiver = Some(read_type(op)?),
             "getter" => field.getter = Some(read_stmts(op.inner())?),
             "setter" => field.setter = Some(read_stmts(op.inner())?),
+            "by" => field.delegate = Some(read_expr(only(op)?)?),
             _ => return unknown(op, "no part of a field"),
         }
     }

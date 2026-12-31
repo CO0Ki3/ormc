@@ -200,6 +200,7 @@ impl Reader<'_> {
             init,
             getter: None,
             setter: None,
+            delegate: None,
             receiver: None,
             annotations: vec![],
             is_static: false,

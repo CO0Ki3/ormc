@@ -4,7 +4,7 @@
 use super::super::query::{Expr, Item, Piece, hole};
 use super::super::tables::enum_of;
 use super::super::types::{Base, Type};
-use super::{Args, Each, Jooq, Part, Rope, TextPiece, V, expr, texts};
+use super::{Args, Each, Jooq, Part, Rope, TextPiece, V, expr};
 use crate::eval::{self, Closure, Interpreter, Value, choice, symbol, unknown};
 use crate::guard::{Guard, Test};
 use crate::jvm;
@@ -1065,7 +1065,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                 for (guard, value) in items.iter().rev() {
                     let own = self.rope(value)?;
                     whole = Some(match whole {
-                        Some(rest) => texts::either(guard, &own, &rest)?,
+                        Some(rest) => crate::rope::either(guard, &own, &rest)?,
                         None => own,
                     });
                 }

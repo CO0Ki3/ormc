@@ -25,6 +25,7 @@ use crate::report::{self, Load};
 use lower::Lower;
 use query::{Expr, Query};
 use settings::{Render, Settings};
+pub use sql::one_line;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;

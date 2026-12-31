@@ -181,6 +181,7 @@ fn type_decl(s: &Source, node: Node) -> Option<TypeDecl> {
                             init: None,
                             getter: None,
                             setter: None,
+                            delegate: None,
                             receiver: None,
                             annotations: annotations(s, n),
                             is_static: false,
@@ -259,6 +260,7 @@ fn members(s: &Source, body: Node, decl: &mut TypeDecl) {
 fn properties(s: &Source, node: Node, is_static: bool) -> Vec<Field> {
     let body = Body { s };
     let init = body.property_value(node);
+    let delegate = body.delegate(node);
     let accessor = |kind| {
         let accessor = child(node, kind)?;
         Some(body.function_body(child(accessor, "function_body")?))
@@ -273,6 +275,7 @@ fn properties(s: &Source, node: Node, is_static: bool) -> Vec<Field> {
             init: init.clone(),
             getter: getter.clone(),
             setter: setter.clone(),
+            delegate: delegate.clone(),
             // The type of the property itself is inside of its declaration.
             receiver: type_of(s, node),
             annotations: annotations(s, node),
@@ -393,6 +396,14 @@ impl Body<'_> {
             return None;
         }
         Some(other.into_iter().chain(block.unwrap_or_default()).collect())
+    }
+
+    /// `Orders.note` in `val note by Orders.note`. What is lazy is only a value.
+    fn delegate(&self, node: Node) -> Option<Expr> {
+        let delegate = child(node, "property_delegate")?;
+        let value = children(delegate).first().map(|n| self.expr(*n))?;
+        let is_lazy = matches!(&value.kind, ExprKind::Call { name, .. } if name == "lazy");
+        (!is_lazy).then_some(value)
     }
 
     fn property_value(&self, node: Node) -> Option<Expr> {
