@@ -258,6 +258,11 @@ mod tests {
         out + &steps(&program, &find(&program))
     }
 
+    /// As a run of its own: questions are in the order in which a thread asks them first.
+    fn alone<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|scope| scope.spawn(work).join().unwrap())
+    }
+
     /// Run with `UPDATE_EXAMPLES=1` to write the pages again after a change.
     #[test]
     fn examples_show_the_present_steps() {
@@ -269,9 +274,12 @@ mod tests {
             }
             count += 1;
             let name = folder.to_str().unwrap();
-            let page = page(name).trim_end().to_string() + "\n";
+            let page = alone(|| page(name)).trim_end().to_string() + "\n";
             assert!(!page.contains("unknown:"), "{folder:?} has a hole");
-            let run = |args: &[&str]| run(args.iter().map(|a| a.to_string()).collect()).unwrap();
+            let run = |args: &[&str]| {
+                let args = args.iter().map(|a| a.to_string()).collect();
+                alone(|| run(args).unwrap())
+            };
             let report = run(&[name]);
             let steps = ["prog", "sql"].map(|step| (step, run(&["--emit", step, name])));
             let files = steps.map(|(step, text)| (format!("{step}.oir"), text));
