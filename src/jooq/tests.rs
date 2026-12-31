@@ -497,3 +497,29 @@ fn a_map_does_not_guess() {
         );
     }
 }
+
+/// Nobody knows what `execute` of the superclass does, but it gets a query.
+#[test]
+fn a_query_for_unknown_code_is_reported() {
+    let code = "import org.jooq.*; import static shop.db.Tables.*;
+        class Orders extends Support {
+            private final DSLContext dsl;
+            void drop(long id) { execute(dsl.deleteFrom(ORDERS).where(ORDERS.ID.eq(id))); }
+            void show(long id) { log.debug(dsl.deleteFrom(ORDERS).where(ORDERS.ID.eq(id))); }
+            void of(Kind kind) {
+                switch (kind) {
+                    case NEWS -> dsl.execute(\"delete from news\");
+                    case FREE -> dsl.execute(\"delete from posts\");
+                }
+            }
+        }";
+    assert_eq!(
+        sent("Orders.java", code, Dialect::MySql),
+        [
+            "delete from `orders` where `orders`.`id` = ? \
+             /* unknown: what execute() does with it */",
+            "kind == NEWS: delete from news",
+            "kind == FREE && !(kind == NEWS): delete from posts",
+        ]
+    );
+}

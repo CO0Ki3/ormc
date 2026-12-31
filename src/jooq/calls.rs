@@ -445,6 +445,9 @@ impl<'p> Library<'p> for Jooq<'p> {
             Part::Expr(e) => match &**e {
                 Expr::Param(text, _) => text.clone(),
                 Expr::Hole(why, _) => format!("unknown ({why})"),
+                // With `import static shop.Tables.*`, any constant could be a table, also one
+                // behind `case`.
+                Expr::Table(source) => super::tables::upper(source.name()),
                 // In a condition it has to be another one than all others.
                 e => crate::eval::clip(format!("{e:?}")),
             },
@@ -1079,6 +1082,12 @@ impl<'p> Library<'p> for Jooq<'p> {
                 let name = last(to).to_lowercase();
                 if !reads.iter().any(|word| name.contains(word)) {
                     me.change(*id, Kind::Hole(format!("what {to}() does with it")), span);
+                    // It is most likely sent there, and nobody else would say so.
+                    let keeps = ["of", "ofnullable", "aslist", "requirenonnull", "eq", "when"];
+                    let query = me.query(*id);
+                    if query.verb != Verb::Unknown && !keeps.contains(&&*name) {
+                        me.send_query((*query).clone(), span, false);
+                    }
                 }
             }
             Part::Record(record) => record.open(format!("what {to}() sets")),
