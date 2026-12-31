@@ -205,12 +205,13 @@ ormc does not report, and gives no hole for:
   fetch the same association somewhere, all were right.
 - Only version 6.6.4 is recorded. If a project uses 5 or 7, ormc says at the top of the report
   that aliases, joins and loads can differ.
-- [tests/hibernate](../tests/hibernate) calls 396 queries with all combinations of
+- [tests/hibernate](../tests/hibernate) calls 426 queries with all combinations of
   arguments on a real Hibernate. For MySQL, ormc predicts the same statements for all
   of them, and for PostgreSQL for all but two, which it reports as not understood.
 - 163 more queries run on tables with rows, since only then Hibernate loads what a query
   leaves out. ormc predicts 159 of them and what follows, for both databases and with batches
   on or off. It reports the other four as not understood.
+- 17 shapes of loops that add conditions are recorded with none to three rounds.
 - A table of 1,205 queries has 15 kinds of associations in every clause, with JPQL,
   QueryDSL, criteria and names of methods. ormc predicts all of them.
 - For `save`, `findById`, `delete` and the others without a query, 47 kinds of entities get

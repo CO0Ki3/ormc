@@ -295,6 +295,20 @@ public class Shapes {
         q.selectFrom(order).join(order.customer, customer).on(customer.id.ne(order.id).or(customer.id.isNull())).fetch();
     }
 
+    public void joinOnBothWaysToTheKey() {
+        q.selectFrom(order).join(order.customer, customer).on(order.customer.id.eq(customer.id)).fetch();
+    }
+
+    public void joinOnTheEntityItself() {
+        q.selectFrom(order).join(order.customer, customer).on(order.customer.eq(customer), customer.isNotNull()).fetch();
+    }
+
+    public void joinOnBesideAnother() {
+        q.selectFrom(orderLine).join(orderLine.order, order).join(order.customer, customer)
+            .on(order.id.gt(1L), order.customer.id.gt(2L), customer.id.gt(3L))
+            .fetch();
+    }
+
     public void notOfAnd() {
         q.selectFrom(order).where(order.id.eq(1L).and(order.id.eq(2L)).not().and(order.id.eq(3L).or(order.id.eq(4L)).not())).fetch();
     }

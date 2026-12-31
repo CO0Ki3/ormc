@@ -163,8 +163,8 @@ struct Lowering<'m> {
     depth: Option<usize>,
     /// The query comes from the criteria API, as those that Spring makes from names.
     is_criteria: bool,
-    /// The join whose own conditions are being written, by its place in the last level.
-    in_on: Option<(usize, usize)>,
+    /// Whether the conditions of a join are being written.
+    is_on: bool,
     /// Whether `a and (b and c)` keeps its brackets, as QueryDSL writes them.
     is_nested: bool,
 }
@@ -193,7 +193,7 @@ impl<'m> Lowering<'m> {
             depth,
             is_criteria: false,
             is_nested: false,
-            in_on: None,
+            is_on: false,
         }
     }
 
@@ -220,11 +220,12 @@ impl<'m> Lowering<'m> {
 
     /// A query inside of another one.
     fn query(&mut self, query: &Query) -> Box<Select> {
-        let before = (self.span, self.is_criteria, self.is_nested);
+        let before = (self.span, self.is_criteria, self.is_nested, self.is_on);
+        self.is_on = false;
         self.levels.push(vec![]);
         let select = self.select(query);
         self.levels.pop();
-        (self.span, self.is_criteria, self.is_nested) = before;
+        (self.span, self.is_criteria, self.is_nested, self.is_on) = before;
         Box::new(select)
     }
 
@@ -701,9 +702,9 @@ impl<'m> Lowering<'m> {
                 } => self.join(*kind, target, alias.as_ref(), &mut extra),
                 ClauseKind::On(e) => {
                     let count = self.sources().len();
-                    self.in_on = Some((self.levels.len() - 1, count.wrapping_sub(1)));
+                    self.is_on = true;
                     let on = self.condition(e);
-                    self.in_on = None;
+                    self.is_on = false;
                     let on = on.map(|on| self.nested(on, !has_on));
                     has_on = true;
                     if self.sources().len() > count {
@@ -2407,6 +2408,30 @@ impl<'m> Lowering<'m> {
         self.selected.contains(&joined).then(|| self.joined_id(e))
     }
 
+    /// Conditions of a join have the key that leads to an entity in place of its id.
+    fn key_in_on(&mut self, object: &Expr, property: &Property) -> Option<Sql> {
+        if !self.is_on || self.entity_of(object).and_then(Entity::id)?.name != property.name {
+            return None;
+        }
+        let (level, index) = match object {
+            Expr::Var(_) => self.source(object)?,
+            _ => {
+                let (level, index, path) = self.place(object)?;
+                (level, self.joined(level, index, &path)?)
+            }
+        };
+        let source = &self.levels[level][index];
+        source.from.as_ref()?;
+        let own = self.column(&source.alias, self.entity_of(object).and_then(Entity::id)?);
+        match source.on.first()? {
+            Sql::Compare { left, right, .. } if **left == own => match &**right {
+                key @ Sql::Column { .. } => Some(key.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn path(&mut self, e: &Expr, object: &Expr, name: &str) -> Sql {
         if let Expr::Hole(why) = object {
             return self.hole(why);
@@ -2414,22 +2439,8 @@ impl<'m> Lowering<'m> {
         let Some(property) = self.property(e) else {
             return self.hole(format!("the property {name}"));
         };
-        // In its own `on`, a join does not have its table yet, only the key that leads to it.
-        if let Some((level, index)) = self.in_on
-            && matches!(object, Expr::Var(_))
-            && self.source(object) == Some((level, index))
-            && let Some(id) = self.entity_of(object).and_then(Entity::id)
-            && id.name == property.name
-        {
-            let source = &self.levels[level][index];
-            let own = self.column(&source.alias, id);
-            if source.from.is_some()
-                && let Some(Sql::Compare { left, right, .. }) = source.on.first()
-                && **left == own
-                && matches!(**right, Sql::Column { .. })
-            {
-                return (**right).clone();
-            }
+        if let Some(key) = self.key_in_on(object, property) {
+            return key;
         }
         let leads_to = |p: &Property| p.loading.as_ref().is_some_and(|l| l.is_one);
         // Without a key here, the id is in the other table.

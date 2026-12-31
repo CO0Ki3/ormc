@@ -351,4 +351,8 @@ public class Entities {
         found.where(builder.lt(customer.<Long>get("id"), 9L));
         return em.createQuery(found).getResultList();
     }
+
+    public List<Order> joinOnBothWaysAsText() {
+        return em.createQuery("select o from Order o join o.customer c on c.id = o.customer.id", Order.class).getResultList();
+    }
 }

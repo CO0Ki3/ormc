@@ -142,10 +142,10 @@ pub(super) fn parts(one: &Sent, dialect: Dialect) -> Option<Parts> {
         let made = made(&all, &conditions, &truth, known_forms.len())?;
         let differs = |yes: &Answers, wanted: &Statement| {
             let own = join(&made, yes);
-            // They can differ in brackets around an `or`, which change nothing.
+            // They can differ in brackets that change nothing.
+            let bare = |sql: &str| sql.replace(['(', ')'], "");
             own != *wanted
-                && (!wanted.sql.to_ascii_lowercase().contains(" or ")
-                    || clauses(own) != clauses(wanted.clone()))
+                && (bare(&own.sql) != bare(&wanted.sql) || clauses(own) != clauses(wanted.clone()))
         };
         // Some of what is wrong, from different places.
         let mut others: Vec<Answers> = vec![];
@@ -656,6 +656,28 @@ fn has(sql: &str, at: &[At], i: usize, word: &str) -> bool {
     at[i] == At::Top && next.is_some_and(|next| next.eq_ignore_ascii_case(word.as_bytes()))
 }
 
+/// The conditions that `and` joins inside of brackets, if an item of `and` is nothing else.
+/// Whether they are in brackets depends on what stands in front of them.
+fn bare(item: String, between: &str) -> Vec<String> {
+    let at = places(&item);
+    let is_whole = item.starts_with('(')
+        && item.ends_with(')')
+        && at[1..at.len() - 1].iter().all(|at| *at != At::Top);
+    if !is_whole {
+        return vec![item];
+    }
+    let inner = &item[1..item.len() - 1];
+    let parts = split(inner, &places(inner), between);
+    let again = format!("/*{between}the same ");
+    match (parts.len() > 1 || inner.contains(&again)) && !stands_in(inner, " or ") {
+        true => parts
+            .into_iter()
+            .flat_map(|part| bare(part, between))
+            .collect(),
+        false => vec![item],
+    }
+}
+
 /// Whether this stands somewhere outside of all brackets.
 fn stands_in(sql: &str, word: &str) -> bool {
     let at = places(sql);
@@ -766,6 +788,12 @@ fn clauses(statement: Statement) -> Option<Vec<Clause>> {
             (true, true) => " AND ",
         };
         let mut items = split(&text[start..], &at[start..], between);
+        if between != "," {
+            items = items
+                .into_iter()
+                .flat_map(|item| bare(item, between))
+                .collect();
+        }
         if let [one] = &mut items[..]
             && between != ","
             && stands_in(one, " or ")
@@ -916,6 +944,19 @@ mod tests {
             (false, false) => "delete from t".into(),
         });
         let wanted = "delete from t where [1: (a=1 or b=1)] and [2: c=1]; a0 != null; a1 != null";
+        assert_eq!(found.as_deref(), Some(wanted));
+    }
+
+    /// QueryDSL has them around what is not the first condition.
+    #[test]
+    fn brackets_that_depend_on_what_is_in_front() {
+        let found = shown(2, |is| match (is(0), is(1)) {
+            (true, true) => "delete from t where a=1 and (b=1 and c=1)".into(),
+            (true, false) => "delete from t where a=1".into(),
+            (false, true) => "delete from t where b=1 and c=1".into(),
+            (false, false) => "delete from t".into(),
+        });
+        let wanted = "delete from t where [1: a=1] and [2: b=1 and c=1]; a0 != null; a1 != null";
         assert_eq!(found.as_deref(), Some(wanted));
     }
 

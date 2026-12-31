@@ -197,8 +197,14 @@ select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,
 select ol1_0.id from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.joinOnAnds
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.full_name=? and (o1_0.buyer_id=? and o1_0.buyer_id=?)
+-- Shapes.joinOnBesideAnother
+select ol1_0.id,ol1_0.created_at,ol1_0.order_id,ol1_0.quantity,ol1_0.sku,ol1_0.unit_price from order_line ol1_0 join orders o1_0 on o1_0.id=ol1_0.order_id join customers c1_0 on c1_0.id=o1_0.buyer_id and ol1_0.order_id>? and o1_0.buyer_id>? and o1_0.buyer_id>?
+-- Shapes.joinOnBothWaysToTheKey
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and o1_0.buyer_id=o1_0.buyer_id
 -- Shapes.joinOnIdOfBoth
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and (o1_0.buyer_id<>o1_0.id or o1_0.buyer_id is null)
+-- Shapes.joinOnTheEntityItself
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and c1_0.id=c1_0.id and c1_0.id is not null
 -- Shapes.joinUnused
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id
 -- Shapes.joinWithoutAlias
@@ -594,6 +600,8 @@ update orders o1_0 set status=? where o1_0.id=?
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 where o1_0.placed_at is null
 -- Entities.firstOnly
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 fetch first ? rows only
+-- Entities.joinOnBothWaysAsText
+select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and o1_0.buyer_id=o1_0.buyer_id
 -- Entities.joinOnIdAsText
 select o1_0.id,o1_0.created_at,o1_0.buyer_id,o1_0.placed_at,o1_0.referred_by_id,o1_0.status from orders o1_0 join customers c1_0 on c1_0.id=o1_0.buyer_id and o1_0.buyer_id>1 and c1_0.full_name='a' where c1_0.id<9
 -- Entities.locked
