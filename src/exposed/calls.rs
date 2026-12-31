@@ -503,7 +503,25 @@ impl<'p> Library<'p> for Exposed<'p> {
         let Value::Function(eval::Closure::Lambda(lambda, _)) = function else {
             return Guard::ALWAYS;
         };
-        if !kotlin::can_leave(&lambda.body, name) {
+        // `service.ask(object : Answer { override fun yes() { accepted = true } })` waits for
+        // somebody, and `lock.withLock { count = 1 }` does not.
+        const ONCE: [&str; 11] = [
+            "async",
+            "launch",
+            "lock",
+            "measure",
+            "query",
+            "run",
+            "time",
+            "transaction",
+            "tx",
+            "use",
+            "with",
+        ];
+        let small = crate::names::last(name).to_lowercase();
+        let is_once = !lambda.is_function && ONCE.iter().any(|word| small.contains(word));
+        let is_open = !is_once && !me.assigned_in(function).is_empty();
+        if !is_open && !kotlin::can_leave(&lambda.body, name) {
             return Guard::ALWAYS;
         }
         let line = me.place(span).line;

@@ -1145,6 +1145,59 @@ fun find(id: Int) = Customers.choose { Customers.id eq id }.toList()
 }
 
 #[test]
+fn somebody_else_can_change_a_variable() {
+    let all = sent(
+        r#"
+fun one(service: Service) {
+    var accepted = false
+    service.ask(object : Answer {
+        override fun yes() { accepted = true }
+    })
+    if (accepted) transaction { Orders.deleteAll() }
+}
+fun two(service: Service) {
+    var accepted = false
+    service.ask(object : Answer {
+        override fun yes() { accepted = true }
+        override fun no() { accepted = false }
+    })
+    if (accepted) transaction { Orders.deleteAll() }
+}
+"#,
+    );
+    let end = ": DELETE FROM orders";
+    assert_eq!(
+        all,
+        [
+            format!("one: service.ask() of line 7 runs its function{end}"),
+            format!("two: accepted, which an object changes{end}"),
+        ]
+    );
+}
+
+#[test]
+fn an_extension_in_a_class_gets_the_nearest_object() {
+    let all = sent(
+        r#"
+class Seat(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Seat>(Customers)
+    var name by Customers.name
+}
+class Seats {
+    fun change(id: Int, dto: Dto) = transaction { Seat.findById(id)?.apply { fill(dto) } }
+    private fun Seat.fill(dto: Dto) { name = dto.name }
+}
+"#,
+    );
+    let last = "UPDATE customers SET \"name\"=? WHERE id = ?";
+    assert!(
+        all.iter()
+            .any(|l| l.starts_with("Seats.change: ") && l.ends_with(last)),
+        "{all:#?}"
+    );
+}
+
+#[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(
         r#"

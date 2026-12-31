@@ -3158,6 +3158,30 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         found.collect()
     }
 
+    /// An `object : Answer { ... }` with several functions changes variables around it
+    /// whenever somebody calls them.
+    fn changed_elsewhere(&mut self, span: Span, scope: &Rc<Scope<'p, L::Part>>) {
+        let types = scope.file.types.iter();
+        let own = types.filter(|t| t.span == span && t.name.starts_with("object "));
+        let mut names = BTreeSet::new();
+        for body in own
+            .flat_map(|t| &t.functions)
+            .filter_map(|f| f.body.as_ref())
+        {
+            assigned(body, &mut names);
+        }
+        for name in names {
+            if let Some((s, old)) = Self::variable(name, scope) {
+                let text = format!("{name}, which an object changes");
+                let new = match self.is_part(&old) {
+                    true => unknown(text),
+                    false => symbol(text),
+                };
+                s.vars.borrow_mut().insert(name.into(), new);
+            }
+        }
+    }
+
     /// The variables that a function changes, with what they are worth.
     pub fn assigned_in(
         &self,
@@ -3924,7 +3948,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                 self.stmt(stmt, scope);
                 Value::Unit
             }
-            ExprKind::Unknown(what) => unknown(what),
+            ExprKind::Unknown(what) => {
+                if L::CALLS_FIELDS && what == "object literal" {
+                    self.changed_elsewhere(expr.span, scope);
+                }
+                unknown(what)
+            }
         }
     }
 
@@ -4596,8 +4625,23 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
                     if let Some(callee) = own.filter(|c| L::accepts(self, c, &args)) {
                         let this = Some(Value::Object(o));
                         // An extension that is a member of the class around it.
-                        if callee.function.receiver.is_none() {
+                        let Some(of) = &callee.function.receiver else {
                             return self.call(callee, this, args);
+                        };
+                        // `order.apply { fill(data) }`, where the class has `Order.fill`.
+                        if L::CALLS_FIELDS {
+                            let mut near = scope.chain().filter_map(|s| s.this.clone());
+                            let this = near.find(|v| match v {
+                                Value::Object(o) => {
+                                    let mut all = self.names.lineage(o.ty).into_iter();
+                                    all.any(|t| t.decl.name == last(&of.name))
+                                }
+                                Value::Part(_) => true,
+                                _ => false,
+                            });
+                            if this.is_some() {
+                                return self.call(callee, this, args);
+                            }
                         }
                     } else {
                         // `maybe(id)` in an extension, for another one of the same object.
