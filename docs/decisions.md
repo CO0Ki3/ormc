@@ -779,3 +779,58 @@ because of such a limit.
 
 293 of the 296 repositories take less than four minutes, and 282 less than one minute and one
 gigabyte. Of the twelve that take longer than a minute, eight have more than 100 MB of code.
+
+## jOOQ
+
+jOOQ writes SQL in Java, so its IR in `jooq/query.rs` is SQL as well: fields, conditions, tables and
+the clauses of a query, each with its condition. `lower.rs` does what jOOQ does while it renders, and
+a `Dialect` has what the databases spell differently. The tree is not that of Hibernate, since jOOQ
+turns some queries into others: in MySQL, a subquery with `limit` gets another one around it, and
+`returning` becomes a second query.
+
+- **Every rule was asked from jOOQ.** `tests/jooq` runs the real one with a connection that answers
+  everything. It showed again and again that what everybody knows is wrong. `noField()` is `null` as
+  a value, and is not there at all in `set`, `group by` and `order by`.
+- **Tables come from three places**: the generated classes, then files with SQL, then only the name
+  of the constant. The build makes the classes, so 148 of 267 repositories do not have them. A table by
+  its name has no columns, so `selectFrom` is a hole then, and `select ORDERS.ID` is not.
+- **A file with SQL is only read for facts.** `schema.rs` knows `create`, `alter`, `drop` and
+  `rename`, and skips the rest. Rows and defaults can hold secrets, so nothing of them is kept.
+- **A type decides over a cast.** PostgreSQL gets `cast(? as uuid)` and `cast(? as timestamp(6))`, but
+  `?` for a number or a text. So `types.rs` knows what the code says about a type, from
+  `SQLDataType.UUID` to the class of a parameter.
+- **What the code calls a value is one.** For `void drop(Long id)` it does not matter that nobody
+  understands what the caller gives. That is so for the parameters, variables and results that
+  have a type. Everything else that is unknown could be a field or a condition, and is a hole.
+
+### What was wrong without a word
+
+Of the first 40 understood queries, two had `owner = (true)`. A function had thrown an error, that
+case was dropped from the value, and what was left for it looked like nothing. `(true)` was in 802
+lines for 60 repositories, from this, from `noField()`, and from values of unknown columns. Now a
+case without a value is a hole, and what a function rules out by an error counts after its call.
+
+That made a new mistake: 19 statements were gone. A helper ran two queries, both results were
+called `the result of line 41`, and since the first one was there, the second could not be null. It is
+the rule from Drizzle again: **a name in a condition has to stand for one thing.** Each result
+has its own name now, and so has each question about a map. Because nobody can be sure that
+there are no others, **a statement is never dropped for what the code before it says**. If that
+rules out all of its cases, it is reported without it.
+
+Other mistakes that comparing two runs, or reading what is missing, has shown:
+
+- a function in the field of an object that nobody calls was not followed,
+- `between ?, ... and ?`, since a list of unknown length went into the first `?` of a text,
+- `DSL` was taken for a table in files with `import static shop.Tables.*`,
+- a context that comes from a wrapper of the program: through a lambda, a method of an interface that
+  can have any name, or a variable of which only the type says it. Only a context has `selectFrom`, so
+  whatever has it is one,
+- `map.get(key)` was null for a key that a loop had put there,
+- `record.reset(ORDERS.ID)`, which takes back what was set.
+
+In 267 public repositories it finds 55,400 queries outside of tests and understands 78% of them in
+full, or 72% if every repository counts the same. That is less than for the other ORMs. If every
+repository counts the same, the most common reason is a table that is only a name, so nobody knows
+its columns: the build makes the classes, and not every repository has files with SQL instead. Next
+are functions with too many conditions or too much code. By the number of queries it is a text of
+SQL that many conditions decide, and four of five of those are in one repository.

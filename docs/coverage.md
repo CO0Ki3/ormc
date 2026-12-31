@@ -7,6 +7,7 @@ The [README](../README.md#how-far-to-trust-it) has the short version.
 - [SQLAlchemy](#sqlalchemy)
 - [GORM](#gorm)
 - [Drizzle](#drizzle)
+- [jOOQ](#jooq)
 
 A **hole** is a part of a statement that ormc did not understand. It looks like
 `/* unknown: ... */`, with the reason below the statement. A query is **understood in full** if
@@ -365,3 +366,84 @@ If the `package.json` asks for a version before 0.33 or for 1.0, the report says
   to follow. Of 15 others, 5 were parts of another query and 10 were missing.
 - 282 of the repositories take less than a minute and a gigabyte. Those that take longer have
   up to 5 GB, and most of them more than 100 MB of code.
+
+## jOOQ
+
+### What it reports
+
+The queries of jOOQ 3.19 in Java and Kotlin, for MySQL and PostgreSQL: `select`, `insert`, `update`
+and `delete` with their clauses, texts of SQL, what `store()`, `insert()`, `update()`, `delete()` and
+`refresh()` of a record send, batches, and what is in a transaction. A program can have JPA next to
+it, and gets both reports.
+
+The tables are those of the generated classes. If these are not in the repository, ormc takes the
+tables from `create table` and `alter table` in the `.sql` files, in the order of their names, and a
+constant such as `ORDERS.BUYER_ID` by its name. It keeps names, types and keys from these files, and
+nothing else. Of 267 public repositories 119 have the classes, 115 only files with SQL, and 33
+neither.
+
+### What it assumes
+
+- **A table without a class has no schema.** jOOQ usually writes one in front of it. The report says
+  so at its top.
+- **A type that nobody says needs no cast.** PostgreSQL gets `cast(? as uuid)` for some types. If
+  neither a class nor a file with SQL has the type of a column, the cast is not there.
+- **The database is the one in the code** if that only names MySQL or only PostgreSQL, whatever
+  `--database` says. For another one, such as H2, the report has a line at its top.
+- **The settings of the closest file count**: those for schemas, quotes and the case of names.
+- **A list whose length is not known** is written as `?, ...`, and the name that jOOQ makes up for a
+  subquery, such as `alias_30260683`, as `alias_1`.
+- **A batch has `?` for its values.** jOOQ writes some of these into the text.
+- **`insert`, `update` and `store` of a record** write the columns that the code has set.
+- **A query that goes to code without source** is sent there. The statement has a hole at its end,
+  since that code can change it.
+- **Comments and line breaks** of a text of SQL are not shown.
+
+### Left out
+
+As a hole, with its reason:
+
+- `merge into`, and `on duplicate key update` with more than one key in PostgreSQL,
+- `multiset`, joins along `ORDERS.customers()`, `ORDERS.where(...)` as a table, and
+  `distinct on` in MySQL,
+- `create table` and all else that changes tables, and the methods of generated DAOs,
+- the columns of `selectFrom(ORDERS)` if neither a class nor a file with SQL has the table,
+- a text of SQL that more than six conditions decide, unless its pieces have their own values,
+- a query or a record that a function gets from outside and sends.
+
+With a line at the top of the report: a `VisitListener` or `RecordListener`, `withRenderMapping`,
+`withStatementType`, optimistic locking and the other settings that change statements.
+
+Without a word:
+
+- a query of which the code takes the text with `getSQL()`, to send it on its own,
+- classes without a name that have more than one method,
+- what a converter or a binding of a column writes instead of `?`,
+- queries behind jOOQ, such as those of a trigger.
+
+### How it was checked
+
+- [tests/jooq](../tests/jooq) calls 168 functions on a real jOOQ 3.19 for MySQL and 172 for
+  PostgreSQL. For 162 and 167 of them ormc predicts the same statements, to the last character:
+  497 of 505 and 508 of 515 statements. It reports the others as not understood. The functions
+  of the shop are compared a second time without the generated classes, with tables from migrations.
+- In 267 public repositories it finds about 55,400 queries outside of tests, in 252 of them, and
+  understands 78% in full, or 72% if every repository counts the same. One repository has 38% of the
+  queries, and without it 76% are understood. The work was based on these repositories, so expect
+  less from others. What is left are mostly tables whose columns
+  nobody knows, functions with too many conditions, and texts of SQL that many conditions decide.
+- Of 40 understood queries drawn at random and compared with their source by the model that wrote
+  the code, 38 were right. After the fixes, 39 of 40 others were, and 11 of 12 that only the last
+  changes had made understood. All of these mistakes are fixed, and the two in the first sample had one
+  cause, which was in hundreds of other statements as well. There will be others.
+- A script with regular expressions finds 21,300 calls such as `dsl.select(` in functions outside of
+  tests. 94.6% are in a function with a query in the report, and another 2.0% in a file of which ormc
+  says that it could not read or follow all of it, or are only asked for their text. Of 24 of the
+  others, 3 were missing without a word, and one of them is found now. The rest were in files that
+  could not be read, which the report names, or parts of a query that is sent elsewhere or never.
+- A SQL parser reads what ormc understands in full, for both databases and without the four largest
+  repositories. Of 50,900 statements it cannot read 125: texts of SQL for another database than the
+  one that was asked for, and a few that jOOQ writes in the same way.
+- The report for 522 repositories with Hibernate is the same as before in 517. The other 5 use jOOQ as
+  well, and got its queries in addition.
+- All repositories together take 7 minutes of processor time, and the slowest one 126 seconds.

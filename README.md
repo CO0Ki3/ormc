@@ -86,6 +86,7 @@ ormc is early: it works on real projects, but it does not understand everything 
 | Language | ORM | Writes what this version sends | |
 | --- | --- | --- | --- |
 | Java, Kotlin | Hibernate, with Spring Data, QueryDSL, JPQL, criteria and native SQL | 6.6 | works |
+| Java, Kotlin | jOOQ, also with tables from migrations | 3.19 | works |
 | Python | SQLAlchemy, also with SQLModel and Flask-SQLAlchemy | 2.0 | works |
 | Go | GORM | 1.31 | works |
 | TypeScript, JavaScript | Drizzle | 0.45 | works |
@@ -96,16 +97,18 @@ All of them are for MySQL and PostgreSQL, and Drizzle for SQLite too.
 
 ormc is compared with what the real ORMs send, and was run on public repositories:
 
-| | Hibernate 6.6 | SQLAlchemy 2.0 | GORM 1.31 | Drizzle 0.45 |
-| --- | --- | --- | --- | --- |
-| Recorded from the real ORM, and predicted | 1,760 of 1,764 queries, 1,382 of 1,489 calls such as `save` | 445 of 459 | 326 of 333 | 135 of 135 |
-| Queries in public repositories | 26,000 in 522 | 74,500 in 288 | 85,800 in 248 | 309,000 in 293 |
-| Understood in full | 86% | 90% | 89% | 91% |
-| Random ones that were right | 135 of 148 queries, 52 of 65 calls | 39 of 44 | 41 of 46 | 49 of 50 |
+| | Hibernate 6.6 | SQLAlchemy 2.0 | GORM 1.31 | Drizzle 0.45 | jOOQ 3.19 |
+| --- | --- | --- | --- | --- | --- |
+| Recorded from the real ORM, and predicted | 1,760 of 1,764 queries, 1,382 of 1,489 calls such as `save` | 445 of 459 | 326 of 333 | 135 of 135 | 497 of 505 |
+| Queries in public repositories | 26,000 in 522 | 74,500 in 288 | 85,800 in 248 | 309,000 in 293 | 55,400 in 252 |
+| Understood in full | 86% | 90% | 89% | 91% | 78% |
+| Random ones that were right | 135 of 148 queries, 52 of 65 calls | 39 of 44 | 41 of 46 | 49 of 50 | 77 of 80 |
 
 The recorded numbers are for MySQL. What was not predicted there is reported as not understood.
 The mistakes in the random ones are fixed, but there will be others. Of the queries in Python, 40%
-are in one repository. Without it, 85% are understood.
+are in one repository. Without it, 85% are understood. With jOOQ it is 38% in one, and 76%
+without it. More than half of the repositories with jOOQ do not have the classes that it generates,
+and 33 of 267 have no other file with the tables.
 
 - **What ormc does not understand, it says**: the statement has a part like
   `/* unknown: ... */`, with the reason below it.
@@ -190,7 +193,7 @@ From this ormc prints one statement, with both conditions below it. Every
 
 | | |
 | --- | --- |
-| Next | [jOOQ](https://github.com/CO0Ki3/ormc/issues/22), [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |
+| Next | [Exposed](https://github.com/CO0Ki3/ormc/issues/23), [MyBatis-Plus](https://github.com/CO0Ki3/ormc/issues/24) and [MyBatis](https://github.com/CO0Ki3/ormc/issues/25) |
 
 ## Related projects
 
