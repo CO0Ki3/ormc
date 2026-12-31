@@ -122,4 +122,30 @@ public class Records {
         });
         dsl.transactionResult(c -> c.dsl().selectOne().fetchOne());
     }
+
+    public void taken(String known) {
+        var order = dsl.newRecord(ORDERS);
+        order.setStatus("new");
+        order.setBuyerId(1L);
+        order.setId(5L);
+        order.reset(ORDERS.ID);
+        order.insert();
+        var other = dsl.newRecord(ORDERS);
+        other.setStatus("new");
+        other.setBuyerId(1L);
+        if (known != null) {
+            other.reset(ORDERS.BUYER_ID);
+        }
+        other.insert();
+        var last = dsl.newRecord(ORDERS);
+        last.setStatus("new");
+        last.reset();
+        last.setBuyerId(2L);
+        last.insert();
+        var marked = dsl.newRecord(ORDERS);
+        marked.setStatus("new");
+        marked.setBuyerId(1L);
+        marked.changed(ORDERS.STATUS, false);
+        marked.insert();
+    }
 }

@@ -719,6 +719,10 @@ impl<'p> Library<'p> for Jooq<'p> {
         if !direct && file.imports.iter().any(has_own) {
             return None;
         }
+        // Another star has these, such as `import org.jooq.*`.
+        if !direct && (member == "DSL" || Type::of_class(member).is_some()) {
+            return None;
+        }
         let import = file.imports.iter().find(|i| named(i))?;
         if is_library(&import.path) {
             return None;
@@ -1229,6 +1233,9 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     pub fn table(&self, table: Rc<Table>) -> V<'p> {
         if !table.has_class {
             self.library.asked.has_other_table.set(true);
+        }
+        if table.columns.is_empty() {
+            self.library.asked.has_open_types.set(true);
         }
         expr(Expr::Table(super::query::Source { table, alias: None }))
     }

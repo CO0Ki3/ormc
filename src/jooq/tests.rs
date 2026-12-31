@@ -423,10 +423,11 @@ fn the_report_says_what_can_change_all_statements() {
     };
     let schema = "The classes that jOOQ generates are not among the files";
     assert!(about("")[0].starts_with(schema));
-    assert_eq!(about(".withRenderSchema(false)"), [""; 0]);
+    let found = about(".withRenderSchema(false)");
+    assert!(found.len() == 1 && found[0].starts_with("Of some tables only the names"));
     let found = about(".withRenderSchema(false).withStatementType(StatementType.STATIC_STATEMENT)");
     assert!(
-        found[0].contains("does not follow `withStatementType` (Orders.java:4)"),
+        found[1].contains("does not follow `withStatementType` (Orders.java:4)"),
         "{found:?}"
     );
 }

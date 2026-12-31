@@ -84,6 +84,8 @@ pub fn is_other(sent: &Sent, program: &Program) -> bool {
 pub struct Asked {
     /// Whether a query has a table that no class describes.
     has_other_table: Cell<bool>,
+    /// Whether it has one of which not even a file with SQL says the types.
+    has_open_types: Cell<bool>,
 }
 
 fn about(program: &Program, asked: &Asked) -> Vec<String> {
@@ -100,6 +102,13 @@ fn about(program: &Program, asked: &Asked) -> Vec<String> {
             "The classes that jOOQ generates are not among the files{some}. jOOQ \
              usually writes the schema in front of such a table, and here it is missing."
         ));
+    }
+    if asked.has_open_types.get() {
+        lines.push(
+            "Of some tables only the names are in the files. PostgreSQL gets casts such as \
+             `cast(? as uuid)` for some types, and these can be missing for their columns."
+                .into(),
+        );
     }
     if !settings.others.is_empty() && render.dialect.is_none() {
         lines.push(format!(

@@ -595,6 +595,10 @@ select 1 as "one"
 -- Records.ofObject
 insert into "customers" ("email") values (?) returning "customers"."id"
 insert into "customers" ("name", "email") values (?, ?) returning "customers"."id"
+-- Records.taken
+insert into "orders" ("buyer_id") values (?) returning "orders"."id"
+insert into "orders" ("buyer_id", "status") values (?, ?) returning "orders"."id"
+insert into "orders" ("status") values (?) returning "orders"."id"
 -- Records.updated
 delete from "customers" where "customers"."id" = ?
 select "customers"."id", "customers"."name", "customers"."email", "customers"."active" from "customers" where "customers"."id" = ?

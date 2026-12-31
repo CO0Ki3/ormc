@@ -115,6 +115,25 @@ impl<'p> Record<'p> {
 }
 
 impl<'p> Interpreter<'p, Jooq<'p>> {
+    /// Forgets what the code has set, for one field or for all of them.
+    fn take_back(&mut self, record: &Rc<Record<'p>>, field: Option<&V<'p>>) {
+        let field = field.map(|v| self.to_expr(v));
+        if field
+            .as_ref()
+            .is_some_and(|e| !matches!(e, Expr::Column(..)))
+        {
+            record.open("which field reset() takes".into());
+            return;
+        }
+        let left = self.path.clone().negate();
+        let mut state = record.state.borrow_mut();
+        let is_it = |column: &Expr| field.as_ref().is_none_or(|e| e == column);
+        for (guard, _, _) in state.set.iter_mut().filter(|(_, column, _)| is_it(column)) {
+            *guard = guard.clone().and(left.clone());
+        }
+        state.set.retain(|(guard, ..)| guard.possible());
+    }
+
     /// A row of a table as its record.
     pub fn row(&self, source: Source, span: Span, nullable: bool) -> V<'p> {
         let text = match nullable {
@@ -378,17 +397,27 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                 new.state.borrow_mut().stored = Guard::NEVER;
                 Value::Part(Part::Record(Rc::new(new)))
             }
-            (
-                "attach"
-                | "detach"
-                | "reset"
-                | "changed"
-                | "touched"
-                | "resetChangedOnNotNull"
-                | "original"
-                | "configuration",
-                _,
-            ) => Value::Unit,
+            ("attach" | "detach" | "original" | "configuration", _) => Value::Unit,
+            ("changed" | "touched" | "modified", None) => {
+                symbol(format!("{}.{name}()", record.text))
+            }
+            // What was set is as if nobody had set it.
+            ("reset", first) => {
+                self.take_back(record, first.as_ref());
+                Value::Unit
+            }
+            ("changed" | "touched", Some(value)) if is_false(&value) => {
+                self.take_back(record, None);
+                Value::Unit
+            }
+            ("changed" | "touched", first) if args.get(1).is_some_and(|(_, v)| is_false(v)) => {
+                self.take_back(record, first.as_ref());
+                Value::Unit
+            }
+            ("changed" | "touched" | "resetChangedOnNotNull" | "resetTouchedOnNotNull", _) => {
+                record.open(format!("which columns {name}() marks"));
+                Value::Unit
+            }
             (
                 "key" | "intoMap" | "intoArray" | "size" | "fields" | "toString" | "hashCode"
                 | "equals" | "getTable" | "valuesRow" | "fieldsRow",
@@ -704,6 +733,14 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         self.count_result(span);
         self.send_unknown(&format!("{name}() of a generated DAO"), span);
         Some(symbol(self.result_of(span)))
+    }
+}
+
+fn is_false(value: &V) -> bool {
+    use crate::program::Literal;
+    match value {
+        Value::Bool(guard) => *guard == Guard::NEVER,
+        value => matches!(value, Value::Literal(Literal::Bool(false))),
     }
 }
 
