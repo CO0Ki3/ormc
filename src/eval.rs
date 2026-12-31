@@ -564,6 +564,13 @@ pub trait Library<'p>: Sized {
     /// is something that it can change.
     fn may_change(_me: &mut Interpreter<'p, Self>, _this: &Val<'p, Self>, _name: &str) {}
 
+    /// Whether reading a property can send a query, and which ones do.
+    const LOADS: bool = false;
+
+    fn loads(_me: &Interpreter<'p, Self>, _object: &Object<'p, Self::Part>, _name: &str) -> bool {
+        false
+    }
+
     /// Whether a function that needs no default values comes before one that does.
     const EXACT: bool = false;
 
@@ -3492,7 +3499,16 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let old = object.fields.borrow().get(name).cloned();
         let old = match old {
             None if L::FIELDS && !self.is_always(object) => {
-                Some(self.member(&Value::Object(object.clone()), name))
+                let one = Value::Object(object.clone());
+                let is_there = self.is_null(&one).negate();
+                if L::LOADS && is_there.and(self.path.clone().negate()) == Guard::NEVER {
+                    None
+                } else if L::LOADS && L::loads(self, object, name) {
+                    // To read the old value would send a query, which the code does not do.
+                    return;
+                } else {
+                    Some(self.member(&one, name))
+                }
             }
             old => old,
         };

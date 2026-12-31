@@ -7,7 +7,7 @@
 //! - `objects` has the DAO: objects that load and write themselves.
 //! - `kotlin` has lists, maps and texts, as far as parts of queries are in them.
 
-use super::entities::Entities;
+use super::entities::{Entities, Property};
 use super::query::{Expr, Query, Source, hole, join};
 use super::tables::{Table, Tables, hide_own_types, imports_exposed};
 use super::{Asked, LAST_OLD, NEWEST, Statement, Version};
@@ -245,6 +245,15 @@ impl<'p> Library<'p> for Exposed<'p> {
     const SUPER_IS_OWN: bool = true;
     const OUTLIVES: bool = true;
     const EXACT: bool = true;
+    const LOADS: bool = true;
+
+    fn loads(me: &Interpreter<'p, Self>, object: &Object<'p, Part<'p>>, name: &str) -> bool {
+        let entity = me.library.entities.of_object(object.ty.id);
+        let entity = entity.map(|entity| &me.library.entities.all[entity]);
+        entity
+            .and_then(|entity| entity.properties.get(name))
+            .is_some_and(|property| !matches!(property, Property::Column(_)))
+    }
 
     fn is_a(part: &Part<'p>, ty: &str) -> bool {
         match part {

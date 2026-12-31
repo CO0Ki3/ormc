@@ -1005,6 +1005,13 @@ impl<'p> Interpreter<'p, Exposed<'p>> {
         }
         let null = match value {
             Value::Null => Guard::ALWAYS,
+            // `buyer = Customer.findById(id)!!`
+            Value::Object(_)
+                if matches!(&column, Expr::Column(source, at)
+                    if !source.table.columns[*at].nullable) =>
+            {
+                Guard::NEVER
+            }
             Value::Object(_) => self.is_null(value),
             value => self.null_of(value, &column),
         };

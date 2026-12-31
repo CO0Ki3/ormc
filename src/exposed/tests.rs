@@ -1344,6 +1344,36 @@ fun local() {
     assert!(all.contains(&sell), "{all:#?}");
 }
 
+/// The report had a query for the old one.
+#[test]
+fn a_new_relation_does_not_load_the_old_one() {
+    let all = sent(
+        r#"
+class Buyer(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Buyer>(Customers)
+}
+class Order(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Order>(Orders)
+    var buyer by Buyer referencedOn Orders.buyer
+}
+fun change(id: Int, open: Boolean) = transaction {
+    val who = Buyer.findById(id) ?: error("nobody")
+    val order = Order.find { Orders.id eq id }.firstOrNull() ?: error("nothing")
+    order.buyer = who
+}
+fun maybe(order: Order, who: Buyer, open: Boolean) = transaction { if (open) order.buyer = who }
+"#,
+    );
+    let update = "UPDATE orders SET buyer_id=? WHERE id = ?";
+    let loads = all.iter().filter(|l| l.contains("FROM customers")).count();
+    assert_eq!((all.len(), loads), (4, 1), "{all:#?}");
+    assert_eq!(
+        all.iter().filter(|l| l.ends_with(update)).count(),
+        2,
+        "{all:#?}"
+    );
+}
+
 #[test]
 fn super_is_the_function_of_exposed() {
     let all = sent(
