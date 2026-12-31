@@ -51,6 +51,34 @@ pub fn find(program: &Program) -> (Vec<Sent>, Vec<String>) {
     (sent, about)
 }
 
+/// Whether another ORM only says that it does not understand something in a file that uses
+/// jOOQ and nothing else. Both have methods such as `fetch()`.
+pub fn is_other(sent: &Sent, program: &Program) -> bool {
+    let Some(file) = program.files.get(sent.span.file.0 as usize) else {
+        return false;
+    };
+    let uses = |starts: &[&str]| {
+        let mut all = file.imports.iter();
+        all.any(|i| starts.iter().any(|start| i.path.starts_with(start)))
+    };
+    let others = [
+        "jakarta.persistence",
+        "javax.persistence",
+        "org.hibernate",
+        "com.querydsl",
+        "org.springframework.data.jpa",
+    ];
+    if !uses(&["org.jooq"]) || uses(&others) || sent.query.call().is_some() {
+        return false;
+    }
+    let sql = sent
+        .query
+        .write(&BTreeSet::new(), report::Dialect::MySql)
+        .sql;
+    // The hole is all that there is.
+    sql.starts_with("/* unknown: ") && sql.ends_with(" */") && sql.matches("*/").count() == 1
+}
+
 /// What is only known once all code was followed.
 #[derive(Default)]
 pub struct Asked {

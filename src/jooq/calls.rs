@@ -20,7 +20,7 @@ use crate::program::{
     UnaryOp,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod context;
@@ -54,6 +54,8 @@ pub struct Jooq<'p> {
     filled: HashMap<usize, Vec<V<'p>>>,
     /// Queries that are a table without a name, which gets a number then.
     nameless: RefCell<Vec<usize>>,
+    /// The packages that jOOQ has generated.
+    generated: HashSet<String>,
     /// How many elements stand for an unknown number. Only for tests.
     repeat: Option<usize>,
 }
@@ -170,8 +172,13 @@ fn uses_jooq(file: &File) -> bool {
     file.imports.iter().any(|i| is_own(&i.path))
 }
 
-/// Whether jOOQ has generated the file, so that nobody has to follow what is in it.
-fn is_generated(file: &File) -> bool {
+/// Whether a package is one of jOOQ itself. What somebody generates can have such a name too.
+fn is_library(path: &str) -> bool {
+    path.starts_with("org.jooq") && !is_generated_path(path)
+}
+
+/// Whether jOOQ has generated the class in the file.
+fn has_generated(file: &File) -> bool {
     let is_own = |decl: &TypeDecl| {
         let mut supers = decl.supers.iter();
         is_table(decl)
@@ -179,11 +186,21 @@ fn is_generated(file: &File) -> bool {
             || supers.any(|s| {
                 matches!(
                     last(&s.name),
-                    "SchemaImpl" | "CatalogImpl" | "EnumType" | "DAOImpl"
+                    "SchemaImpl" | "CatalogImpl" | "EnumType" | "DAOImpl" | "AbstractSpringDAOImpl"
                 )
             })
     };
     file.types.iter().any(is_own)
+}
+
+/// The packages with what jOOQ has generated, without `tables` and the like behind them.
+fn generated_packages(program: &Program) -> HashSet<String> {
+    let tables = program
+        .files
+        .iter()
+        .filter(|f| f.types.iter().any(is_table));
+    let packages = tables.filter_map(|f| f.package.strip_suffix(".tables"));
+    packages.map(String::from).collect()
 }
 
 impl<'p> Jooq<'p> {
@@ -202,6 +219,7 @@ impl<'p> Jooq<'p> {
             types: RefCell::default(),
             filled: HashMap::new(),
             nameless: RefCell::default(),
+            generated: generated_packages(program),
             repeat,
         }
     }
@@ -215,21 +233,22 @@ impl<'p> Library<'p> for Jooq<'p> {
     const FIELDS: bool = true;
     const ASKS_NULL: bool = false;
     const LEFTOVERS: bool = true;
+    const CAPITALS: bool = true;
 
     fn reads(file: &File) -> bool {
         file.path.ends_with(".java") || file.path.ends_with(".kt")
     }
 
-    fn relevant(_me: &Interpreter<'p, Self>, file: &'p File) -> bool {
-        uses_jooq(file) && !is_generated(file)
+    fn relevant(me: &Interpreter<'p, Self>, file: &'p File) -> bool {
+        uses_jooq(file) && !me.library.is_generated(file)
     }
 
-    fn can_send(_me: &Interpreter<'p, Self>, file: &File, _function: &Function) -> bool {
-        !is_generated(file)
+    fn can_send(me: &Interpreter<'p, Self>, file: &File, _function: &Function) -> bool {
+        !me.library.is_generated(file)
     }
 
     fn is_aside(me: &Interpreter<'p, Self>, file: &'p File, _own: bool) -> bool {
-        !me.is_relevant(file) && !is_generated(file)
+        !me.is_relevant(file) && !me.library.is_generated(file)
     }
 
     fn is_specific(me: &Interpreter<'p, Self>, value: &V<'p>) -> bool {
@@ -271,8 +290,8 @@ impl<'p> Library<'p> for Jooq<'p> {
             "Configuration" if imports("Configuration") => return Some(Value::Part(Part::Config)),
             _ => {}
         }
-        if let Some(table) = me.library.tables.of_record(name, file)
-            && name.ends_with("Record")
+        if name.ends_with("Record")
+            && let Some(table) = me.record_table(name, file)
         {
             let record = Record::given(table, text, Self::nullable(file, ty));
             return Some(Value::Part(Part::Record(Rc::new(record))));
@@ -286,7 +305,7 @@ impl<'p> Library<'p> for Jooq<'p> {
         let is_open = parts.any(|name| PARTS.contains(&name) && imports(name));
         // A generated table can have any other name.
         let is_table = || me.library.tables.of_class(name, file).is_some() && uses_jooq(file);
-        (is_open || is_table()).then(|| unknown(format!("{text}, which comes from the caller")))
+        (is_open || is_table()).then(|| me.open(format!("{text}, which comes from the caller")))
     }
 
     fn nullable(file: &File, ty: &TypeRef) -> bool {
@@ -340,7 +359,9 @@ impl<'p> Library<'p> for Jooq<'p> {
 
     fn is_part(part: &Part<'p>) -> bool {
         match part {
-            Part::Context | Part::Config | Part::Text(_) | Part::Building(_) => false,
+            Part::Context | Part::Config | Part::Text(_) | Part::Building(_) | Part::Record(_) => {
+                false
+            }
             Part::Each(each) => match &each.item {
                 Value::Part(part) => Self::is_part(part),
                 Value::Unknown(_) | Value::Function(_) => true,
@@ -398,6 +419,51 @@ impl<'p> Library<'p> for Jooq<'p> {
             }
             _ => None,
         }
+    }
+
+    /// Something that is not understood is a value like any other here. A text keeps the
+    /// pieces around it.
+    fn binary(
+        me: &mut Interpreter<'p, Self>,
+        op: BinaryOp,
+        left: &V<'p>,
+        right: &V<'p>,
+    ) -> Option<V<'p>> {
+        let is_open = |v: &V<'p>| matches!(v, Value::Unknown(_));
+        if !is_open(left) && !is_open(right) {
+            return None;
+        }
+        if op == BinaryOp::Add
+            && let Some(text) = me.joined_text(&[left.clone(), right.clone()])
+        {
+            return Some(text);
+        }
+        if me.is_expr(left) || me.is_expr(right) {
+            return None;
+        }
+        let (a, b) = (me.as_value(left), me.as_value(right));
+        let (x, y) = (me.text(&a), me.text(&b));
+        let sign = match op {
+            BinaryOp::Eq => return Some(Value::Bool(me.equal(&a, &b))),
+            BinaryOp::Ne => return Some(Value::Bool(me.equal(&a, &b).negate())),
+            BinaryOp::Add => "+",
+            BinaryOp::Sub => "-",
+            BinaryOp::Mul => "*",
+            BinaryOp::Div => "/",
+            BinaryOp::Rem => "%",
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                let sign = match op {
+                    BinaryOp::Lt => "<",
+                    BinaryOp::Le => "<=",
+                    BinaryOp::Gt => ">",
+                    _ => ">=",
+                };
+                let test = crate::guard::Test::Holds(format!("{x} {sign} {y}"));
+                return Some(Value::Bool(Guard::atom(x, test)));
+            }
+            _ => return None,
+        };
+        Some(me.computed(format!("{x} {sign} {y}")))
     }
 
     fn unary(me: &mut Interpreter<'p, Self>, op: UnaryOp, part: &Part<'p>) -> Option<V<'p>> {
@@ -519,12 +585,14 @@ impl<'p> Library<'p> for Jooq<'p> {
         member: &str,
         direct: bool,
     ) -> Option<V<'p>> {
-        let named = |i: &crate::program::Import| match direct {
-            true => is_last(&i.path, member) && last(parent(&i.path)) == of,
-            false => i.wildcard && last(&i.path) == of,
+        // `import shop.tables.Orders.Companion.ORDERS` in Kotlin.
+        let whole = |path: &'p str| path.strip_suffix(".Companion").unwrap_or(path);
+        let named = |i: &'p crate::program::Import| match direct {
+            true => is_last(&i.path, member) && last(whole(parent(&i.path))) == of,
+            false => i.wildcard && last(whole(&i.path)) == of,
         };
         let import = file.imports.iter().find(|i| named(i))?;
-        if import.path.starts_with("org.jooq") {
+        if is_library(&import.path) {
             return None;
         }
         let is_constant = member.chars().all(|c| !c.is_lowercase());
@@ -578,8 +646,7 @@ impl<'p> Library<'p> for Jooq<'p> {
 
     /// `configuration.dsl()` and the like of an object that only its text tells.
     fn static_member(me: &mut Interpreter<'p, Self>, ty: &str, name: &str) -> Option<V<'p>> {
-        let place = me.place(Span::NOWHERE);
-        let file = me.file(place)?;
+        let file = me.near();
         let is_constant = name.chars().all(|c| !c.is_lowercase());
         if ty == "SQLDataType" {
             return Type::named(name).map(java::type_value);
@@ -600,16 +667,19 @@ impl<'p> Library<'p> for Jooq<'p> {
             return Some(me.table(table));
         }
         if is_constant && let Some(table) = me.library.tables.of_class(ty, file) {
-            return Some(me.table(table));
+            // A table that is an object has its columns right there.
+            let is_column =
+                table.column(name).is_some() && super::tables::upper(&table.name) != name;
+            let whole = me.table(table);
+            return Some(match (&whole, is_column) {
+                (Value::Part(part), true) => me.part_member(part, name),
+                _ => whole,
+            });
         }
         // A class of a table that is not there.
-        let is_missing = me.names.type_named(file, ty).is_none();
-        let is_imported = || {
-            let mut all = file.imports.iter();
-            all.any(|i| is_last(&i.path, ty) && is_generated_path(&i.path) && !i.wildcard)
-        };
-        if is_constant && is_missing && super::tables::camel(name) == ty && is_imported() {
-            let table = me.library.tables.guess(name);
+        if is_constant && me.is_missing_table(file, ty) {
+            let known = me.library.tables.of_constant(name, file);
+            let table = known.unwrap_or_else(|| me.library.tables.guess(name));
             return Some(me.table(table));
         }
         None
@@ -641,6 +711,49 @@ impl<'p> Library<'p> for Jooq<'p> {
         // Another class can have that name too.
         let ty = me.names.type_named(file, class)?;
         is_table(ty.decl).then(|| me.table(table))
+    }
+
+    /// A field of an object from outside can have changed, but not a column or a table.
+    fn object_member(
+        me: &mut Interpreter<'p, Self>,
+        object: &Object<'p, Part<'p>>,
+        name: &str,
+        _span: Span,
+    ) -> Option<V<'p>> {
+        if object.text == "this" || object.fields.borrow().contains_key(name) {
+            return None;
+        }
+        let (field, owner) = me.names.field(object.ty, name)?;
+        let ty = field.ty.as_ref().map_or("", |ty| last(&ty.name));
+        let init = field.init.as_ref()?;
+        let is_literal = matches!(init.kind, ExprKind::Literal(_));
+        let is_fixed = PARTS.contains(&ty)
+            || uses_jooq(owner.file) && !is_literal && Type::of_class(ty).is_none();
+        if !is_fixed || me.is_changed(field, owner.file) {
+            return None;
+        }
+        let value = me.field_value(field, owner.file, Some(owner), name);
+        let is_part = matches!(&value, Value::Part(Part::Expr(_)) | Value::List(_));
+        is_part.then_some(value)
+    }
+
+    /// What a function gives that says it is a context.
+    fn result(
+        _me: &mut Interpreter<'p, Self>,
+        callee: Callee<'p>,
+        value: V<'p>,
+        _text: impl FnOnce(&Interpreter<'p, Self>) -> String,
+    ) -> V<'p> {
+        let returns = callee.function.returns.as_ref();
+        let is_context = returns.is_some_and(|ty| last(&ty.name) == "DSLContext");
+        match value {
+            Value::Symbol(_) | Value::Unknown(_) | Value::Choice(_) | Value::Object(_)
+                if is_context =>
+            {
+                Value::Part(Part::Context)
+            }
+            value => value,
+        }
     }
 
     // ---- calls
@@ -705,7 +818,7 @@ impl<'p> Library<'p> for Jooq<'p> {
             _ if matches!(name, "dsl" | "ctx" | "create" | "dslContext") && args.is_empty() => {
                 Value::Part(Part::Context)
             }
-            _ => me.builtin(name, args, span),
+            _ => me.kotlin_call(name, args, span),
         }
     }
 
@@ -725,7 +838,7 @@ impl<'p> Library<'p> for Jooq<'p> {
         file: &'p File,
     ) -> Option<V<'p>> {
         if ty.ends_with("Record")
-            && let Some(table) = me.library.tables.of_record(ty, file)
+            && let Some(table) = me.record_table(ty, file)
         {
             return Some(me.new_record(table, args));
         }
@@ -861,6 +974,28 @@ impl<'p> Library<'p> for Jooq<'p> {
 }
 
 impl<'p> Jooq<'p> {
+    /// Whether jOOQ has generated the file, so that nobody has to follow what is in it.
+    fn is_generated(&self, file: &File) -> bool {
+        const PARTS: [&str; 9] = [
+            "tables", "routines", "keys", "indexes", "records", "daos", "pojos", "enums", "udt",
+        ];
+        let package = &*file.package;
+        let base = package.strip_suffix(".references").unwrap_or(package);
+        let base = base.strip_suffix(".tables").unwrap_or(base);
+        let inner = match PARTS.contains(&last(base)) {
+            true => parent(base),
+            false => base,
+        };
+        let inner = inner.strip_suffix(".tables").unwrap_or(inner);
+        let is_list = |t: &TypeDecl| {
+            let lists = ["Tables", "Keys", "Indexes", "Sequences", "Routines", "UDTs"];
+            lists.contains(&&*t.name)
+        };
+        has_generated(file)
+            || self.generated.contains(inner)
+                && (inner != package || file.types.iter().any(is_list))
+    }
+
     pub fn statement(&self, query: Query, is_batch: bool) -> Statement {
         let path = self.program.files.get(query.span.file.0 as usize);
         let render = self.settings.of(path.map_or("", |f| &f.path));
@@ -877,6 +1012,60 @@ impl<'p> Jooq<'p> {
 impl<'p> Interpreter<'p, Jooq<'p>> {
     pub fn file(&self, span: Span) -> Option<&'p File> {
         self.program.files.get(span.file.0 as usize)
+    }
+
+    /// Whether a file imports a class for a table that is not among the files. Another class can
+    /// have the same name.
+    fn is_missing_table(&self, file: &File, class: &str) -> bool {
+        let mut imports = file.imports.iter();
+        let import =
+            imports.find(|i| !i.wildcard && is_last(&i.path, class) && is_generated_path(&i.path));
+        import.is_some_and(|import| {
+            let found = self.names.type_named(file, class);
+            found.is_none_or(|ty| ty.file.package != parent(&import.path))
+        })
+    }
+
+    /// The table for a class of records. If that is not among the files, its name says it.
+    fn record_table(&self, class: &str, file: &File) -> Option<Rc<Table>> {
+        if let Some(table) = self.library.tables.of_record(class, file) {
+            return Some(table);
+        }
+        let mut imports = file.imports.iter();
+        let is_it = |path: &str| is_last(path, class) && path.contains(".records.");
+        if !imports.any(|i| !i.wildcard && is_it(&i.path)) {
+            return None;
+        }
+        let own = class.strip_suffix("Record")?;
+        // Some programs put a letter in front of all generated classes.
+        let short = own.strip_prefix(['J', 'Q', 'T']);
+        let short = short.filter(|rest| rest.starts_with(char::is_uppercase));
+        let known = short.and_then(|short| self.library.tables.of_class(short, file));
+        let snake = records::snake(short.filter(|_| own.starts_with('J')).unwrap_or(own));
+        Some(known.unwrap_or_else(|| self.library.tables.guess(&snake.to_uppercase())))
+    }
+
+    /// Whether a value is a field, a condition or the like, or can become one.
+    fn is_expr(&self, value: &V<'p>) -> bool {
+        match value {
+            Value::Part(part) => <Jooq as Library>::is_part(part),
+            Value::Unknown(why) => !java::is_value(why),
+            _ => false,
+        }
+    }
+
+    /// Something that is not understood as a value that is only known when the code runs.
+    pub fn as_value(&self, value: &V<'p>) -> V<'p> {
+        match value {
+            Value::Unknown(_) => symbol(self.text(value)),
+            value => value.clone(),
+        }
+    }
+
+    /// The file with the present statement, which is near to what its names mean.
+    pub fn near(&self) -> &'p File {
+        let file = self.file(self.place(Span::NOWHERE));
+        file.unwrap_or(&self.program.files[0])
     }
 
     pub fn table(&self, table: Rc<Table>) -> V<'p> {

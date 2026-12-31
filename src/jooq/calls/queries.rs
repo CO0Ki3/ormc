@@ -239,6 +239,10 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         if SENDS.contains(&name) {
             return self.send_with(id, name, args, span);
         }
+        // Of what is not understood as a whole nobody has to know the rest.
+        if self.library.queries[id].verb == Verb::Unknown {
+            return Value::Part(Part::Query(id));
+        }
         let first = args.first().map(|(_, v)| v.clone());
         let same = Value::Part(Part::Query(id));
         match (name, first) {
@@ -758,7 +762,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         if name == "fetchOne" && query.verb == Verb::Unknown && query.clauses.is_empty() {
             query = query.with(Kind::Hole("an empty query".into()));
         }
-        let table = self.record_table(&query);
+        let table = self.table_of(&query);
         let is_many = !is_single(name);
         let rows = self.send_query(query, span, is_many);
         // A function that gets the rows can send something as well.
@@ -827,7 +831,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     }
 
     /// The table whose records a query gives.
-    fn record_table(&self, query: &Query) -> Option<Source> {
+    fn table_of(&self, query: &Query) -> Option<Source> {
         let is_whole = !query.has_list() && query.verb == Verb::Select
             || query.clauses.iter().any(|c| match &c.kind {
                 Kind::Returning(all) => matches!(&all[..], [Expr::Fields(_)]),
@@ -856,7 +860,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     /// The rows of a query for which a loop asks.
     pub fn send_rows(&mut self, id: usize, span: Span) -> V<'p> {
         let query = (*self.query(id)).clone();
-        let table = self.record_table(&query);
+        let table = self.table_of(&query);
         self.send_query(query, span, true);
         match table {
             Some(table) => self.row(table, span, false),

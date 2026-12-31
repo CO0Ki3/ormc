@@ -323,6 +323,11 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             Value::Part(Part::Name(path)) => Expr::Name(path.clone(), Base::Rows.into()),
             value if self.is_text(value) => self.sql(value, &[], Base::Rows.into()),
+            // A table that is an object in Kotlin goes by its class.
+            Value::Type(class) => match self.library.tables.of_class(class, self.near()) {
+                Some(table) => self.to_expr(&self.table(table)),
+                None => self.clause(value, "the table"),
+            },
             value => self.clause(value, "the table"),
         }
     }

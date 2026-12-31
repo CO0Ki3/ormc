@@ -949,7 +949,8 @@ impl<'a> Lower<'a> {
         for piece in pieces {
             match piece {
                 Piece::Text(text) => out.text(text),
-                // A table is written out, as it stands behind `from` in most of them.
+                // A piece of the text that is not there.
+                Piece::Part(Expr::Nothing) => out,
                 Piece::Part(e) => out.add(self.field(e, at)),
             };
         }

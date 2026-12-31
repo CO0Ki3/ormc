@@ -96,6 +96,9 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             let pieces: Vec<&TextPiece> = rope.iter().map(|(_, piece)| piece).collect();
             return whole(read(&pieces, &values));
         }
+        if let Some(pieces) = read_guarded(&rope, &values) {
+            return whole(pieces);
+        }
         if atoms.len() > FORMS {
             return hole("a text that depends on too many conditions");
         }
@@ -153,6 +156,44 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
         }
     }
+}
+
+/// The same for pieces with conditions, if each piece has its own values: those with the same
+/// condition, one after the other.
+fn read_guarded(rope: &Rope, values: &[(Guard, Expr)]) -> Option<Vec<Piece>> {
+    let mut rest = values;
+    let mut out = vec![];
+    for (guard, piece) in rope {
+        let count = match piece {
+            TextPiece::Text(text) if text.contains('{') => return None,
+            // A quote that ends in another piece would hide its `?`.
+            TextPiece::Text(text) if text.matches('\'').count() % 2 == 1 => return None,
+            TextPiece::Text(text) => {
+                let marks: Vec<Expr> = vec![Expr::Default; text.matches('?').count()];
+                let own = read(&[piece], &marks);
+                own.iter().filter(|p| matches!(p, Piece::Part(_))).count()
+            }
+            TextPiece::Open(_) => 0,
+        };
+        let (own, after) = rest.split_at_checked(count)?;
+        rest = after;
+        if !own
+            .iter()
+            .all(|(g, e)| g == guard && !matches!(e, Expr::Each(_)))
+        {
+            return None;
+        }
+        let own: Vec<Expr> = own.iter().map(|(_, e)| e.clone()).collect();
+        let pieces = read(&[piece], &own);
+        match *guard {
+            Guard::ALWAYS => out.extend(pieces),
+            _ => {
+                let e = Expr::Sql(Rc::new(pieces), Base::Object.into());
+                out.push(Piece::Part(super::java::when(guard, e)));
+            }
+        }
+    }
+    rest.is_empty().then_some(out)
 }
 
 /// Puts values into the pieces of a text. `?` takes the next one, and `{1}` the second one.

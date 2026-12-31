@@ -214,7 +214,7 @@ impl Tables {
 /// Whether jOOQ has generated the class for a table.
 pub fn is_table(decl: &TypeDecl) -> bool {
     let mut supers = decl.supers.iter();
-    decl.kind == TypeKind::Class
+    matches!(decl.kind, TypeKind::Class | TypeKind::Object)
         && supers.any(|s| matches!(last(&s.name), "TableImpl" | "UpdatableTableImpl"))
 }
 
@@ -270,7 +270,9 @@ fn generated(decl: &TypeDecl, file: &File, names: &Names, keys: &Keys) -> Option
         let is_plain = f.params.is_empty() || args.get(1).is_some_and(is_null);
         is_plain.then(|| first_text(&args.first()?.value)).flatten()
     });
-    let name = own.into_iter().next()?;
+    // A class that somebody wrote in Kotlin has it behind the name of the superclass.
+    let above = || first_text(&decl.super_args.first()?.value);
+    let name = own.into_iter().next().or_else(above)?;
     let schema = schema_of(decl, file, names);
     let enum_type = |class: &str| enum_of(class, file, names);
     let fields = decl.fields.iter().filter(|f| is_field(f));
@@ -711,5 +713,5 @@ pub fn is_generated_path(path: &str) -> bool {
     let of = last(parent(path));
     let class = last(path);
     let has = |part: &str| path.split('.').any(|p| p == part);
-    of == "Tables" || class == "Tables" || has("tables") && !path.starts_with("org.jooq")
+    of == "Tables" || class == "Tables" || has("tables")
 }

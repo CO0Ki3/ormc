@@ -488,6 +488,10 @@ pub trait Library<'p>: Sized {
     /// Whether code has to write `this` for its members, and a name alone means none.
     const EXPLICIT: bool = false;
 
+    /// Whether objects have members in capitals, as in `table.STATUS`, where `table` is a field.
+    /// Otherwise that looks like a type in a package.
+    const CAPITALS: bool = false;
+
     /// Whether the library has to know this file at all.
     fn reads(_file: &File) -> bool {
         true
@@ -3670,10 +3674,18 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let first = path.split('.').next()?;
         let declared = || {
             let mut scopes = scope.chain();
+            let types =
+                std::iter::successors(scope.ty, |ty| ty.outer.map(|id| self.names.types[id]));
             scopes.any(|s| s.vars.borrow().contains_key(first))
+                || L::CAPITALS
+                    && (types
+                        .into_iter()
+                        .any(|ty| self.names.field(ty, first).is_some())
+                        || self.names.top_field(scope.file, first).is_some())
         };
+        let is_declared = path.contains('.') && declared();
         if path.contains('.')
-            && !declared()
+            && !is_declared
             && let Some(value) = L::path(self, &path, scope.file)
         {
             return Some(value);
@@ -3684,7 +3696,7 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         {
             return None;
         }
-        (!declared() && !path.split('.').rev().skip(1).any(upper))
+        (!is_declared && !path.split('.').rev().skip(1).any(upper))
             .then(|| Value::Type(last(&path).into()))
     }
 

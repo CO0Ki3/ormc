@@ -654,11 +654,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         match value {
             Value::Type(name) => {
                 let name = name.strip_suffix(" class").unwrap_or(name);
-                let place = self.place(Span::NOWHERE);
-                let own = || {
-                    let file = self.file(place)?;
-                    super::super::tables::enum_of(name, file, &self.names)
-                };
+                let own = || super::super::tables::enum_of(name, self.near(), &self.names);
                 Type::of_class(name)
                     .or_else(own)
                     .unwrap_or(Base::Unknown.into())

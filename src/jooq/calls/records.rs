@@ -716,7 +716,7 @@ fn column_name(e: &Expr) -> String {
 }
 
 /// `buyerId` as `buyer_id`
-fn snake(name: &str) -> String {
+pub fn snake(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_uppercase() && !out.is_empty() {

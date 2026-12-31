@@ -75,6 +75,9 @@ pub fn find_all(program: &Program) -> Found {
     sent.extend(crate::gorm::find(program));
     sent.extend(crate::drizzle::find(program));
     let (own, about_jooq) = crate::jooq::find(program);
+    if !own.is_empty() {
+        sent.retain(|one| !crate::jooq::is_other(one, program));
+    }
     sent.extend(own);
     let mut about = match sent.is_empty() {
         true => vec![],

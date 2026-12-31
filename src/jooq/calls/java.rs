@@ -140,7 +140,38 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         }
     }
 
+    /// Functions of Kotlin that need no import.
+    pub fn kotlin_call(&mut self, name: &str, args: Args<'p>, span: Span) -> V<'p> {
+        match name {
+            "mapOf" | "mutableMapOf" | "linkedMapOf" | "hashMapOf" | "emptyMap" => {
+                self.new_map(&args)
+            }
+            "buildMap" if args.len() == 1 => {
+                let map = self.new_map(&vec![]);
+                let function = args[0].1.clone();
+                self.apply_with(&function, Some(map.clone()), vec![], Some("buildMap"));
+                map
+            }
+            _ => {
+                let args = args.into_iter().map(|(name, v)| (name, self.plain(v)));
+                let args = args.collect();
+                self.builtin(name, args, span)
+            }
+        }
+    }
+
+    /// A value that nobody understands is still a value, and what is made from it as well.
+    fn plain(&self, value: V<'p>) -> V<'p> {
+        match &value {
+            Value::Unknown(why) if is_value(why) => self.as_value(&value),
+            _ => value,
+        }
+    }
+
     pub fn call_member(&mut self, object: V<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
+        let object = self.plain(object);
+        let args = args.into_iter().map(|(name, v)| (name, self.plain(v)));
+        let args: Args<'p> = args.collect();
         if jvm::SCOPE.contains(&name)
             && let Some((_, function @ Value::Function(_))) = args.last()
         {
@@ -169,6 +200,18 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             Value::Symbol(ref one) => {
                 let text = one.text.clone();
                 let has_function = args.iter().any(|(_, v)| matches!(v, Value::Function(_)));
+                // A row gives the value of a field.
+                if let (
+                    "get" | "getValue" | "getOrNull" | "getValues" | "into" | "indexOf",
+                    [(_, field), ..],
+                ) = (name, &args[..])
+                    && let Value::Part(Part::Expr(e)) = field
+                {
+                    let own = super::super::query::name_of(e).map(|n| n.text);
+                    let text = format!("{text}.{}", own.unwrap_or("a value".into()));
+                    self.library.types.borrow_mut().insert(text.clone(), e.ty());
+                    return symbol(text);
+                }
                 let is_list = EACH.contains(&name) && has_function;
                 match is_list || name == "stream" && args.is_empty() {
                     true => {
@@ -178,11 +221,19 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
                     false => self.other_call(object, name, args, span),
                 }
             }
+            // `ORDERS.ID to 5` in Kotlin.
+            object if name == "to" && args.len() == 1 => {
+                let second = args.into_iter().next().map_or(Value::Null, |(_, v)| v);
+                self.list(vec![object, second])
+            }
             object => self.other_call(object, name, args, span),
         }
     }
 
     fn part_call(&mut self, part: Part<'p>, name: &str, args: Args<'p>, span: Span) -> V<'p> {
+        if let ("to", Part::Expr(_) | Part::Name(_), [(_, second)]) = (name, &part, &args[..]) {
+            return self.list(vec![Value::Part(part), second.clone()]);
+        }
         match part {
             Part::Query(id) => self.query_call(id, name, args, span),
             Part::Context => self.context_call(name, args, span),
@@ -296,10 +347,10 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             Value::Part(Part::Each(each)) => Expr::Param(each.text.clone(), own(&each.item)),
             Value::Part(Part::Optional(value)) => self.operand(value, ty),
+            Value::Unknown(why) if is_value(why) => Expr::Param(self.text(value), own(value)),
             Value::List(_) => Expr::Param(self.text(value), ty.clone()),
             Value::Choice(items) => {
-                let items = items.iter();
-                let items = items.map(|(g, v)| (g.clone(), self.operand(v, ty)));
+                let items = given(items).map(|(g, v)| (g.clone(), self.operand(v, ty)));
                 Expr::Choice(items.collect())
             }
             value => self.to_expr(value),
@@ -321,7 +372,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             Value::List(id) => Expr::List(self.items(*id, &|me, v| me.to_expr(v))),
             Value::Choice(items) => {
-                let items = items.iter().map(|(g, v)| (g.clone(), self.to_expr(v)));
+                let items = given(items).map(|(g, v)| (g.clone(), self.to_expr(v)));
                 Expr::Choice(items.collect())
             }
             Value::Literal(_)
@@ -356,7 +407,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             }
             Value::List(id) => Expr::List(self.items(*id, &|me, v| me.clause(v, what))),
             Value::Choice(items) => {
-                let items = items.iter().map(|(g, v)| (g.clone(), self.clause(v, what)));
+                let items = given(items).map(|(g, v)| (g.clone(), self.clause(v, what)));
                 Expr::Choice(items.collect())
             }
             value => self.to_expr(value),
@@ -425,7 +476,8 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
     /// A list from outside, by the code that gives it.
     pub fn each_of_text(&self, text: &str) -> Rc<Each<'p>> {
         let item = symbol(format!("each of {text}"));
-        if let Some(ty) = self.library.types.borrow().get(text).cloned() {
+        let known = self.library.types.borrow().get(text).cloned();
+        if let Some(ty) = known {
             let mut types = self.library.types.borrow_mut();
             types.insert(format!("each of {text}"), ty);
         }
@@ -1096,8 +1148,8 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
 
     /// The type that a name means where the code is.
     pub fn type_near(&self, name: &str, span: Span) -> Option<crate::names::Type<'p>> {
-        let file = self.file(self.place(span));
-        let found = file.and_then(|file| self.names.type_within(file, name));
+        let file = self.file(self.place(span)).unwrap_or(self.near());
+        let found = self.names.type_within(file, name);
         found.or_else(|| self.type_anywhere(name))
     }
 
@@ -1155,7 +1207,7 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
             return None;
         };
         let name = name.strip_suffix(" class")?;
-        let file = self.file(self.place(Span::NOWHERE))?;
+        let file = self.near();
         let ty = TypeRef {
             name: last(name).into(),
             args: vec![],
@@ -1163,6 +1215,20 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         };
         Some(self.typed(file, Some(&ty), text))
     }
+}
+
+/// The cases of a value. One that gives nothing has thrown an error.
+fn given<'a, 'p>(items: &'a [(Guard, V<'p>)]) -> impl Iterator<Item = &'a (Guard, V<'p>)> {
+    let is_empty = items.iter().all(|(_, v)| matches!(v, Value::Unit));
+    let there = items.iter();
+    there.filter(move |(_, v)| is_empty || !matches!(v, Value::Unit))
+}
+
+/// Whether something that is not understood can be no part of a query.
+pub fn is_value(why: &str) -> bool {
+    why.ends_with(" of null")
+        || why.ends_with(" calls itself")
+        || why.starts_with("no argument for")
 }
 
 /// A type as a value, such as `SQLDataType.UUID`.
