@@ -592,3 +592,15 @@ fn a_method_as_a_value_has_a_place() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].span.line, 5);
 }
+
+#[test]
+fn a_context_is_known_by_its_type_and_by_its_name() {
+    let code = "import org.jooq.*;
+        class Orders {
+            private final Tenant tenant;
+            void one() { DSLContext own = tenant.current(); own.delete(tenant.table()).execute(); }
+            void two() { tenant.dsl().delete(tenant.table()).execute(); }
+        }";
+    let deleted = "delete from /* unknown: tenant.table() */";
+    assert_eq!(sent("Orders.java", code, Dialect::MySql), [deleted; 2]);
+}

@@ -185,6 +185,17 @@ impl<'p> Interpreter<'p, Jooq<'p>> {
         {
             return self.scope_function(object, name, function.clone());
         }
+        // `tenant.dsl()`
+        if matches!(object, Value::Symbol(_))
+            && args.is_empty()
+            && matches!(
+                name,
+                "dsl" | "dslContext" | "getDslContext" | "getDSLContext"
+            )
+            && self.library.uses_jooq(self.near())
+        {
+            return Value::Part(Part::Context);
+        }
         if matches!(object, Value::Symbol(_)) && self.starts_query(name, &args) {
             return self.context_call(name, args, span);
         }

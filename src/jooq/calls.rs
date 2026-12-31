@@ -462,6 +462,13 @@ impl<'p> Library<'p> for Jooq<'p> {
         ty: &TypeRef,
         value: V<'p>,
     ) -> V<'p> {
+        // `DSLContext dsl = tenant.context();`
+        if let Value::Symbol(_) | Value::Unknown(_) = &value
+            && let Some(context @ Value::Part(Part::Context | Part::Config)) =
+                Self::typed(me, file, ty, "the context")
+        {
+            return context;
+        }
         let Value::Unknown(why) = &value else {
             return value;
         };
