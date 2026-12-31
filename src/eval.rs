@@ -3500,8 +3500,12 @@ impl<'p, L: Library<'p>> Interpreter<'p, L> {
         let old = match old {
             None if L::FIELDS && !self.is_always(object) => {
                 let one = Value::Object(object.clone());
-                let is_there = self.is_null(&one).negate();
-                if L::LOADS && is_there.and(self.path.clone().negate()) == Guard::NEVER {
+                // The order of conditions is that in which they are first asked for.
+                let is_all = L::LOADS && {
+                    let is_there = self.is_null(&one).negate();
+                    is_there.and(self.path.clone().negate()) == Guard::NEVER
+                };
+                if is_all {
                     None
                 } else if L::LOADS && L::loads(self, object, name) {
                     // To read the old value would send a query, which the code does not do.
